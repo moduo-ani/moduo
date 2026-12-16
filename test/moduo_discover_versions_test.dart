@@ -1,0 +1,324 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:nipaplay/moduo/bangumi/mo_bangumi_client.dart';
+import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
+import 'package:nipaplay/moduo/bangumi/mo_bangumi_repository.dart';
+import 'package:nipaplay/moduo/discover/mikan/mo_mikan_client.dart';
+import 'package:nipaplay/moduo/discover/mikan/mo_mikan_parser.dart';
+import 'package:nipaplay/moduo/discover/mo_discover_versions.dart';
+import 'package:nipaplay/moduo/download/mo_downloads.dart';
+import 'package:nipaplay/moduo/download/mo_downloads_settings.dart';
+import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
+import 'package:nipaplay/moduo/platform/mo_secret_store.dart';
+import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
+import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
+import 'package:nipaplay/moduo/discover/mo_discover.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// 版本表、蜜柑客户端和对照、选集下载。只用页面样本和假服务，不联网。
+String _f(String name) => File('test/fixtures/mikan/$name').readAsStringSync();
+
+class _Mikan {
+  final requests = <String>[];
+  int status = 200;
+  bool down = false;
+  final Map<String, String> pages = {
+    '/Home/Bangumi/4061': _f('bangumi-multi-4061.html'),
+    '/Home/Bangumi/4121': _f('bangumi-single-4121.html'),
+    '/Home/Bangumi/3141': _f('bangumi-long-3141.html'),
+    '/Home/Bangumi/3821': _f('bangumi-single-4121.html'), // 别的番（bgm 616694）
+  };
+  late final client = MockClient((r) async {
+    requests.add('${r.url.host}${r.url.path}${r.url.hasQuery ? '?${r.url.query}' : ''}');
+    if (down) throw const SocketException('down');
+    if (status != 200) return http.Response('', status);
+    if (r.url.path == '/Home/Search') {
+      final q = r.url.queryParameters['searchstr']!;
+      return http.Response.bytes(utf8.encode(q.startsWith('葬送') ? _f('search-hits.html') : _f('search-none.html')), 200);
+    }
+    if (r.url.path == '/Home/ExpandEpisodeTable') return http.Response.bytes(utf8.encode(_f('expand-4061-382.html')), 200);
+    final p = pages[r.url.path];
+    if (p == null) return http.Response.bytes(utf8.encode(_f('bangumi-long-3141.html')), 404);
+    return http.Response.bytes(utf8.encode(p), 200);
+  });
+}
+
+class _Dl extends MoDownloads {
+  _Dl() : super(settings: MoDownloadsSettings(secrets: MoSecretStore.memory()));
+  final added = <({String? magnet, List<String>? tags, double? ep})>[];
+  List<MoQbitTorrent> list = const [];
+  Set<double> library = const {};
+  @override
+  List<MoQbitTorrent> get torrents => list;
+  @override
+  Future<Set<double>> libraryEpisodesOf(int subjectId) async => library;
+  @override
+  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId) async => (ids: const <int>{}, chapters: null);
+  @override
+  Future<String?> add({String? magnet, ({String name, List<int> bytes})? torrentFile, String? savePath, bool sequential = false, MoDownloadGuess? guess}) async {
+    added.add((magnet: magnet, tags: guess?.tags, ep: guess?.episode));
+    return 'h';
+  }
+}
+
+class _Subs extends MoSubscriptions {
+  List<MoItemRecord> recs = const [];
+  @override
+  Future<List<MoItemRecord>> records({String? ruleId, String? state, int limit = 500}) async => recs;
+}
+
+void main() {
+  group('版本表', () {
+    test('4061：每个字幕组按分辨率和版本签名分行，同一集只留修正版号最高的；行按最近更新排', () {
+      final page = MoMikanParser.bangumiPage(4061, _f('bangumi-multi-4061.html'));
+      final groups = moBuildVersions(page);
+      expect(groups.length, page.groups.length);
+      for (final g in groups) {
+        final keys = g.rows.map((r) => r.key).toSet();
+        expect(keys.length, g.rows.length, reason: '同一组里的行不重复');
+        for (final r in g.rows.where((r) => !r.batch)) {
+          final eps = r.episodes.map((e) => e.episode).toList();
+          expect(eps.toSet().length, eps.length, reason: '${g.name} 同一行里同一集只有一条');
+          expect(r.latestEpisode, eps.whereType<double>().reduce((a, b) => a > b ? a : b));
+        }
+      }
+      final miao = groups.firstWhere((g) => g.id == 382);
+      expect(miao.hasMore, isTrue);
+      expect(miao.rows.first.resolution, isNotNull);
+    });
+
+    test('合集单独一行（4121 有「01-04 合集」）', () {
+      final groups = moBuildVersions(MoMikanParser.bangumiPage(4121, _f('bangumi-single-4121.html')));
+      final batch = [for (final g in groups) ...g.rows.where((r) => r.batch)];
+      expect(batch, isNotEmpty);
+      expect(batch.first.latestEpisode, isNull);
+      expect(batch.first.episodes.first.episodeEnd, 4);
+    });
+  });
+
+  group('蜜柑客户端', () {
+    late _Mikan m;
+    late MoMemoryBangumiCache cache;
+    var now = DateTime(2026, 11, 14, 12);
+    MoMikanClient client({bool enabled = true}) => MoMikanClient(
+        client: () => m.client, host: () => 'mikan.example.test', cache: cache, enabled: () => enabled, clock: () => now, delay: (_) async {});
+    setUp(() {
+      m = _Mikan();
+      cache = MoMemoryBangumiCache();
+      now = DateTime(2026, 11, 14, 12);
+    });
+
+    test('地址用设置里的域名；30 分钟内用缓存；404 是没有这部番；关着时不发', () async {
+      final c = client();
+      final p = await c.bangumi(4061);
+      expect(p.value.bgmId, 537738);
+      expect(m.requests.single, 'mikan.example.test/Home/Bangumi/4061');
+      now = now.add(const Duration(minutes: 20));
+      await c.bangumi(4061);
+      expect(m.requests, hasLength(1));
+      await expectLater(c.bangumi(9), throwsA(isA<MoMikanNotFound>()));
+      final off = client(enabled: false);
+      await expectLater(off.bangumi(4121), throwsA(isA<MoBangumiDisabled>()));
+      expect(m.requests, hasLength(2));
+      expect(c.torrentUrl('/Download/20261114/abc.torrent'), 'https://mikan.example.test/Download/20261114/abc.torrent');
+    });
+
+    test('对方迟迟不回响应头：按时放弃，算连不上', () async {
+      final c = MoMikanClient(
+          client: () => _Hang(), host: () => 'mikan.example.test', cache: cache, enabled: () => true, clock: () => now,
+          delay: (_) async {}, timeout: const Duration(milliseconds: 50));
+      await expectLater(c.bangumi(4061), throwsA(isA<MoMikanUnavailable>().having((e) => e.connectivity, 'connectivity', isTrue)));
+    });
+
+    test('连不上进冷却，冷却里不发；有缓存时用过期的并写原因', () async {
+      final c = client();
+      await c.bangumi(4061);
+      now = now.add(const Duration(hours: 1));
+      m.down = true;
+      final stale = await c.bangumi(4061);
+      expect((stale.error as MoMikanUnavailable).connectivity, isTrue);
+      expect(stale.value.groups, isNotEmpty);
+      final n = m.requests.length;
+      await expectLater(c.bangumi(4121), throwsA(isA<MoMikanUnavailable>()));
+      expect(m.requests.length, n, reason: '冷却里不发');
+    });
+
+    test('429：照对方的写法进冷却', () async {
+      m.status = 429;
+      await expectLater(client().bangumi(4061), throwsA(isA<MoMikanUnavailable>().having((e) => e.status, 'status', 429)));
+    });
+  });
+
+  group('Bangumi 条目对蜜柑', () {
+    late _Mikan m;
+    late MoMemoryBangumiCache cache;
+    var now = DateTime(2026, 11, 14, 12);
+    MoMikanMatcher matcher(Map<int, int> data) => MoMikanMatcher(
+          client: MoMikanClient(client: () => m.client, host: () => 'mikan.example.test', cache: cache, clock: () => now, delay: (_) async {}),
+          data: () async => MoBangumiData(data),
+          cache: cache,
+          clock: () => now,
+        );
+    setUp(() {
+      m = _Mikan();
+      cache = MoMemoryBangumiCache();
+      now = DateTime(2026, 11, 14, 12);
+    });
+
+    test('来源是摩多服务时先用条目里的 sites，在节选表前面；它连不上就照旧', () async {
+      MoMikanMatcher withService(Future<int?> Function(int) service) => MoMikanMatcher(
+            client: MoMikanClient(client: () => m.client, host: () => 'mikan.example.test', cache: cache, clock: () => now, delay: (_) async {}),
+            data: () async => MoBangumiData(const {537738: 4061}),
+            cache: cache,
+            service: service,
+            clock: () => now,
+          );
+      expect(await withService((_) async => 9999).mikanIdFor(537738, nameCn: 'x', name: 'y'), 9999);
+      expect(await withService((_) async => null).mikanIdFor(537738, nameCn: 'x', name: 'y'), 4061);
+      expect(await withService((_) async => throw const SocketException('x')).mikanIdFor(537738, nameCn: 'x', name: 'y'), 4061);
+      expect(m.requests, isEmpty);
+    });
+
+    test('先查 bangumi-data：查到了不发请求', () async {
+      expect(await matcher({537738: 4061}).mikanIdFor(537738, nameCn: 'x', name: 'y'), 4061);
+      expect(m.requests, isEmpty);
+    });
+
+    test('查不到：搜蜜柑，逐个打开候选页，页里的 bgm.tv 链接对得上才算；结果存下来', () async {
+      final mt = matcher({});
+      // 搜「葬送的芙莉莲」命中 3141（404）和 3821（页里是 bgm 616694）。
+      expect(await mt.mikanIdFor(616694, nameCn: '葬送的芙莉莲', name: 'Sousou no Frieren'), 3821);
+      final n = m.requests.length;
+      expect(await mt.mikanIdFor(616694, nameCn: '葬送的芙莉莲', name: 'x'), 3821);
+      expect(m.requests.length, n, reason: '第二次直接用存下来的');
+    });
+
+    test('手动指定的对应排在 bangumi-data 前面，不过期', () async {
+      final mt = matcher({616694: 4121});
+      await mt.pin(616694, 3821);
+      expect(await mt.manualFor(616694), 3821);
+      now = now.add(const Duration(days: 400));
+      expect(await mt.mikanIdFor(616694, nameCn: 'x', name: 'y'), 3821);
+      expect(m.requests, isEmpty);
+      expect(await mt.manualFor(537738), isNull);
+    });
+
+    test('都对不上：返回 null，6 小时内不再搜', () async {
+      final mt = matcher({});
+      expect(await mt.mikanIdFor(1, nameCn: '没有这部番', name: 'nothing here'), isNull);
+      final n = m.requests.length;
+      expect(await mt.mikanIdFor(1, nameCn: '没有这部番', name: 'nothing here'), isNull);
+      expect(m.requests.length, n);
+      now = now.add(const Duration(hours: 7));
+      await mt.mikanIdFor(1, nameCn: '没有这部番', name: 'nothing here');
+      expect(m.requests.length, greaterThan(n));
+    });
+
+    test('搜索词：中文名、原名和前 8、6、5、4 个字', () {
+      expect(MoMikanMatcher.queries('某暗部的少女共栖', 'Toaru Anbu'), ['某暗部的少女共栖', 'Toaru Anbu', '某暗部的少女', '某暗部的少', '某暗部的', 'Toaru An', 'Toaru', 'Toar']);
+    });
+
+    test('随应用打包的快照：格式、对照条数', () {
+      final d = MoBangumiData.parse(File('assets/moduo/bangumi_data_mikan.json').readAsStringSync());
+      expect(d.length, greaterThan(3000));
+      expect(d.mikanOf(537738), 4061);
+      expect(d.mikanOf(137722), 641);
+    });
+  });
+
+  group('选集下载和本机状态', () {
+    late _Mikan m;
+    setUp(() => m = _Mikan());
+
+    MoDiscoverVersions versions(_Dl dl, _Subs subs) => MoDiscoverVersions(
+          client: MoMikanClient(client: () => m.client, host: () => 'mikan.example.test', clock: () => DateTime(2026, 11, 14), delay: (_) async {}),
+          matcher: MoMikanMatcher(
+            client: MoMikanClient(client: () => m.client, host: () => 'mikan.example.test', delay: (_) async {}),
+            data: () async => MoBangumiData({537738: 4061}),
+          ),
+          downloads: dl,
+          subs: subs,
+        );
+
+    test('版本表：对上了就有；对不上、连不上、格式变了各是各的状态', () async {
+      final v = versions(_Dl(), _Subs());
+      const subject = MoBgmCatalogItem(id: 537738, name: 'x', nameCn: '某暗部的少女共栖');
+      expect((await v.versions(subject)).state, MoVersionsState.ok);
+      expect((await v.versions(const MoBgmCatalogItem(id: 2, name: 'qq', nameCn: 'qqqqqq'))).state, MoVersionsState.notOnMikan);
+      m.pages['/Home/Bangumi/4061'] = _f('bangumi-multi-4061.html').replaceAll('leftbar-nav', 'nav2');
+      expect((await v.versions(subject, refresh: true)).state, MoVersionsState.formatChanged);
+    });
+
+    test('对照表给的 id 蜜柑上取不到：记作「对照取不到」，搜索行不再标「蜜柑计划收录」；本机记下、重开还在；以后对上了又标', () async {
+      SharedPreferences.setMockInitialValues({});
+      final v = MoDiscoverVersions(
+        client: MoMikanClient(client: () => m.client, host: () => 'mikan.example.test', clock: () => DateTime(2026, 11, 14), delay: (_) async {}),
+        matcher: MoMikanMatcher(
+          client: MoMikanClient(client: () => m.client, host: () => 'mikan.example.test', delay: (_) async {}),
+          data: () async => MoBangumiData({537738: 4061, 999: 9999}),
+        ),
+        downloads: _Dl(),
+        subs: _Subs(),
+      );
+      final missing = await v.versions(const MoBgmCatalogItem(id: 999, name: 'x', nameCn: 'y'));
+      expect((missing.state, missing.mappedMissing), (MoVersionsState.notOnMikan, true));
+      final searched = await v.versions(const MoBgmCatalogItem(id: 2, name: 'qq', nameCn: 'qqqqqq'));
+      expect((searched.state, searched.mappedMissing), (MoVersionsState.notOnMikan, false), reason: '搜不到不是对照取不到');
+
+      MoDiscover discover() => MoDiscover(libraryCounts: () async => {}, subs: _Subs(), settings: MoDiscoverSettings(), mikanKnown: () async => {999});
+      final d = discover();
+      await d.loadMarks();
+      expect(d.onMikan(999), isTrue);
+      d.noteNotOnMikan(999);
+      expect(d.onMikan(999), isFalse);
+      await Future<void>.delayed(Duration.zero);
+      final again = discover();
+      await again.loadMarks();
+      expect(again.onMikan(999), isFalse, reason: '本机记下了');
+      again.noteOnMikan(999);
+      expect(again.onMikan(999), isTrue);
+    });
+
+    test('下载：用种子地址（设置里的域名），带 bgm 和 ep 标签；不带别的参数', () async {
+      final dl = _Dl();
+      final v = versions(dl, _Subs());
+      const subject = MoBgmCatalogItem(id: 537738, name: 'x', nameCn: '某暗部的少女共栖');
+      final r = await v.versions(subject);
+      final row = r.groups.first.rows.first;
+      final res = await v.download(subject, row.episodes.take(2).toList());
+      expect(res.added, hasLength(2));
+      expect(res.failed, isEmpty);
+      expect(dl.added.first.magnet, startsWith('https://mikan.example.test/Download/'));
+      expect(dl.added.first.tags, containsAll(['moduo', 'bgm:537738']));
+      expect(dl.added.first.tags!.any((t) => t.startsWith('ep:')), isTrue);
+    });
+
+    test('本机状态：媒体库已有 → qBittorrent 里已有 → 已下载过', () async {
+      final dl = _Dl();
+      final subs = _Subs();
+      final v = versions(dl, subs);
+      const subject = MoBgmCatalogItem(id: 537738, name: 'x');
+      final r = await v.versions(subject);
+      final eps = r.groups.first.rows.first.episodes.where((e) => e.episode != null).take(3).toList();
+      dl.library = {eps[0].episode!};
+      dl.list = [MoQbitTorrent.fromJson(eps[1].row.infoHash, {'name': 'x', 'tags': ''})];
+      subs.recs = [
+        MoItemRecord(
+            feedId: '', keyHash: 'k', title: 't', state: 'added', ruleId: 'r', actedAt: DateTime(2026), seenAt: DateTime(2026), infoHash: eps[2].row.infoHash),
+      ];
+      final st = await v.localStates(537738, eps);
+      expect([for (final e in eps) st[e.row.infoHash]], [MoEpisodeLocal.inLibrary, MoEpisodeLocal.inQbit, MoEpisodeLocal.downloaded]);
+    });
+  });
+}
+
+/// 收下请求后一直不回（连响应头都不回）的客户端：测超时管不管整个请求。
+class _Hang extends http.BaseClient {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) => Completer<http.StreamedResponse>().future;
+}

@@ -1,0 +1,10 @@
+LuaBridge3 (built into qbittorrent-nox.exe)
+
+https://github.com/kunitoki/LuaBridge3
+Copyright 2020, kunitoki
+Copyright 2020, Dmitry Tarakanov
+Copyright 2012, Vinnie Falco <vinnie.falco@gmail.com>
+Copyright 2007, Nathan Reed
+SPDX-License-Identifier: MIT
+
+Licensed under the MIT License; see ../../texts/MIT.txt.

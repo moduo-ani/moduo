@@ -1,0 +1,222 @@
+[
+ {
+  "url": "https://share.dmhy.org/topics/rss/rss.xml?keyword=%E6%9F%90%E6%9A%97%E9%83%A8%E7%9A%84%E5%B0%91%E5%A5%B3%E5%85%B1%E6%A0%96",
+  "method": "GET",
+  "status": 200,
+  "bytes": 223940,
+  "type": "text/xml; charset=utf-8",
+  "file": "test/fixtures/sites\\dmhy-rss-search.xml",
+  "at": "2026-11-24 08:59:35",
+  "ms": 297
+ },
+ {
+  "url": "https://share.dmhy.org/topics/list?keyword=%E6%9F%90%E6%9A%97%E9%83%A8%E7%9A%84%E5%B0%91%E5%A5%B3%E5%85%B1%E6%A0%96",
+  "method": "GET",
+  "status": 200,
+  "bytes": 252069,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/sites\\dmhy-list-search.html",
+  "at": "2026-11-24 08:59:39",
+  "ms": 208
+ },
+ {
+  "url": "https://acg.rip/.xml?term=%E6%9F%90%E6%9A%97%E9%83%A8%E7%9A%84%E5%B0%91%E5%A5%B3%E5%85%B1%E6%A0%96",
+  "method": "GET",
+  "status": 200,
+  "bytes": 25409,
+  "type": "application/xml; charset=utf-8",
+  "file": "test/fixtures/sites\\acgrip-rss-search.xml",
+  "at": "2026-11-24 08:59:44",
+  "ms": 923
+ },
+ {
+  "url": "https://acg.rip/?term=%E6%9F%90%E6%9A%97%E9%83%A8%E7%9A%84%E5%B0%91%E5%A5%B3%E5%85%B1%E6%A0%96",
+  "method": "GET",
+  "status": 200,
+  "bytes": 27854,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/sites\\acgrip-list-search.html",
+  "at": "2026-11-24 08:59:50",
+  "ms": 1921
+ },
+ {
+  "url": "https://share.dmhy.org/topics/rss/rss.xml?keyword=qwertyzxcvmoduo",
+  "method": "GET",
+  "status": 200,
+  "bytes": 575,
+  "type": "text/xml; charset=utf-8",
+  "file": "test/fixtures/sites\\dmhy-rss-none.xml",
+  "at": "2026-11-24 09:00:22",
+  "ms": 526
+ },
+ {
+  "url": "https://acg.rip/.xml?term=qwertyzxcvmoduo",
+  "method": "GET",
+  "status": 200,
+  "bytes": 343,
+  "type": "application/xml; charset=utf-8",
+  "file": "test/fixtures/sites\\acgrip-rss-none.xml",
+  "at": "2026-11-24 09:00:26",
+  "ms": 833
+ },
+ {
+  "url": "https://acg.rip/page/2.xml?term=%E6%9F%90%E6%9A%97%E9%83%A8%E7%9A%84%E5%B0%91%E5%A5%B3%E5%85%B1%E6%A0%96",
+  "method": "GET",
+  "status": 200,
+  "bytes": 20317,
+  "type": "application/xml; charset=utf-8",
+  "file": "test/fixtures/sites\\acgrip-rss-search-p2.xml",
+  "at": "2026-11-24 09:00:31",
+  "ms": 769
+ },
+ {
+  "url": "https://share.dmhy.org/topics/rss/rss.xml?keyword=%E8%91%AC%E9%80%81%E7%9A%84%E8%8A%99%E8%8E%89%E8%8E%B2",
+  "method": "GET",
+  "status": 200,
+  "bytes": 2025379,
+  "type": "text/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/dmhy-frieren.xml",
+  "at": "2026-11-24 09:12:45",
+  "ms": 374
+ },
+ {
+  "url": "https://acg.rip/.xml?term=%E8%91%AC%E9%80%81%E7%9A%84%E8%8A%99%E8%8E%89%E8%8E%B2",
+  "method": "GET",
+  "status": 200,
+  "bytes": 23487,
+  "type": "application/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/acgrip-frieren.xml",
+  "at": "2026-11-24 09:12:50",
+  "ms": 899
+ },
+ {
+  "url": "https://share.dmhy.org/topics/rss/rss.xml?keyword=%E8%8D%AF%E5%B1%8B%E5%B0%91%E5%A5%B3%E7%9A%84%E5%91%A2%E5%96%83",
+  "method": "GET",
+  "status": 200,
+  "bytes": 2085817,
+  "type": "text/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/dmhy-kusuriya.xml",
+  "at": "2026-11-24 09:12:54",
+  "ms": 273
+ },
+ {
+  "url": "https://acg.rip/.xml?term=%E8%8D%AF%E5%B1%8B%E5%B0%91%E5%A5%B3%E7%9A%84%E5%91%A2%E5%96%83",
+  "method": "GET",
+  "status": 200,
+  "bytes": 24416,
+  "type": "application/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/acgrip-kusuriya.xml",
+  "at": "2026-11-24 09:12:59",
+  "ms": 958
+ },
+ {
+  "url": "https://share.dmhy.org/topics/rss/rss.xml?keyword=%E8%97%A5%E5%B1%8B%E5%B0%91%E5%A5%B3%E7%9A%84%E5%91%A2%E5%96%83",
+  "method": "GET",
+  "status": 200,
+  "bytes": 2085817,
+  "type": "text/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/dmhy-kusuriya-tc.xml",
+  "at": "2026-11-24 09:13:03",
+  "ms": 107
+ },
+ {
+  "url": "https://share.dmhy.org/topics/rss/rss.xml?keyword=%E9%97%B4%E8%B0%8D%E8%BF%87%E5%AE%B6%E5%AE%B6",
+  "method": "GET",
+  "status": 200,
+  "bytes": 2362075,
+  "type": "text/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/dmhy-spyfamily.xml",
+  "at": "2026-11-24 09:13:08",
+  "ms": 823
+ },
+ {
+  "url": "https://acg.rip/.xml?term=%E9%97%B4%E8%B0%8D%E8%BF%87%E5%AE%B6%E5%AE%B6",
+  "method": "GET",
+  "status": 200,
+  "bytes": 24197,
+  "type": "application/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/acgrip-spyfamily.xml",
+  "at": "2026-11-24 09:13:13",
+  "ms": 902
+ },
+ {
+  "url": "https://share.dmhy.org/topics/rss/rss.xml?keyword=%E8%91%AC%E9%80%81%E3%81%AE%E3%83%95%E3%83%AA%E3%83%BC%E3%83%AC%E3%83%B3",
+  "method": "GET",
+  "status": 200,
+  "bytes": 1024342,
+  "type": "text/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/dmhy-frieren-ja.xml",
+  "at": "2026-11-24 09:13:17",
+  "ms": 738
+ },
+ {
+  "url": "https://acg.rip/.xml?term=%E8%91%AC%E9%80%81%E3%81%AE%E3%83%95%E3%83%AA%E3%83%BC%E3%83%AC%E3%83%B3",
+  "method": "GET",
+  "status": 200,
+  "bytes": 30531,
+  "type": "application/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/acgrip-frieren-ja.xml",
+  "at": "2026-11-24 09:13:22",
+  "ms": 737
+ },
+ {
+  "url": "https://share.dmhy.org/topics/rss/rss.xml?keyword=%E5%AD%A4%E7%8B%AC%E6%91%87%E6%BB%9A",
+  "method": "GET",
+  "status": 200,
+  "bytes": 1609510,
+  "type": "text/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/dmhy-bocchi.xml",
+  "at": "2026-11-24 09:13:27",
+  "ms": 605
+ },
+ {
+  "url": "https://acg.rip/.xml?term=%E5%AD%A4%E7%8B%AC%E6%91%87%E6%BB%9A",
+  "method": "GET",
+  "status": 200,
+  "bytes": 27020,
+  "type": "application/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/acgrip-bocchi.xml",
+  "at": "2026-11-24 09:13:31",
+  "ms": 736
+ },
+ {
+  "url": "https://share.dmhy.org/topics/rss/rss.xml?keyword=%E6%88%91%E6%8E%A8%E7%9A%84%E5%AD%A9%E5%AD%90",
+  "method": "GET",
+  "status": 200,
+  "bytes": 2164793,
+  "type": "text/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/dmhy-oshinoko.xml",
+  "at": "2026-11-24 09:13:36",
+  "ms": 99
+ },
+ {
+  "url": "https://acg.rip/.xml?term=%E6%88%91%E6%8E%A8%E7%9A%84%E5%AD%A9%E5%AD%90",
+  "method": "GET",
+  "status": 200,
+  "bytes": 23876,
+  "type": "application/xml; charset=utf-8",
+  "file": "(not in repo) sites-1124/acgrip-oshinoko.xml",
+  "at": "2026-11-24 09:13:40",
+  "ms": 768
+ },
+ {
+  "url": "https://acg.rip/1.xml?term=%E5%AD%A4%E7%8B%AC%E6%91%87%E6%BB%9A",
+  "method": "GET",
+  "status": 200,
+  "bytes": 26477,
+  "type": "application/xml; charset=utf-8",
+  "file": "test/fixtures/sites\\acgrip-cat1-bocchi.xml",
+  "at": "2026-11-24 09:36:34",
+  "ms": 960
+ },
+ {
+  "url": "https://acg.rip/1/page/2.xml?term=%E5%AD%A4%E7%8B%AC%E6%91%87%E6%BB%9A",
+  "method": "GET",
+  "status": 200,
+  "bytes": 24732,
+  "type": "application/xml; charset=utf-8",
+  "file": "test/fixtures/sites\\acgrip-cat1-bocchi-p2.xml",
+  "at": "2026-11-24 09:51:09",
+  "ms": 948
+ }
+]

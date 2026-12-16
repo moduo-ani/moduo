@@ -1,0 +1,4 @@
+expected lite (header used by qbittorrent-nox)
+
+Copyright (C) 2016-2025 Martin Moene.
+Distributed under the Boost Software License, Version 1.0; see ../../texts/BSL-1.0.txt.

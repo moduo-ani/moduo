@@ -1,0 +1,131 @@
+摩多（Moduo）
+Copyright (C) 2026 Moduo contributors
+
+本程序是自由软件，以 GNU Affero General Public License 第 3 版（AGPL-3.0）
+发布，许可证全文见仓库根目录的 LICENSE 文件。
+
+本文件说明摩多的代码来源，以及仓库内嵌的第三方组件和它们各自的许可证。
+
+
+========================================================================
+一、上游项目：NipaPlay-Reload
+========================================================================
+
+摩多基于 NipaPlay-Reload v1.11.11（Classic）修改而来。
+
+  上游仓库：https://github.com/AimesSoft/NipaPlay-Reload
+  上游作者：MCDFsteve / AimesSoft
+
+上游代码以 MIT 许可证授权。按照该许可证的要求，下面逐字保留上游
+LICENSE 文件的全文（含版权行）：
+
+------------------------------------------------------------------------
+MIT License
+
+Copyright (c) 2025 MCDFsteve
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+------------------------------------------------------------------------
+
+摩多对上游代码的修改以及新增的代码以 AGPL-3.0 授权；上游原有部分仍同时
+受上面这份 MIT 许可声明约束。
+
+
+========================================================================
+二、仓库内嵌的第三方组件
+========================================================================
+
+以下组件以源码形式放在本仓库里，各自保留原有的许可证文件，许可证以各
+目录中的文件为准。
+
+  路径                                          许可证                版权方
+  ----------------------------------------------------------------------------
+  packages/adaptive_platform_ui                 MIT                   Copyright (c) 2025 Berkay Catak
+  packages/danmaku_canvas                       MIT                   Copyright (c) 2024 Predidit
+  packages/desktop_multi_window                 BSD-3-Clause          Copyright (c) 2022, Mixin Network;
+                                                                      Copyright (c) 2026, NipaPlay contributors
+  packages/desktop_multi_window_linux_347       BSD-3-Clause          同上
+  packages/liquid_glass_widgets                 MIT                   Copyright (c) 2024 Sebastian Degenaar
+  packages/media_kit                            MIT                   Copyright (c) 2021 & onwards Hitesh Kumar Saini
+  packages/media_kit_video                      MIT                   Copyright (c) 2021 & onwards Hitesh Kumar Saini
+  packages/erika_flutter                        MPL-2.0               erika_flutter 0.3.2 的拷贝（去掉了 Windows 平台）
+  packages/moduo_match                          AGPL-3.0              Copyright (C) 2026 Moduo contributors
+  packages/shared_preferences_windows           BSD-3-Clause          Copyright 2013 The Flutter Authors
+  packages/nipaplay_smb2                        MIT（见下方说明）     NipaPlay-Reload 上游
+  packages/nipaplay_smb2/third_party/libsmb2    lib/、include/：LGPL-2.1-or-later；
+                                                examples/：BSD-2-Clause
+                                                                      Copyright (C) 2016- Ronnie Sahlberg
+  rust/third_party/librqbit-dualstack-sockets   Apache-2.0            Copyright 2025 Igor Katson
+  rust_builder/cargokit                         MIT 或 Apache-2.0     Copyright 2022 Matej Knopp
+  third_party/kmbal_ionicons                    MIT                   Copyright (c) 2020 Ez-Connect
+  third_party/smb_connect                       Apache-2.0            见该目录 LICENSE
+  third_party/volume_controller                 MIT                   Copyright (c) 2021 kurenai7968
+  third_party/universal_gamepad                 GPL-3.0               edde746、makabaka11（见该目录 MODUO.md）
+  third_party/quickjs_c_bridge/quickjs          MIT                   Copyright (c) 2017 Fabrice Bellard;
+                                                                      Copyright (c) 2018 Charlie Gordon 等
+  third_party/quickjs_c_bridge（桥接层）        待确认（见下方说明）  来自 abner/quickjs-c-bridge
+  third_party/media-kit-upstream（git 子模块）  MIT                   Copyright (c) 2021 & onwards Hitesh Kumar Saini
+  cpp_native/third_party/rapidjson              MIT（内含 msinttypes 为 BSD-3-Clause）
+                                                                      Copyright (C) 2015 THL A29 Limited, a Tencent
+                                                                      company, and Milo Yip
+  cpp_native/third_party/pugixml                MIT                   Copyright (C) 2006-2023 Arseny Kapoulkine
+  windows/uosc                                  LGPL-2.1              tomasklaen/uosc 5.13.0，摩多改过（见该目录 来源.md）
+  windows/uosc/scripts/thumbfast.lua            MPL-2.0               po5/thumbfast 提交 3b02f84d，没改（见 uosc 来源.md）
+  windows/mpv-scripts/osc.lua                   GPL-2.0-or-later      mpv 的 osc.lua，摩多改过（见同目录 说明.md）
+  assets/subfont.ttf                            Apache-2.0            Droid Sans Fallback，Google / Ascender
+  rust/assets/next2_fonts                       OFL-1.1               Noto Sans Yi / Georgian / Lao，Google
+
+说明：
+
+1. packages/nipaplay_smb2 上游没有单独写许可证。它随 NipaPlay-Reload 仓库分发，
+   摩多按上游仓库整体的 MIT 许可理解，写在该目录的 LICENSE 里。
+
+2. libsmb2 的库本体（lib/、include/）以 LGPL-2.1-or-later 授权，许可证全文见
+   packages/nipaplay_smb2/third_party/libsmb2/LICENCE-LGPL-2.1.txt。分发包含它的
+   二进制时，需要同时提供其对应源码，并保留用户替换该库的能力。
+
+3. third_party/quickjs_c_bridge 下的桥接代码（libfastdev_quickjs_runtime.cpp 等）
+   来自 https://github.com/abner/quickjs-c-bridge（commit 7204d9b），上游没有写明
+   许可证，只在 Linux 构建里用；Windows 发版用的是 flutter_js 包自带的预编译件（MIT）。
+   其中的 QuickJS 源码（quickjs/ 目录）文件头写明为 MIT 许可。
+
+4. third_party/universal_gamepad 是 GPL-3.0 的手柄插件，从 git 依赖拷进来（那个分支
+   可能消失）；Windows 上静态链接 SDL3 3.2.8（Zlib）。
+
+5. windows/mpv-scripts/osc.lua 取自 mpv v0.42.0-38-gbcde6b93c 的 player/lua/osc.lua，
+   原文件没有许可证头，按 mpv 整体许可 GPL-2.0-or-later 对待。摩多的改动写在文件头和
+   同目录的 说明.md 里。
+
+
+========================================================================
+三、构建时下载的二进制组件（不在仓库中）
+========================================================================
+
+Windows 发版里还带了以下不在本仓库源码里的二进制，分发时遵守各自的许可证：
+
+  - libmpv：shinchiro/mpv-winbuild-cmake 20261111 的 GPL 构建（mpv v0.42.0-38-gbcde6b93c，
+    含 FFmpeg、x264、x265 等），按 GPL-3.0-or-later。
+  - qbittorrent-nox：单独构建的无界面 qBittorrent 5.3.0（GPL）及 libtorrent、Qt（LGPL-3.0）、
+    OpenSSL、zlib、Boost，以及 libtorrent 的 WebTorrent 支持带进来的 libdatachannel、
+    libjuice（MPL-2.0）等。
+  - ANGLE、SwiftShader、Vulkan Loader、zlib、d3dcompiler_47（flutter-windows-ANGLE-OpenGL-ES
+    v1.0.1 的包）；Flutter 引擎；sqflite_common_ffi 带的 sqlite3.dll。
+
+逐项的版本、许可证和声明见 THIRD_PARTY_LICENSES.md 和 licenses/，对应源码去哪拿见
+SOURCES.md。

@@ -1,0 +1,3 @@
+[submodule "third_party/media-kit-upstream"]
+	path = third_party/media-kit-upstream
+	url = https://github.com/AimesSoft/media-kit.git

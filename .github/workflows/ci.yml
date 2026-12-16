@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    env:
+      FLUTTER_VERSION: 3.44.6
+      # libmpv with Lua (see README.md and tool/release/build_release.py).
+      LIBMPV_URL: https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-dev-x86_64-v3-20261111-git-bcde6b93cc.7z
+      LIBMPV_7Z_SHA256: 19d9bb4c5f8249f48c2413a0b7c473116552b8cf55404a67a5a568b2d8b09bcb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Flutter
+        shell: pwsh
+        run: |
+          git clone --depth 1 --branch $env:FLUTTER_VERSION https://github.com/flutter/flutter.git "$env:RUNNER_TEMP\flutter"
+          "$env:RUNNER_TEMP\flutter\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Flutter version
+        run: |
+          flutter config --no-analytics
+          flutter --version
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings lib test tool
+
+      - name: Test
+        run: flutter test --no-pub --reporter=failures-only
+
+      - name: Fetch libmpv
+        shell: pwsh
+        run: |
+          $f = Join-Path $env:RUNNER_TEMP 'libmpv.7z'
+          curl.exe -L --fail --retry 3 -o $f $env:LIBMPV_URL
+          if ($LASTEXITCODE -ne 0) { throw 'download failed' }
+          $h = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLower()
+          if ($h -ne $env:LIBMPV_7Z_SHA256) { throw "libmpv archive sha256 mismatch: $h" }
+          7z x -y "-o$(Join-Path $env:RUNNER_TEMP 'libmpv')" $f libmpv-2.dll
+          if ($LASTEXITCODE -ne 0) { throw 'extract failed' }
+
+      - name: Build (release)
+        shell: pwsh
+        run: python tool/release/build_release.py --libmpv (Join-Path $env:RUNNER_TEMP 'libmpv\libmpv-2.dll')

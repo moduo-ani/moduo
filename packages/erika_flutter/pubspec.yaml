@@ -1,0 +1,49 @@
+name: erika_flutter
+# 摩多：pub.dev 上 erika_flutter 0.3.2 的拷贝，只去掉了 Windows 平台（windows/ 目录和这里的 windows 条目），
+# 另外没拷 example/ 和 test/。Windows 上不再加载 Erika 插件（崩在它从窗口消息里调 Flutter 引擎的地方），
+# 别的平台照旧。升级时从 pub 重新拷一份，照样去掉 Windows。
+description: Cross-platform Flutter media player powered by liberika, with hardware decoding, HDR video, ASS subtitles, danmaku, and system media controls.
+version: 0.3.2
+
+homepage: https://github.com/AimesSoft/liberika
+repository: https://github.com/AimesSoft/liberika
+issue_tracker: https://github.com/AimesSoft/liberika/issues
+documentation: https://github.com/AimesSoft/liberika/tree/main/docs
+
+topics:
+  - video-player
+  - media-player
+  - ffmpeg
+  - rust
+  - hdr
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+  flutter: ">=3.24.0"
+
+dependencies:
+  ffi: ^2.1.4
+  flutter:
+    sdk: flutter
+  flutter_plugin_android_lifecycle: ^2.0.26
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.aimesoft.erika_flutter
+        pluginClass: ErikaFlutterPlugin
+      ios:
+        pluginClass: ErikaFlutterPlugin
+      tvos:
+        pluginClass: ErikaFlutterPlugin
+      macos:
+        pluginClass: ErikaFlutterPlugin
+      linux:
+        pluginClass: ErikaFlutterPlugin
+      ohos:
+        pluginClass: ErikaFlutterPlugin

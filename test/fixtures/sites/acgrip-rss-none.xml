@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:torrent="http://xmlns.ezrss.it/0.1/" xmlns:media="http://search.yahoo.com/mrss/">
+  <channel>
+    <title>ACG.RIP</title>
+    <description>ACG.RIP has super cow power</description>
+    <link>https://acg.rip/.xml?term=qwertyzxcvmoduo</link>
+    <ttl>1800</ttl>
+  </channel>
+</rss>

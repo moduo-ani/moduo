@@ -1,0 +1,323 @@
+name: nipaplay
+description: "摩多（Moduo）：一个开源的番剧播放与追番应用。"
+# The following line prevents the package from being accidentally published to
+# pub.dev using `flutter pub publish`. This is preferred for private packages.
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+
+# The following defines the version and build number for your application.
+# A version number is three numbers separated by dots, like 1.2.43
+# followed by an optional build number separated by a +.
+# Both the version and the builder number may be overridden in flutter
+# build by specifying --build-name and --build-number, respectively.
+# In Android, build-name is used as versionName while build-number used as versionCode.
+# Read more about Android versioning at https://developer.android.com/studio/publish/versioning
+# In iOS, build-name is used as CFBundleShortVersionString while build-number is used as CFBundleVersion.
+# Read more about iOS versioning at
+# https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
+# In Windows, build-name is used as the major, minor, and patch parts
+# of the product and file versions while build-number is used as the build suffix.
+version: 0.1.0+7
+
+environment:
+  sdk: ^3.5.3
+  
+# Dependencies specify other packages that your package needs in order to work.
+# To automatically upgrade your package dependencies to the latest versions
+# consider running `flutter pub upgrade --major-versions`. Alternatively,
+# dependencies can be manually updated by changing the version numbers below to
+# the latest version available on pub.dev. To see which dependencies have newer
+# versions available, run `flutter pub outdated`.
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  # Cross-platform IPC (Windows named pipe / Unix domain socket)
+  dart_ipc: ^1.0.1
+
+  # Shelf for web server
+  shelf: ^1.4.1
+  shelf_router: ^1.1.4
+  shelf_cors_headers: ^0.1.5
+  
+  # The following adds the Cupertino Icons font to your application.
+  # Use with the CupertinoIcons class for iOS style icons.
+  window_manager: ^0.4.3
+  screen_retriever: ^0.2.0
+  tray_manager: ^0.5.2
+  shared_preferences: ^2.2.2
+  provider: ^6.1.2
+  file_selector: ^1.0.3
+  path_provider: ^2.1.2
+  # 摩多：MODUO_PROFILE 独立配置要换 path_provider 的实现和偏好文件位置（lib/moduo/platform/mo_profile.dart）。
+  path_provider_platform_interface: ^2.1.2
+  shared_preferences_windows: ^2.4.1
+  path: ^1.9.1
+  package_info_plus: ^10.2.1
+  image_picker: ^1.1.2
+  permission_handler: ^12.0.0+1
+  glassmorphism: ^3.0.0
+  http: ^1.3.0
+  dio: ^5.1.0
+  xml: ^6.5.0
+  # 蜜柑计划的番剧页。BSD-3-Clause，Dart 团队的包，原来就是间接依赖。
+  html: ^0.15.4
+  yaml: ^3.1.3
+  webdav_client: ^1.2.2
+  crypto: ^3.0.3
+  cryptography: ^2.7.0
+  # 认番的共用部分（服务端和客户端用同一份；服务端仓库引用这里）。
+  moduo_match:
+    path: packages/moduo_match
+  cached_network_image: ^3.4.1
+  hugeicons: ^0.0.10
+  url_launcher: ^6.3.1
+  universal_html: ^2.2.4
+  kmbal_ionicons: ^1.0.0
+  image: ^4.5.4
+  intl: ^0.20.2
+  uuid: ^4.5.1
+  transparent_image: ^2.0.1
+  wakelock_plus: ^1.7.0
+  screen_brightness: ^2.1.3
+  volume_controller: ^3.4.0
+  # 手柄插件（GPL-3.0），拷自 makabaka11/universal_gamepad 的 26e2c8a8，改动见 third_party/universal_gamepad/MODUO.md。
+  universal_gamepad:
+    path: third_party/universal_gamepad
+  sqflite: ^2.3.2
+  # 用于桌面平台。sqflite_common、sqflite_common_ffi 钉死版本：COMMIT 撞 SQLITE_BUSY 以后 ffi 后台不清事务号、连接卡死，
+  # lib/moduo/platform/mo_sqlite_guard.dart 用 sqflite_common 的内部接口原地强制 ROLLBACK 绕过去。升级前先跑
+  # test/moduo_sqlite_busy_test.dart 的两条回归测试。
+  sqflite_common: 2.5.6
+  sqflite_common_ffi: 2.3.7+1
+  sqlite3: ^2.9.4  # Windows 上固定加载随包的 sqlite3.dll（lib/moduo/platform/mo_sqlite.dart）
+  video_player: 2.9.5
+  media_kit:
+    path: packages/media_kit
+  media_kit_video:
+    path: packages/media_kit_video
+  media_kit_libs_video:
+    path: third_party/media-kit-upstream/libs/universal/media_kit_libs_video
+  # Windows 上不带 Erika：用去掉了 Windows 平台的拷贝，见 packages/erika_flutter/pubspec.yaml
+  erika_flutter:
+    path: packages/erika_flutter
+  qr_flutter: ^4.1.0  # 用于生成二维码
+  mobile_scanner: ^7.2.0
+  flutter_svg: ^2.0.14  # 用于显示SVG图标
+  flutter_markdown: ^0.7.1
+  desktop_drop: ^0.6.1
+  # Local fork: secondary windows use the same Flutter engine/isolate so the
+  # player page can move without serializing playback state.
+  desktop_multi_window:
+    path: packages/desktop_multi_window
+  cupertino_icons: ^1.0.8
+  # Pure Dart subtitle decoding keeps HarmonyOS independent from platform
+  # channels while preserving CJK legacy encoding fallbacks.
+  charset: ^2.0.1
+  cp949_codec: ^1.0.2
+  enough_convert: ^1.6.0
+  system_info2: ^3.0.1
+  hotkey_manager: ^0.2.3
+  adaptive_platform_ui: ^0.1.98
+  liquid_glass_widgets: ^0.21.3
+  dynamic_color: ^1.6.0
+  ffi: ^2.1.3
+  smb_connect: ^0.0.9
+  danmaku_canvas:
+    path: packages/danmaku_canvas
+  nipaplay_smb2:
+    path: packages/nipaplay_smb2
+  battery_plus: ^7.0.0
+  pinyin: ^3.3.0
+  rust_lib_nipaplay:
+    path: rust_builder
+  flutter_rust_bridge: 2.12.0
+  flutter_js: ^0.8.0
+  # Optional plugin danmaku renderer host (enabled only on Android/iOS).
+  # 4.14+ requires Dart >=3.10 which the HarmonyOS fork (3.35.8, Dart 3.9.2) cannot resolve.
+  webview_flutter: ^4.13.1
+  audioplayers: ^6.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  msix: ^3.16.13
+  # The "flutter_lints" package below contains a set of recommended lints to
+  # encourage good coding practices. The lint set provided by the package is
+  # activated in the `analysis_options.yaml` file located at the root of your
+  # package. See that file for information about deactivating specific lint
+  # rules and activating additional ones.
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.1
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  web:
+    generate: true
+    image_path: "icons/moduo-icon.png"
+    background_color: "#ffffff"
+    theme_color: "#ffffff"
+  windows:
+    generate: true
+    image_path: "icons/moduo-icon.png"
+    icon_size: 48
+  macos:
+    generate: true
+    image_path: "icons/moduo-icon.png"
+  linux:
+    generate: true
+    image_path: "icons/moduo-icon.png"
+
+  # Android：摩多占位图标（源图见 icons/moduo-icon*.png）
+  image_path: "icons/moduo-icon.png"
+  adaptive_icon_background: "#1F7A8C"
+  adaptive_icon_foreground: "icons/moduo-icon-foreground.png"
+  adaptive_icon_monochrome: "icons/moduo-icon-foreground.png"
+
+  # iOS：摩多占位图标
+  image_path_ios: "icons/moduo-icon.png"
+  image_path_ios_dark_transparent:  "icons/moduo-icon-dark.png"
+  remove_alpha_ios: true
+
+hooks:
+  user_defines:
+    sqlite3:
+      source: system
+      name: sqlite3
+      name_windows: winsqlite3
+
+# For information on the generic Dart part of this file, see the
+# following page: https://dart.dev/tools/pub/pubspec
+# The following section is specific to Flutter packages.
+flutter:
+  generate: true
+  assets:
+    - pubspec.lock
+    - packages/adaptive_platform_ui/pubspec.yaml
+    - packages/danmaku_canvas/pubspec.yaml
+    - packages/nipaplay_smb2/pubspec.yaml
+    - third_party/smb_connect/pubspec.yaml
+    - assets/build_info.json
+    - assets/moduo/bangumi_data_mikan.json
+    - assets/moduo/app.ico
+    - assets/moduo/tray-on-dark.ico
+    - assets/moduo/tray-on-light.ico
+    - assets/logo.png
+    - assets/logo2.png
+    - assets/images/logo512.png
+    - assets/backempty.png
+    - assets/girl.png
+    - assets/nipaplay.png
+    - assets/dandanplay.png
+    - assets/bangumi.png
+    - assets/avatar.png
+    - assets/images/main_image.png
+    - assets/images/main_image_mobile.png
+    - assets/subfont.ttf
+    - assets/jellyfin.svg
+    - assets/emby.svg
+    - assets/danmaku-fill.svg
+    - assets/danmaku-off-fill.svg
+    - assets/sfx/
+    - assets/images/
+    # web assets (generated by build_and_copy_web.sh)
+    - assets/web/
+    - assets/shaders/anime4k/
+    - assets/shaders/crt/
+    - assets/plugins/builtin/
+    - assets/plugins/custom/
+    - assets/sql/
+  # GPU着色器文件
+  shaders:
+    - assets/shaders/danmaku/msdf_text.frag
+    - assets/shaders/danmaku/msdf_text_next.frag
+    
+  # The following line ensures that the Material Icons font is
+  # included with your application, so that you can use the icons in
+  # the material Icons class.
+  uses-material-design: true
+
+  # To add assets to your application, add an assets section, like this:
+  # An image asset can refer to one or more resolution-specific "variants", see
+  # https://flutter.dev/to/resolution-aware-images
+
+  # For details regarding adding assets from package dependencies, see
+  # https://flutter.dev/to/asset-from-package
+
+  # To add custom fonts to your application, add a fonts section here,
+  # in this "flutter" section. Each entry in this list should have a
+  # "family" key with the font family name, and a "fonts" key with a
+  # list giving the asset and other descriptors for the font. For
+  # example:
+  fonts:
+    - family: subfont
+      fonts:
+        - asset: assets/subfont.ttf
+    # 摩多：uosc 带的图标字体（MaterialIconsRound 的子集，按名字连字）。没有视频时摩多自己画的播放层顶栏用它，
+    # 和 uosc 画的顶栏同一套字形（MoUoscTopKey）。文件就是 uosc 用的那一份，不另拷。
+    - family: UoscIcons
+      fonts:
+        - asset: windows/uosc/fonts/uosc_icons.otf
+  #       - asset: fonts/Schyler-Italic.ttf
+  #         style: italic
+  #   - family: Trajan Pro
+  #     fonts:
+  #       - asset: fonts/TrajanPro.ttf
+  #       - asset: fonts/TrajanPro_Bold.ttf
+  #         weight: 700
+  #
+  # For details regarding fonts from package dependencies,
+  # see https://flutter.dev/to/font-from-package
+
+# Add dependency_overrides for all media_kit related packages
+dependency_overrides:
+  # Windows upstream 2.4.1 writes preferences synchronously on the UI isolate.
+  shared_preferences_windows:
+    path: packages/shared_preferences_windows
+  # Upstream 2.1.1 reads the monitor brightness over DDC/CI at startup and on every WM_SIZE / WM_ACTIVATEAPP /
+  # WM_CLOSE / WM_DESTROY (20-100 ms on the platform thread each). The fork reads it only when asked.
+  screen_brightness_windows:
+    path: packages/screen_brightness_windows
+  # Linux 3.47-only forks live in pubspec_overrides.linux.yaml. Keeping that
+  # profile out of this shared graph lets every platform use its pinned SDK.
+  # Forked from 0.21.3 to fix obfuscated shape geometry and retain Android blur layers.
+  liquid_glass_widgets:
+    path: packages/liquid_glass_widgets
+  media_kit:
+    path: packages/media_kit
+  media_kit_video:
+    path: packages/media_kit_video
+  media_kit_libs_video:
+    path: third_party/media-kit-upstream/libs/universal/media_kit_libs_video
+  adaptive_platform_ui:
+    path: packages/adaptive_platform_ui
+  media_kit_libs_linux:
+    path: third_party/media-kit-upstream/libs/linux/media_kit_libs_linux
+  media_kit_libs_ios_video:
+    path: third_party/media-kit-upstream/libs/ios/media_kit_libs_ios_video
+  media_kit_libs_android_video:
+    path: third_party/media-kit-upstream/libs/android/media_kit_libs_android_video
+  media_kit_libs_windows_video:
+    path: third_party/media-kit-upstream/libs/windows/media_kit_libs_windows_video
+  media_kit_libs_macos_video:
+    path: third_party/media-kit-upstream/libs/macos/media_kit_libs_macos_video
+  smb_connect:
+    path: third_party/smb_connect
+  kmbal_ionicons:
+    path: third_party/kmbal_ionicons
+  volume_controller:
+    path: third_party/volume_controller
+
+
+
+msix_config:
+  store: true
+  language: zh-CN
+  identity_name: moduo.Moduo
+  publisher: CN=moduo
+  publisher_display_name: moduo
+  display_name: 摩多
+  msix_version: 0.1.0.0
+  logo_path: icons\moduo-icon.png

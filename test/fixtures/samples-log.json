@@ -1,0 +1,212 @@
+[
+ {
+  "url": "https://unpkg.com/bangumi-data@0.3/dist/data.json",
+  "method": "GET",
+  "status": 200,
+  "bytes": 7929988,
+  "type": "application/json",
+  "file": "(not in repo) bangumi-data/data.json",
+  "at": "2026-11-14 22:04:48",
+  "ms": 588
+ },
+ {
+  "url": "https://mikanani.me/",
+  "method": "GET",
+  "status": 200,
+  "bytes": 190573,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/mikan/home.html",
+  "at": "2026-11-14 22:04:53",
+  "ms": 690
+ },
+ {
+  "url": "https://mikanani.me/Home/BangumiCoverFlowByDayOfWeek?year=2026&seasonStr=%E7%A7%8B",
+  "method": "GET",
+  "status": 200,
+  "bytes": 79797,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/mikan/coverflow-2026-autumn.html",
+  "at": "2026-11-14 22:04:57",
+  "ms": 553
+ },
+ {
+  "url": "https://mikanani.me/Home/BangumiCoverFlowByDayOfWeek?year=2026&seasonStr=%E5%A4%8F",
+  "method": "GET",
+  "status": 200,
+  "bytes": 94010,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/mikan/coverflow-2026-summer.html",
+  "at": "2026-11-14 22:05:01",
+  "ms": 704
+ },
+ {
+  "url": "https://mikanani.me/Home/Bangumi/4061",
+  "method": "GET",
+  "status": 200,
+  "bytes": 349870,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/mikan/bangumi-multi-4061.html",
+  "at": "2026-11-14 22:05:46",
+  "ms": 1088
+ },
+ {
+  "url": "https://mikanani.me/Home/Bangumi/3141",
+  "method": "GET",
+  "status": 404,
+  "bytes": 16990,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/mikan/bangumi-long-3141.html",
+  "at": "2026-11-14 22:05:50",
+  "ms": 440
+ },
+ {
+  "url": "https://mikanani.me/Home/Bangumi/641",
+  "method": "GET",
+  "status": 200,
+  "bytes": 831476,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/mikan/bangumi-old-641.html",
+  "at": "2026-11-14 22:05:55",
+  "ms": 1240
+ },
+ {
+  "url": "https://mikanani.me/Home/Bangumi/4121",
+  "method": "GET",
+  "status": 200,
+  "bytes": 80254,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/mikan/bangumi-single-4121.html",
+  "at": "2026-11-14 22:05:59",
+  "ms": 578
+ },
+ {
+  "url": "https://mikanani.me/Home/Bangumi/4128",
+  "method": "GET",
+  "status": 200,
+  "bytes": 44378,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/mikan/bangumi-empty-4128.html",
+  "at": "2026-11-14 22:06:03",
+  "ms": 551
+ },
+ {
+  "url": "https://mikanani.me/Home/Bangumi/999999",
+  "method": "GET",
+  "status": 200,
+  "bytes": 190573,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/mikan/bangumi-missing-999999.html",
+  "at": "2026-11-14 22:06:08",
+  "ms": 928
+ },
+ {
+  "url": "https://mikanani.me/Home/ExpandEpisodeTable?bangumiId=4061&subtitleGroupId=382&take=65",
+  "method": "GET",
+  "status": 200,
+  "bytes": 49346,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/mikan/expand-4061-382.html",
+  "at": "2026-11-14 22:07:06",
+  "ms": 587
+ },
+ {
+  "url": "https://mikanani.me/Home/Search?searchstr=%E8%91%AC%E9%80%81%E7%9A%84%E8%8A%99%E8%8E%89%E8%8E%B2",
+  "method": "GET",
+  "status": 200,
+  "bytes": 4298519,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/mikan/search-hits.html",
+  "at": "2026-11-14 22:07:11",
+  "ms": 1576
+ },
+ {
+  "url": "https://mikanani.me/Home/Search?searchstr=qwertyzxcvmoduo",
+  "method": "GET",
+  "status": 200,
+  "bytes": 17724,
+  "type": "text/html; charset=utf-8",
+  "file": "test/fixtures/mikan/search-none.html",
+  "at": "2026-11-14 22:07:15",
+  "ms": 437
+ },
+ {
+  "url": "https://mikanani.me/RSS/Bangumi?bangumiId=4061&subgroupid=382",
+  "method": "GET",
+  "status": 200,
+  "bytes": 17065,
+  "type": "application/xml; charset=utf-8",
+  "file": "test/fixtures/mikan/rss-4061-382.xml",
+  "at": "2026-11-14 22:07:19",
+  "ms": 406
+ },
+ {
+  "url": "https://mikanani.me/RSS/Bangumi?bangumiId=4121&subgroupid=370",
+  "method": "GET",
+  "status": 200,
+  "bytes": 1264,
+  "type": "application/xml; charset=utf-8",
+  "file": "test/fixtures/mikan/rss-4121-370.xml",
+  "at": "2026-11-14 22:07:23",
+  "ms": 232
+ },
+ {
+  "url": "https://mikanani.me/RSS/Bangumi?bangumiId=4061",
+  "method": "GET",
+  "status": 200,
+  "bytes": 75846,
+  "type": "application/xml; charset=utf-8",
+  "file": "test/fixtures/mikan/rss-4061.xml",
+  "at": "2026-11-14 22:07:27",
+  "ms": 523
+ },
+ {
+  "url": "https://api.bgm.tv/calendar",
+  "method": "GET",
+  "status": 200,
+  "bytes": 85286,
+  "type": "application/json; charset=utf-8",
+  "file": "test/fixtures/bangumi/calendar.json",
+  "at": "2026-11-14 22:07:39",
+  "ms": 425
+ },
+ {
+  "url": "https://api.bgm.tv/v0/subjects?type=2&cat=1&year=2026&month=10&sort=rank&limit=50&offset=0",
+  "method": "GET",
+  "status": 200,
+  "bytes": 415679,
+  "type": "application/json",
+  "file": "test/fixtures/bangumi/browse-2026-10-tv.json",
+  "at": "2026-11-14 22:07:46",
+  "ms": 3288
+ },
+ {
+  "url": "https://api.bgm.tv/v0/search/subjects?limit=20&offset=0",
+  "method": "POST",
+  "status": 200,
+  "bytes": 28965,
+  "type": "application/json",
+  "file": "test/fixtures/bangumi/search-keyword.json",
+  "at": "2026-11-14 22:07:50",
+  "ms": 211
+ },
+ {
+  "url": "https://api.bgm.tv/v0/search/subjects?limit=20&offset=0&_case=tag",
+  "method": "POST",
+  "status": 200,
+  "bytes": 129379,
+  "type": "application/json",
+  "file": "test/fixtures/bangumi/search-empty-keyword-tag.json",
+  "at": "2026-11-14 22:07:54",
+  "ms": 270
+ },
+ {
+  "url": "https://api.animes.garden/resources?subject=537738&pageSize=100",
+  "method": "GET",
+  "status": 200,
+  "bytes": 57457,
+  "type": "application/json; charset=utf-8",
+  "file": "test/fixtures/animegarden/resources-537738.json",
+  "at": "2026-11-14 22:07:57",
+  "ms": 361
+ }
+]
