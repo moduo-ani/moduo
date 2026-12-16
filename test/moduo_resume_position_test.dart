@@ -8,7 +8,7 @@ void main() {
       expect(moResumePosition(296365, 300021), 296365);   // 3.6 s before the end: still worth playing
     });
     test('past the end (the file was replaced by a shorter one): from the start', () {
-      expect(moResumePosition(200000, 20021), 0);         // real desktop 11-23: was kept, progress 9.99 = watched
+      expect(moResumePosition(200000, 20021), 0);         // used to be kept, so the episode showed as watched (progress 9.99)
     });
     test('within the last 3 s: from the start', () {
       expect(moResumePosition(18000, 20021), 0);

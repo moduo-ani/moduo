@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 180
     env:
       FLUTTER_VERSION: 3.44.6
+      # The runner's console code page is cp1252; the release script prints Chinese.
+      PYTHONUTF8: "1"
       # libmpv with Lua (see README.md and tool/release/build_release.py).
       LIBMPV_URL: https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-dev-x86_64-v3-20261111-git-bcde6b93cc.7z
       LIBMPV_7Z_SHA256: 19d9bb4c5f8249f48c2413a0b7c473116552b8cf55404a67a5a568b2d8b09bcb

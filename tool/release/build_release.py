@@ -64,10 +64,15 @@ def check_update_key(root=ROOT):
 
 
 def git(*args):
-    return subprocess.run(["git", "-C", ROOT, *args], capture_output=True, text=True).stdout.strip()
+    return subprocess.run(["git", "-C", ROOT, *args], capture_output=True, encoding="utf-8",
+                          errors="replace").stdout.strip()
 
 
 def main():
+    # 输出编码装不下中文时（GitHub 的 Windows 机器上默认是 cp1252）转义掉，不让一行输出把构建弄成失败。
+    # 编码本身不改，本机管道和 PowerShell 里看到的和原来一样。
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="backslashreplace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--libmpv", default=os.environ.get("MODUO_LIBMPV"))
     ap.add_argument("--qbt-nox", default=os.environ.get("MODUO_QBT_NOX_DIR"))
