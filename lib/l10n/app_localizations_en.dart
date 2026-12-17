@@ -2051,22 +2051,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Moduo is a modified version of this open-source project. This is the upstream author\'s repository, not Moduo\'s own.';
 
   @override
-  String get moduoUpstreamGatewayTitle =>
-      'Use the NipaPlay upstream gateway (personal testing only)';
-
-  @override
-  String get moduoUpstreamGatewaySubtitle =>
-      'When on, danmaku, DanDanPlay recognition and login, and daily picks go through the NipaPlay author\'s servers. This switch will be removed once Moduo has its own danmaku service.';
-
-  @override
-  String get moduoUpstreamGatewayEnabledMessage =>
-      'Using the NipaPlay upstream gateway. Danmaku and recognition now go through the upstream author\'s servers.';
-
-  @override
-  String get moduoUpstreamGatewayDisabledMessage =>
-      'NipaPlay upstream gateway turned off';
-
-  @override
   String get newSeriesDanmakuServiceNotConfigured =>
       'No danmaku service is configured, so the new season schedule is unavailable (its data comes from DanDanPlay).';
 

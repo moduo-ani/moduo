@@ -300,8 +300,6 @@ void main(List<String> args) async {
   await MoLiveGuard.loadLocalAddresses();
   MoLiveGuard.install();
 
-  // 摩多：读取联网功能开关（上游网关默认关闭）
-  await ModuoServices.load();
   // 摩多自己的联网出口（订阅源、种子、Bangumi 的代理和番剧资料来源）：
   // 识别和下载器开始发请求之前读好设置。
   try {

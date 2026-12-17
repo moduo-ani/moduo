@@ -24,7 +24,7 @@ void main() {
 
     expect(
       SystemProxyService.instance
-          .findProxy(Uri.parse('https://nipaplay.aimes-soft.com/')),
+          .findProxy(Uri.parse('https://example.com/')),
       'PROXY 127.0.0.1:7897;DIRECT',
     );
     expect(

@@ -2,9 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nipaplay/services/danmaku_matching_service.dart';
-import 'package:nipaplay/utils/network_settings.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:nipaplay/moduo/moduo_services.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -71,9 +69,8 @@ void main() {
       expect(sources.last, contains('candidate.probePath,'));
     });
 
-    test('logged-out users are rejected before a match request is created',
-        () async {
-      SharedPreferences.setMockInitialValues({ModuoServices.upstreamGatewayKey: true});
+    test('matching is refused before a match request is created', () async {
+      SharedPreferences.setMockInitialValues({});
       await expectLater(
         DanmakuMatchingService.instance.matchVideo(
           fileName: 'episode.mkv',
@@ -84,14 +81,15 @@ void main() {
       );
     });
 
-    test('third-party matching is accessible without a Dandanplay account',
+    test('matching is not available, whatever server was saved before',
         () async {
       SharedPreferences.setMockInitialValues({
-        ModuoServices.upstreamGatewayKey: true,
         'dandanplay_server_url': 'https://third-party.example/danmaku',
+        'dandanplay_server_mode': 'custom',
       });
-      await DanmakuMatchingService.instance.ensureAccess();
-      expect(await DanmakuMatchingService.instance.canAccess(), isTrue);
+      await expectLater(DanmakuMatchingService.instance.ensureAccess(),
+          throwsA(isA<StateError>()));
+      expect(await DanmakuMatchingService.instance.canAccess(), isFalse);
     });
 
     test('all app matching callers use the shared matching facade', () {
@@ -132,48 +130,5 @@ void main() {
         expect(source, isNot(contains('/api/v2/search/episodes')));
       }
     });
-  });
-
-  group('Dandanplay gateway migration', () {
-    test('both official gateways are offered as built-in servers', () {
-      expect(
-        NetworkSettings.getAvailableServers().map((server) => server['url']),
-        [
-          NetworkSettings.hongKongServer,
-          NetworkSettings.chinaServer,
-        ],
-      );
-    });
-
-    test('defaults to automatic selection resolving to the Hong Kong gateway',
-        () async {
-      SharedPreferences.setMockInitialValues({ModuoServices.upstreamGatewayKey: true});
-      expect(
-        await NetworkSettings.getDandanplayServerMode(),
-        DandanplayServerMode.auto,
-      );
-      expect(
-        await NetworkSettings.getDandanplayServer(),
-        NetworkSettings.primaryServer,
-      );
-    });
-
-    for (final legacyUrl in [
-      'https://api.dandanplay.net',
-      'https://api.dandanplay.net/',
-      'http://139.224.252.88:16001',
-      'http://139.224.252.88:16001/',
-    ]) {
-      test('migrates legacy server $legacyUrl to the gateway', () async {
-        SharedPreferences.setMockInitialValues({
-          ModuoServices.upstreamGatewayKey: true,
-          'dandanplay_server_url': legacyUrl,
-        });
-        expect(
-          await NetworkSettings.getDandanplayServer(),
-          NetworkSettings.primaryServer,
-        );
-      });
-    }
   });
 }

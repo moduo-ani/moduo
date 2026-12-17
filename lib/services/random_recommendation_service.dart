@@ -1,75 +1,16 @@
-import 'dart:convert';
-
-import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:nipaplay/models/search_model.dart';
-import 'package:nipaplay/moduo/moduo_services.dart';
 import 'package:nipaplay/services/dandanplay_http_client.dart'
     show DandanplayServiceDisabled;
-import 'package:nipaplay/services/nipaplay_server_router.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+/// 底座的「每日随机推荐」挂在上游作者的站点上，摩多不连，所以这里没有数据。
 class RandomRecommendationService {
   RandomRecommendationService._();
 
   static final RandomRecommendationService instance =
       RandomRecommendationService._();
 
-  static const String _endpointPath = '/api/random-recommendations';
-  static const String _cacheKey = 'daily_random_recommendations_cache';
-  static const Duration _requestTimeout = Duration(seconds: 8);
-
-  /// 随机推荐只部署在官方站点上，因此跟随官方主/备用线路，
-  /// 但不受用户自填的第三方弹弹play网关影响。
-  Future<String> resolveEndpoint() async {
-    final siteBase = await NipaplayServerRouter.instance.officialSiteBase();
-    return '$siteBase$_endpointPath';
-  }
-
   Future<DailyRandomRecommendations> fetchDailyRecommendations() async {
-    // 摩多：随机推荐挂在上游站点上，上游网关开关关闭（默认）时不请求。
-    if (!await ModuoServices.isUpstreamGatewayEnabled()) {
-      throw DandanplayServiceDisabled();
-    }
-    try {
-      final endpoint = await resolveEndpoint();
-      final response = await http.get(Uri.parse(endpoint),
-          headers: {'Accept': 'application/json'}).timeout(_requestTimeout);
-      if (response.statusCode != 200) {
-        throw Exception('HTTP ${response.statusCode}');
-      }
-
-      final data = json.decode(utf8.decode(response.bodyBytes));
-      if (data is! Map<String, dynamic> || data['success'] != true) {
-        throw const FormatException('Invalid random recommendations payload');
-      }
-
-      final recommendations = DailyRandomRecommendations.fromJson(data);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_cacheKey, json.encode(recommendations.toJson()));
-      return recommendations;
-    } catch (e) {
-      debugPrint('[RandomRecommendationService] 官方推荐接口不可用，尝试本地缓存: $e');
-      final cached = await _readCachedRecommendations();
-      if (cached != null) {
-        return cached;
-      }
-      rethrow;
-    }
-  }
-
-  Future<DailyRandomRecommendations?> _readCachedRecommendations() async {
-    final prefs = await SharedPreferences.getInstance();
-    final cachedString = prefs.getString(_cacheKey);
-    if (cachedString == null || cachedString.isEmpty) return null;
-
-    try {
-      final data = json.decode(cachedString);
-      if (data is! Map<String, dynamic>) return null;
-      return DailyRandomRecommendations.fromJson(data);
-    } catch (_) {
-      return null;
-    }
+    throw DandanplayServiceDisabled();
   }
 }
 

@@ -165,9 +165,6 @@ class TrendingBangumiService {
         'limit': '$limit',
       },
     );
-    final timestamp =
-        (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
-    final appSecret = await DandanplayService.getAppSecret();
     final prefs = await SharedPreferences.getInstance();
     // 摩多：不用弹弹play 账号时不带存着的令牌（ModuoServices.dandanplayAccountAllowed）。
     final token = ModuoServices.dandanplayAccountAllowed
@@ -178,14 +175,6 @@ class TrendingBangumiService {
       headers: {
         'Accept': 'application/json',
         'User-Agent': DandanplayService.userAgent,
-        'X-AppId': DandanplayService.appId,
-        'X-Timestamp': '$timestamp',
-        'X-Signature': DandanplayService.generateSignature(
-          DandanplayService.appId,
-          timestamp,
-          query.apiPath,
-          appSecret,
-        ),
         if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
       },
     ).timeout(_requestTimeout);

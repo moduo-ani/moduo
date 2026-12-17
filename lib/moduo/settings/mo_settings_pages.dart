@@ -15,7 +15,6 @@ import 'package:nipaplay/moduo/settings/mo_about_components.dart';
 import 'package:nipaplay/moduo/download/mo_dl_settings_speed.dart';
 import 'package:nipaplay/moduo/download/mo_downloader_settings_page.dart';
 import 'package:nipaplay/moduo/subscribe/mo_auto_download_view.dart';
-import 'package:nipaplay/moduo/moduo_services.dart';
 import 'package:nipaplay/moduo/player/ui/mo_player_text.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_forms.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_network.dart';
@@ -70,7 +69,6 @@ import 'package:nipaplay/utils/crt_shader_manager.dart';
 import 'package:nipaplay/utils/external_player_utils.dart';
 import 'package:nipaplay/utils/image_cache_manager.dart';
 import 'package:nipaplay/utils/mpv_utils.dart';
-import 'package:nipaplay/utils/network_settings.dart';
 import 'package:nipaplay/utils/settings_storage.dart';
 import 'package:nipaplay/utils/theme_notifier.dart';
 import 'package:nipaplay/utils/video_player_state.dart';
@@ -1385,24 +1383,6 @@ class MoNetworkPage extends StatefulWidget {
 class _MoNetworkPageState extends State<MoNetworkPage> {
   String _ua = PlayerFactory.getCustomPlayerUA();
   String _proxy = PlayerFactory.getHttpProxy();
-  DandanplayServerMode _mode = DandanplayServerMode.auto;
-  String _custom = '';
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
-  }
-
-  Future<void> _load() async {
-    final mode = await NetworkSettings.getDandanplayServerMode();
-    final custom = await NetworkSettings.getCustomServer();
-    if (!mounted) return;
-    setState(() {
-      _mode = mode;
-      _custom = custom;
-    });
-  }
 
   Future<void> _editUa() async {
     final input = await moPromptText(
@@ -1441,103 +1421,45 @@ class _MoNetworkPageState extends State<MoNetworkPage> {
     }
   }
 
-  Future<void> _editCustomDandan() async {
-    final input = await moPromptText(
-      context,
-      title: '自定义弹弹play API 服务器',
-      label: '地址',
-      initialValue: _custom,
-      hint: '留空回到默认服务器',
-      validate: (v) => v.isEmpty || NetworkSettings.isValidServerUrl(v)
-          ? null
-          : '要是 http:// 或 https:// 开头的地址',
-    );
-    if (input == null) return;
-    if (input.isEmpty) {
-      await NetworkSettings.clearCustomServer();
-      await NetworkSettings.resetToDefaultServer();
-    } else {
-      await NetworkSettings.setDandanplayServer(input);
-    }
-    await _load();
-  }
-
   @override
   Widget build(BuildContext context) {
-    // 设置 → 网络：代理、番剧资料来源、测试连接、播放网络视频时、
-    // 弹弹play（上游网关）。底座的「网络检测」（测的是底座的服务）由「测试连接」代替；底座的
-    // 「Bangumi API 服务器」跟着「番剧资料来源」的接口地址走，不再单独出现。
-    return ValueListenableBuilder<bool>(
-      valueListenable: ModuoServices.upstreamGatewayNotifier,
-      builder: (context, gatewayOn, _) => MoSetBody(
-        title: '在线服务',
-        lead: MoNetText.lead,
-        children: [
-          const MoNetSections(),
-          const MoSetGroup('播放网络视频时'),
-          MoSetCard(children: [
-            MoSetRow(
-              title: 'User-Agent',
-              description: _ua.isEmpty ? '内核默认' : _ua,
-              trailing: MoSetControls(children: [
-                if (_ua.isNotEmpty)
-                  MoButton(
-                    label: '恢复默认',
-                    kind: MoButtonKind.ghost,
-                    small: true,
-                    onTap: () async {
-                      await PlayerFactory.saveCustomPlayerUA('');
-                      if (mounted) setState(() => _ua = '');
-                    },
-                  ),
-                MoButton(label: '修改', small: true, onTap: () => unawaited(_editUa())),
-              ]),
-            ),
-            if (supportsUnifiedHttpProxySetting(
-                isWeb: false, platform: defaultTargetPlatform))
-              MoSetRow(
-                title: '播放用的 HTTP 代理',
-                description: _proxy.isEmpty
-                    ? '用于播放网络视频和连接媒体服务器，与上面的代理无关'
-                    : _proxy,
-                trailing: MoButton(label: '修改', small: true, onTap: () => unawaited(_editProxy())),
-              ),
-          ]),
-          if (gatewayOn) ...[
-            const MoSetGroup('弹弹play（上游网关）'),
-            MoSetCard(children: [
-              MoSetRow(
-                title: '弹弹play 服务器',
-                description: '弹幕和识别经过的弹弹play 服务器',
-                trailing: MoSelect<DandanplayServerMode>(
-                  value: _mode,
-                  options: [
-                    const MoSelectOption(DandanplayServerMode.auto, '自动选择'),
-                    const MoSelectOption(DandanplayServerMode.hongKong, '香港（域名）'),
-                    const MoSelectOption(DandanplayServerMode.china, '国内（IP 直连）'),
-                    if (_custom.isNotEmpty)
-                      MoSelectOption(DandanplayServerMode.custom, '自定义 $_custom'),
-                  ],
-                  onChanged: (v) async {
-                    if (v == DandanplayServerMode.custom) {
-                      await NetworkSettings.setDandanplayServer(_custom);
-                    } else {
-                      await NetworkSettings.setDandanplayServerMode(v);
-                    }
-                    await _load();
+    // 设置 → 网络：代理、番剧资料来源、测试连接、播放网络视频时。底座的「网络检测」（测的是底座的服务）
+    // 由「测试连接」代替；底座的「Bangumi API 服务器」跟着「番剧资料来源」的接口地址走，不再单独出现。
+    return MoSetBody(
+      title: '在线服务',
+      lead: MoNetText.lead,
+      children: [
+        const MoNetSections(),
+        const MoSetGroup('播放网络视频时'),
+        MoSetCard(children: [
+          MoSetRow(
+            title: 'User-Agent',
+            description: _ua.isEmpty ? '内核默认' : _ua,
+            trailing: MoSetControls(children: [
+              if (_ua.isNotEmpty)
+                MoButton(
+                  label: '恢复默认',
+                  kind: MoButtonKind.ghost,
+                  small: true,
+                  onTap: () async {
+                    await PlayerFactory.saveCustomPlayerUA('');
+                    if (mounted) setState(() => _ua = '');
                   },
                 ),
-              ),
-              MoSetRow(
-                title: '自定义弹弹play API 服务器',
-                description: _custom.isEmpty ? '没有设置' : _custom,
-                trailing: MoButton(
-                    label: '修改', small: true, onTap: () => unawaited(_editCustomDandan())),
-              ),
+              MoButton(label: '修改', small: true, onTap: () => unawaited(_editUa())),
             ]),
-          ],
-        ],
-      ),
+          ),
+          if (supportsUnifiedHttpProxySetting(
+              isWeb: false, platform: defaultTargetPlatform))
+            MoSetRow(
+              title: '播放用的 HTTP 代理',
+              description: _proxy.isEmpty
+                  ? '用于播放网络视频和连接媒体服务器，与上面的代理无关'
+                  : _proxy,
+              trailing: MoButton(label: '修改', small: true, onTap: () => unawaited(_editProxy())),
+            ),
+        ]),
+      ],
     );
   }
 }
@@ -1651,145 +1573,133 @@ class MoDeveloperPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final dev = context.watch<DeveloperOptionsProvider>();
     final vs = MoPlayerSettings.of(context);
-    return ValueListenableBuilder<bool>(
-      valueListenable: ModuoServices.upstreamGatewayNotifier,
-      builder: (context, gatewayOn, _) => MoSetBody(
-        title: '开发者选项',
-        lead: '排查问题用的开关和信息。',
-        children: [
-          MoSetCard(children: [
-            MoSetRow(
-              title: '使用 NipaPlay 上游网关（仅供个人测试）',
-              description: '开启后弹幕、弹弹play 识别和每日推荐经过 NipaPlay 作者的服务器',
-              trailing: MoSwitch(
-                value: gatewayOn,
-                semanticLabel: '使用 NipaPlay 上游网关',
-                onChanged: (v) => unawaited(ModuoServices.setUpstreamGatewayEnabled(v)),
-              ),
+    return MoSetBody(
+      title: '开发者选项',
+      lead: '排查问题用的开关和信息。',
+      children: [
+        MoSetCard(children: [
+          MoSetRow(
+            title: '允许自签名证书',
+            description: '所有连接不检查证书，仅用于内网或调试',
+            trailing: MoSwitch(
+              value: dev.allowInvalidCertsGlobal,
+              semanticLabel: '允许自签名证书',
+              onChanged: (v) => unawaited(dev.setAllowInvalidCertsGlobal(v)),
             ),
-            MoSetRow(
-              title: '允许自签名证书',
-              description: '所有连接不检查证书，仅用于内网或调试',
-              trailing: MoSwitch(
-                value: dev.allowInvalidCertsGlobal,
-                semanticLabel: '允许自签名证书',
-                onChanged: (v) => unawaited(dev.setAllowInvalidCertsGlobal(v)),
-              ),
+          ),
+          MoSetRow(
+            title: '显示 CPU、内存和帧率',
+            trailing: MoSwitch(
+              value: dev.showSystemResources,
+              semanticLabel: '显示 CPU、内存和帧率',
+              onChanged: (v) => unawaited(dev.setShowSystemResources(v)),
             ),
-            MoSetRow(
-              title: '显示 CPU、内存和帧率',
-              trailing: MoSwitch(
-                value: dev.showSystemResources,
-                semanticLabel: '显示 CPU、内存和帧率',
-                onChanged: (v) => unawaited(dev.setShowSystemResources(v)),
-              ),
+          ),
+        ]),
+        const MoSetGroup('日志'),
+        MoSetCard(children: [
+          MoSetRow(
+            title: '收集调试日志',
+            trailing: MoSwitch(
+              value: dev.enableDebugLogCollection,
+              semanticLabel: '收集调试日志',
+              onChanged: (v) async {
+                await dev.setEnableDebugLogCollection(v);
+                if (v) {
+                  DebugLogService().startCollecting();
+                } else {
+                  DebugLogService().stopCollecting();
+                }
+              },
             ),
-          ]),
-          const MoSetGroup('日志'),
-          MoSetCard(children: [
-            MoSetRow(
-              title: '收集调试日志',
-              trailing: MoSwitch(
-                value: dev.enableDebugLogCollection,
-                semanticLabel: '收集调试日志',
-                onChanged: (v) async {
-                  await dev.setEnableDebugLogCollection(v);
-                  if (v) {
-                    DebugLogService().startCollecting();
-                  } else {
-                    DebugLogService().stopCollecting();
-                  }
+          ),
+          MoSetRow(
+            title: '日志写入文件',
+            description: '每秒写一次，保留最近 5 份',
+            trailing: MoSwitch(
+              value: dev.enableFileLog,
+              semanticLabel: '日志写入文件',
+              onChanged: (v) async {
+                await dev.setEnableFileLog(v);
+                if (v) {
+                  await FileLogService().start();
+                } else {
+                  await FileLogService().stop();
+                }
+              },
+            ),
+          ),
+          MoSetRow(
+            title: '日志',
+            trailing: MoSetControls(children: [
+              MoButton(
+                label: '打开文件夹',
+                kind: MoButtonKind.ghost,
+                small: true,
+                onTap: () async {
+                  final ok = await FileLogService().openLogDirectory();
+                  if (!ok && context.mounted) _toast(context, '无法打开日志文件夹');
                 },
               ),
-            ),
-            MoSetRow(
-              title: '日志写入文件',
-              description: '每秒写一次，保留最近 5 份',
-              trailing: MoSwitch(
-                value: dev.enableFileLog,
-                semanticLabel: '日志写入文件',
-                onChanged: (v) async {
-                  await dev.setEnableFileLog(v);
-                  if (v) {
-                    await FileLogService().start();
-                  } else {
-                    await FileLogService().stop();
-                  }
-                },
-              ),
-            ),
-            MoSetRow(
-              title: '日志',
-              trailing: MoSetControls(children: [
-                MoButton(
-                  label: '打开文件夹',
-                  kind: MoButtonKind.ghost,
-                  small: true,
-                  onTap: () async {
-                    final ok = await FileLogService().openLogDirectory();
-                    if (!ok && context.mounted) _toast(context, '无法打开日志文件夹');
-                  },
-                ),
-                MoButton(
-                  label: '查看',
-                  small: true,
-                  onTap: () => _openWindow(context, '终端输出', const DebugLogViewerPage()),
-                ),
-              ]),
-            ),
-            MoSetRow(
-              title: '打印 AI 返回内容',
-              description: vs.spoilerPreventionEnabled ? '防剧透调试用' : '需先开启弹幕的防剧透模式',
-              enabled: vs.spoilerPreventionEnabled,
-              trailing: MoSwitch(
-                value: vs.spoilerAiDebugPrintResponse,
-                semanticLabel: '打印 AI 返回内容',
-                onChanged: vs.spoilerPreventionEnabled
-                    ? (v) => unawaited(vs.setSpoilerAiDebugPrintResponse(v))
-                    : null,
-              ),
-            ),
-          ]),
-          const MoSetGroup('信息'),
-          MoSetCard(children: [
-            MoSetRow(
-              title: '构建信息',
-              description: '构建时间、处理器、内存和系统架构',
-              trailing: MoButton(
-                  label: '查看', small: true, onTap: () => unawaited(_showBuildInfo(context))),
-            ),
-            MoSetRow(
-              title: '依赖库版本',
-              trailing: MoButton(
+              MoButton(
                 label: '查看',
                 small: true,
-                onTap: () => unawaited(NipaplayWindow.show<void>(
-                  context: context,
-                  enableAnimation: false,
-                  barrierDismissible: true,
-                  barrierColor: Colors.transparent,
-                  child: const DependencyVersionsWindow(),
-                )),
+                onTap: () => _openWindow(context, '终端输出', const DebugLogViewerPage()),
               ),
+            ]),
+          ),
+          MoSetRow(
+            title: '打印 AI 返回内容',
+            description: vs.spoilerPreventionEnabled ? '防剧透调试用' : '需先开启弹幕的防剧透模式',
+            enabled: vs.spoilerPreventionEnabled,
+            trailing: MoSwitch(
+              value: vs.spoilerAiDebugPrintResponse,
+              semanticLabel: '打印 AI 返回内容',
+              onChanged: vs.spoilerPreventionEnabled
+                  ? (v) => unawaited(vs.setSpoilerAiDebugPrintResponse(v))
+                  : null,
             ),
-            MoSetRow(
-              title: '底座界面组件预览',
-              description: 'NipaPlay 原来的界面组件示例',
-              trailing: MoButton(
-                label: '查看',
-                small: true,
-                onTap: () => unawaited(NipaplayWindow.show<void>(
-                  context: context,
-                  enableAnimation: false,
-                  barrierDismissible: true,
-                  barrierColor: Colors.transparent,
-                  child: const NipaplayUiPreviewWindow(),
-                )),
-              ),
+          ),
+        ]),
+        const MoSetGroup('信息'),
+        MoSetCard(children: [
+          MoSetRow(
+            title: '构建信息',
+            description: '构建时间、处理器、内存和系统架构',
+            trailing: MoButton(
+                label: '查看', small: true, onTap: () => unawaited(_showBuildInfo(context))),
+          ),
+          MoSetRow(
+            title: '依赖库版本',
+            trailing: MoButton(
+              label: '查看',
+              small: true,
+              onTap: () => unawaited(NipaplayWindow.show<void>(
+                context: context,
+                enableAnimation: false,
+                barrierDismissible: true,
+                barrierColor: Colors.transparent,
+                child: const DependencyVersionsWindow(),
+              )),
             ),
-          ]),
-        ],
-      ),
+          ),
+          MoSetRow(
+            title: '底座界面组件预览',
+            description: 'NipaPlay 原来的界面组件示例',
+            trailing: MoButton(
+              label: '查看',
+              small: true,
+              onTap: () => unawaited(NipaplayWindow.show<void>(
+                context: context,
+                enableAnimation: false,
+                barrierDismissible: true,
+                barrierColor: Colors.transparent,
+                child: const NipaplayUiPreviewWindow(),
+              )),
+            ),
+          ),
+        ]),
+      ],
     );
   }
 }

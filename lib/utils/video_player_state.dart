@@ -42,8 +42,6 @@ import 'package:nipaplay/services/dandanplay_service.dart';
 // 带前缀的完整导入：part 文件里的跳过片头逻辑要用 http.get 直接打
 // Bangumi / AniList 的公开接口（无需令牌，走 WebRemoteAccessService 代理）。
 import 'package:nipaplay/services/dandanplay_http_client.dart' as ddp_http;
-import 'package:nipaplay/services/dandanplay_http_client.dart'
-    show DandanplayLoginRequired, DandanplayServiceDisabled;
 import 'package:nipaplay/moduo/player/mo_track_memory.dart';
 import 'package:nipaplay/moduo/moduo_services.dart';
 import 'package:nipaplay/moduo/player/mo_hotkeys.dart';
@@ -64,10 +62,7 @@ import 'package:nipaplay/moduo/player/ui/mo_player_text.dart';
 import 'package:nipaplay/moduo/player/mo_playlist_order.dart';
 import 'package:nipaplay/moduo/player/mo_subtitle_lift.dart';
 import 'package:nipaplay/moduo/player/mo_video_prefs.dart';
-import 'package:nipaplay/widgets/dandanplay_login_notice.dart';
-import 'package:nipaplay/services/danmaku_matching_service.dart';
 import 'package:nipaplay/services/bangumi_service.dart';
-import 'package:nipaplay/services/manual_danmaku_matcher.dart';
 import 'package:nipaplay/services/auto_sync_service.dart';
 import 'package:nipaplay/services/jellyfin_service.dart';
 import 'package:nipaplay/services/emby_service.dart';
@@ -378,7 +373,6 @@ class VideoPlayerState extends ChangeNotifier implements WindowListener {
   int _dfmStartupGateToken = 0;
   Completer<void>? _dfmStartupGateCompleter;
   bool _isDfmStartupGatePending = false;
-  int? _dandanplayLoginPromptGeneration;
 
   void _notifyListeners() {
     if (_isDisposed) {

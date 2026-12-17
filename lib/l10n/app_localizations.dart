@@ -3594,30 +3594,6 @@ abstract class AppLocalizations {
   /// **'摩多基于这个开源项目修改而来，这里是上游作者的仓库，不是摩多自己的仓库'**
   String get aboutUpstreamProjectHint;
 
-  /// No description provided for @moduoUpstreamGatewayTitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'使用 NipaPlay 上游网关（仅供个人测试）'**
-  String get moduoUpstreamGatewayTitle;
-
-  /// No description provided for @moduoUpstreamGatewaySubtitle.
-  ///
-  /// In zh, this message translates to:
-  /// **'打开后，弹幕、弹弹play 识别与登录、每日推荐会经过 NipaPlay 作者的服务器。摩多有了自己的弹幕服务后会移除这个开关。'**
-  String get moduoUpstreamGatewaySubtitle;
-
-  /// No description provided for @moduoUpstreamGatewayEnabledMessage.
-  ///
-  /// In zh, this message translates to:
-  /// **'已使用 NipaPlay 上游网关，弹幕和识别会经过上游作者的服务器'**
-  String get moduoUpstreamGatewayEnabledMessage;
-
-  /// No description provided for @moduoUpstreamGatewayDisabledMessage.
-  ///
-  /// In zh, this message translates to:
-  /// **'已停用 NipaPlay 上游网关'**
-  String get moduoUpstreamGatewayDisabledMessage;
-
   /// No description provided for @newSeriesDanmakuServiceNotConfigured.
   ///
   /// In zh, this message translates to:

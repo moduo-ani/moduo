@@ -1,6 +1,5 @@
 import 'package:flutter/widgets.dart';
 import 'package:nipaplay/constants/settings_keys.dart';
-import 'package:nipaplay/moduo/moduo_services.dart';
 import 'package:nipaplay/models/danmaku_auto_load_strategy.dart';
 import 'package:nipaplay/services/danmaku_matching_service.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
@@ -23,9 +22,7 @@ class DandanplayLoginNotice {
     if (!context.mounted) return;
     BlurSnackBar.show(
       context,
-      ModuoServices.upstreamGatewayEnabled
-          ? '弹弹play在线弹幕需要登录账号，已跳过，不影响视频播放。'
-          : '未配置弹幕服务，在线弹幕暂不可用，不影响视频播放。',
+      '未配置弹幕服务，在线弹幕暂不可用，不影响视频播放。',
       duration: const Duration(seconds: 4),
     );
   }

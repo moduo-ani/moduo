@@ -1929,20 +1929,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get aboutUpstreamProjectHint => '摩多基于这个开源项目修改而来，这里是上游作者的仓库，不是摩多自己的仓库';
 
   @override
-  String get moduoUpstreamGatewayTitle => '使用 NipaPlay 上游网关（仅供个人测试）';
-
-  @override
-  String get moduoUpstreamGatewaySubtitle =>
-      '打开后，弹幕、弹弹play 识别与登录、每日推荐会经过 NipaPlay 作者的服务器。摩多有了自己的弹幕服务后会移除这个开关。';
-
-  @override
-  String get moduoUpstreamGatewayEnabledMessage =>
-      '已使用 NipaPlay 上游网关，弹幕和识别会经过上游作者的服务器';
-
-  @override
-  String get moduoUpstreamGatewayDisabledMessage => '已停用 NipaPlay 上游网关';
-
-  @override
   String get newSeriesDanmakuServiceNotConfigured =>
       '未配置弹幕服务，新番时间表暂不可用（时间表数据来自弹弹play）';
 
@@ -4713,20 +4699,6 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get aboutUpstreamProjectHint => '摩多基於這個開源專案修改而來，這裡是上游作者的倉庫，不是摩多自己的倉庫';
-
-  @override
-  String get moduoUpstreamGatewayTitle => '使用 NipaPlay 上游閘道（僅供個人測試）';
-
-  @override
-  String get moduoUpstreamGatewaySubtitle =>
-      '開啟後，彈幕、彈彈play 識別與登入、每日推薦會經過 NipaPlay 作者的伺服器。摩多有了自己的彈幕服務後會移除這個開關。';
-
-  @override
-  String get moduoUpstreamGatewayEnabledMessage =>
-      '已使用 NipaPlay 上游閘道，彈幕和識別會經過上游作者的伺服器';
-
-  @override
-  String get moduoUpstreamGatewayDisabledMessage => '已停用 NipaPlay 上游閘道';
 
   @override
   String get newSeriesDanmakuServiceNotConfigured =>

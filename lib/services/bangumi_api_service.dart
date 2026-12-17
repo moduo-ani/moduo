@@ -802,22 +802,9 @@ class BangumiApiService {
       final uri = WebRemoteAccessService.proxyUri(targetUri);
       debugPrint('[Dandanplay Comments] 代理后URI: $uri');
 
-      final appSecret = await DandanplayService.getAppSecret();
-      final timestamp = (DateTime.now().toUtc().millisecondsSinceEpoch / 1000)
-          .round();
-      final apiPath = '/api/v2/bangumi/$bangumiId/comments';
-
       final Map<String, String> headers = {
         'User-Agent': _userAgent,
         'Accept': 'application/json',
-        'X-AppId': DandanplayService.appId,
-        'X-Signature': DandanplayService.generateSignature(
-          DandanplayService.appId,
-          timestamp,
-          apiPath,
-          appSecret,
-        ),
-        'X-Timestamp': '$timestamp',
       };
 
       final response = await http.get(uri, headers: headers).timeout(timeout);

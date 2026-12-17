@@ -1,12 +1,9 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as transport;
 import 'package:nipaplay/moduo/moduo_services.dart';
 import 'package:nipaplay/services/dandanplay_service.dart';
-import 'package:nipaplay/services/nipaplay_server_router.dart';
 import 'package:nipaplay/utils/http_header_utils.dart';
-import 'package:nipaplay/utils/network_settings.dart';
 
 export 'package:http/http.dart'
     hide get, post, put, patch, delete, head, read, readBytes;
@@ -15,7 +12,7 @@ class DandanplayLoginRequired extends StateError {
   DandanplayLoginRequired([super.message = '请先登录弹弹play账号后再使用弹弹play服务']);
 }
 
-/// 摩多：上游网关开关关闭（默认）时抛出，请求不会发出。
+/// 摩多：底座的弹弹play 客户端没有可用的服务器时抛出，请求不会发出。
 ///
 /// 继承 [DandanplayLoginRequired]，让已有的「无法访问弹弹play」分支
 /// 按正常的空状态处理，而不是当作网络错误。
@@ -57,106 +54,19 @@ class DandanplayHttpClient extends transport.BaseClient {
     return uri;
   }
 
-  static bool isAccountEntry(String method, Uri uri) {
-    return method == 'POST' &&
-        (uri.path.endsWith('/api/v2/login') ||
-            uri.path.endsWith('/api/v2/register'));
-  }
-
-  static bool _isRenewal(Uri uri) => uri.path.endsWith('/api/v2/login/renew');
-
   @override
   Future<transport.StreamedResponse> send(transport.BaseRequest request) async {
     final target = targetUri(request.url);
-    if (!await ModuoServices.allowsRequestTo(target) ||
-        !await ModuoServices.allowsRequestTo(request.url)) {
+    if (!ModuoServices.allowsRequestTo(target) ||
+        !ModuoServices.allowsRequestTo(request.url)) {
       throw DandanplayServiceDisabled();
     }
-    final authorization = _authorization();
-    final isGatewayTarget = NetworkSettings.isDandanplayServiceUri(target);
-    if (isGatewayTarget) {
-      if (!isAccountEntry(request.method, target)) {
-        // The desktop relay injects its token. The browser only knows the
-        // synchronized login state, and must never receive the desktop token.
-        if (kIsWeb && target != request.url && DandanplayService.isLoggedIn) {
-          return _inner.send(request);
-        }
-        if (authorization.isEmpty) throw DandanplayLoginRequired();
-        // 这里不能用 removeWhere/addAll 改写：http 的 headers 是自定义
-        // equals 的 LinkedHashMap，会踩到 dart-lang/sdk#64217。
-        addOrReplaceHeaders(request.headers, authorization);
-      }
-    } else {
-      final token = authorization['Authorization'];
-      final isSelectedCustomTarget = token != null &&
-          await NetworkSettings.isSelectedCustomDandanplayServiceUri(target);
-      if (isSelectedCustomTarget && !isAccountEntry(request.method, target)) {
-        // A selected custom server is an explicit trust decision. Give a
-        // compatible self-hosted proxy the same current account credential as
-        // the built-in gateways, even when an older caller omitted the header.
-        addOrReplaceHeaders(request.headers, authorization);
-      } else if (token != null && !isSelectedCustomTarget) {
-        // Only the custom server explicitly selected by the user is trusted to
-        // receive their Dandanplay account token. Keep stripping it from every
-        // unrelated provider handled by this shared client.
-        removeHeaderIfValueMatches(request.headers, 'authorization', token);
-      }
+    // 弹弹play 账号的令牌不交给别的服务（这个客户端也给 Bangumi、图片等其他服务用）。
+    final token = _authorization()['Authorization'];
+    if (token != null) {
+      removeHeaderIfValueMatches(request.headers, 'authorization', token);
     }
-    final response = await _sendOnce(request, target, isGatewayTarget);
-    final sent = authorization['Authorization'];
-    if (!isGatewayTarget ||
-        response.statusCode != 401 ||
-        sent == null ||
-        isAccountEntry(request.method, target) ||
-        _isRenewal(target)) {
-      return response;
-    }
-    // 网关拒绝了这份登录凭据：续期一次。续期成功就带新凭据重发这一次请求；
-    // 续期也被拒时，DandanplayService 清除登录并请用户重新登录。
-    final body = await response.stream.toBytes();
-    final renewed = await DandanplayService.handleTokenRefused(sent);
-    if (renewed && request is transport.Request) {
-      final retry = transport.Request(request.method, request.url)
-        ..followRedirects = request.followRedirects
-        ..maxRedirects = request.maxRedirects
-        ..persistentConnection = request.persistentConnection;
-      addOrReplaceHeaders(retry.headers, request.headers);
-      addOrReplaceHeaders(retry.headers, _authorization());
-      retry.bodyBytes = request.bodyBytes;
-      return _sendOnce(retry, target, isGatewayTarget);
-    }
-    return transport.StreamedResponse(
-      Stream.value(body),
-      response.statusCode,
-      contentLength: body.length,
-      request: response.request,
-      headers: response.headers,
-      isRedirect: response.isRedirect,
-      persistentConnection: response.persistentConnection,
-      reasonPhrase: response.reasonPhrase,
-    );
-  }
-
-  Future<transport.StreamedResponse> _sendOnce(
-      transport.BaseRequest request, Uri target, bool isGatewayTarget) async {
-    try {
-      final response = await _inner.send(request);
-      if (isGatewayTarget) {
-        // 网关自身故障（nginx 502/504、网关 5xx）也计入失败，
-        // 以便连续失败后由备用服务器接管。
-        if (response.statusCode >= 500) {
-          NipaplayServerRouter.instance.reportFailure(target);
-        } else {
-          NipaplayServerRouter.instance.reportSuccess(target);
-        }
-      }
-      return response;
-    } catch (error) {
-      if (isGatewayTarget) {
-        NipaplayServerRouter.instance.reportFailure(target);
-      }
-      rethrow;
-    }
+    return _inner.send(request);
   }
 
   @override

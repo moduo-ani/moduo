@@ -5,18 +5,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// 摩多对底座联网功能的统一开关。
 ///
-/// 底座（NipaPlay-Reload）有不少功能直接连上游作者运营的服务器：
-/// 弹弹play 网关（香港域名 / 国内 IP）、每日随机推荐、日志分享、翻译、
+/// 底座（NipaPlay-Reload）有不少功能直接连上游作者运营的服务：日志分享、翻译、
 /// 上游 GitHub 仓库的更新检查和插件市场。摩多是独立产品，默认一律不连。
+/// 底座原来经上游服务器访问弹弹play 的那一套（网关、线路选择、每日推荐）摩多里没有。
 ///
 /// 各调用点只在这里取判断，不改上游文件的结构，方便以后跟进上游修复。
 class ModuoServices {
   ModuoServices._();
-
-  /// 开发者选项里「使用 NipaPlay 上游网关（仅供个人测试）」的存储键。
-  ///
-  /// 摩多有了自己的弹幕服务后会移除这个开关。
-  static const String upstreamGatewayKey = 'moduo_use_upstream_gateway';
 
   /// 更新检查：底座查的是上游仓库的发布，摩多还没有自己的发布渠道，固定关闭。
   static const bool updateCheckEnabled = false;
@@ -44,7 +39,7 @@ class ModuoServices {
   static Future<int?> Function(String path)? resumePosition;
 
   /// 在线弹幕：正式版之前不做。关着时 Windows 上起播只找本机和 WebDAV 视频旁的同名
-  /// 弹幕文件，不走底座的在线识别和取弹幕（那条路本来也被网关开关挡着，这里连状态提示都不出）。
+  /// 弹幕文件，不走底座的在线识别和取弹幕（底座的弹弹play 客户端在摩多里没有服务器，这里连状态提示都不出）。
   static const bool onlineDanmakuEnabled = false;
 
   /// 现在这个平台上走不走在线弹幕（只管 Windows，其他平台照底座原样）。
@@ -126,48 +121,11 @@ class ModuoServices {
   @visibleForTesting
   static bool? debugDandanplayAccountAllowed;
 
-  /// 上游网关开关的当前值，供界面同步读取（启动时由 [load] 填好）。
-  static final ValueNotifier<bool> upstreamGatewayNotifier =
-      ValueNotifier<bool>(false);
-
-  /// 同步读取上游网关开关。未加载时为 false（即默认关闭）。
-  static bool get upstreamGatewayEnabled => upstreamGatewayNotifier.value;
-
-  /// 启动时调用一次，把存储的开关值读进 [upstreamGatewayNotifier]。
-  static Future<bool> load() => isUpstreamGatewayEnabled();
-
-  /// 读取上游网关开关（以存储为准，同时刷新 [upstreamGatewayNotifier]）。
-  static Future<bool> isUpstreamGatewayEnabled() async {
-    bool enabled = false;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      enabled = prefs.getBool(upstreamGatewayKey) ?? false;
-    } catch (_) {
-      enabled = false;
-    }
-    if (upstreamGatewayNotifier.value != enabled) {
-      upstreamGatewayNotifier.value = enabled;
-    }
-    return enabled;
-  }
-
-  static Future<void> setUpstreamGatewayEnabled(bool enabled) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(upstreamGatewayKey, enabled);
-    upstreamGatewayNotifier.value = enabled;
-  }
-
-  /// 上游网关一族的主机：NipaPlay 网关（香港域名、国内 IP、旧备用 IP）
-  /// 以及弹弹play 官方 API（底座用的是 NipaPlay 的 AppId）。
-  static bool isUpstreamGatewayUri(Uri uri) {
+  /// 弹弹play 的接口主机。底座自带的弹弹play 客户端没有自己的 AppId，在摩多里不往这里发请求；
+  /// 摩多自己的在线弹幕不经过底座的客户端。
+  static bool isDandanplayApiUri(Uri uri) {
     final host = uri.host.toLowerCase();
-    return host == 'nipaplay.aimes-soft.com' ||
-        host.endsWith('.aimes-soft.com') ||
-        host == 'aimes-soft.com' ||
-        host == '43.142.85.190' ||
-        host == '139.224.252.88' ||
-        host == 'dandanplay.net' ||
-        host.endsWith('.dandanplay.net');
+    return host == 'dandanplay.net' || host.endsWith('.dandanplay.net');
   }
 
   /// 上游作者的代码仓库（GitHub API、raw 文件、经 GitHub 加速代理转发的地址）。
@@ -180,16 +138,7 @@ class ModuoServices {
         text.contains('github.com/aimessoft/');
   }
 
-  /// 是否允许向 [uri] 发请求。
-  static Future<bool> allowsRequestTo(Uri uri) async {
-    if (isUpstreamRepoUri(uri)) return false;
-    if (isUpstreamGatewayUri(uri)) return isUpstreamGatewayEnabled();
-    return true;
-  }
-
-  /// 测试用：重置内存里的开关值。
-  @visibleForTesting
-  static void resetForTesting() {
-    upstreamGatewayNotifier.value = false;
-  }
+  /// 底座的请求能不能发往 [uri]。
+  static bool allowsRequestTo(Uri uri) =>
+      !isUpstreamRepoUri(uri) && !isDandanplayApiUri(uri);
 }

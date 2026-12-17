@@ -172,25 +172,13 @@ class BangumiService {
     int retryCount = 0;
     while (retryCount < item.maxRetries) {
       try {
-        const String appId = DandanplayService.appId;
-        final String appSecret = await DandanplayService.getAppSecret();
-        final int timestamp =
-            (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
 
-        final Uri parsedUri = Uri.parse(item.url);
-        final String apiPath = parsedUri.path;
-
-        final String signature = DandanplayService.generateSignature(
-            appId, timestamp, apiPath, appSecret);
 
         final response = await _client.get(
           WebRemoteAccessService.proxyUri(Uri.parse(item.url)),
           headers: {
             'Accept': 'application/json',
             'User-Agent': 'Moduo/0.1',
-            'X-AppId': appId,
-            'X-Timestamp': timestamp.toString(),
-            'X-Signature': signature,
           },
         ).timeout(Duration(seconds: 15 + retryCount * 5), onTimeout: () {
           throw TimeoutException('请求超时');

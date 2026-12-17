@@ -5,21 +5,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nipaplay/services/danmaku_cache_manager.dart';
 import 'package:nipaplay/services/dandanplay_service.dart';
 import 'package:nipaplay/utils/storage_service.dart';
+import 'package:nipaplay/services/dandanplay_http_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:nipaplay/moduo/moduo_services.dart';
 
-// #1024：新番的弹幕缓存只有 2 小时新鲜期。过期后不能马上删除，
-// 联网失败（离线）时要能回退使用，看过的集离线重播仍有弹幕。
+// 新番的弹幕缓存只有 2 小时新鲜期。过期后不能马上删除，清理只删超过保留期的。
 
 void main() {
-  // 测试绑定让所有 HTTP 请求返回 400，正好模拟联网取弹幕失败。
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('过了新鲜期的缓存保留下来，联网失败时回退使用', () async {
-    // 测的是底座的弹弹play 网关弹幕请求（其他平台照旧）；摩多在 Windows 上默认不用账号。
-    ModuoServices.debugDandanplayAccountAllowed = true;
-    addTearDown(() => ModuoServices.debugDandanplayAccountAllowed = null);
-    SharedPreferences.setMockInitialValues({ModuoServices.upstreamGatewayKey: true});
+  test('过了新鲜期的缓存保留下来，清理只删超过保留期的', () async {
+    SharedPreferences.setMockInitialValues({});
     final root = await Directory.systemTemp.createTemp('danmaku-offline-');
     StorageService.debugAppStorageDirectoryOverride = root;
     addTearDown(() async {
@@ -64,18 +59,14 @@ void main() {
       isNull,
     );
 
-    // 已登录但联网失败时，getDanmaku 回退到过期缓存。
-    await DandanplayService.saveLoginInfo('token', 'user', 'User');
-    addTearDown(DandanplayService.clearLoginInfo);
-    final result = await DandanplayService.getDanmaku('stale', 20000);
-    expect(result['fromCache'], isTrue);
-    expect(result['stale'], isTrue);
-    expect(result['comments'], hasLength(3));
-
-    // 没有任何缓存时照常报错。
+    // 底座的客户端不联网取弹幕：没有新鲜的缓存时报「未配置弹幕服务」。
+    await expectLater(
+      DandanplayService.getDanmaku('stale', 20000),
+      throwsA(isA<DandanplayServiceDisabled>()),
+    );
     await expectLater(
       DandanplayService.getDanmaku('missing', 20000),
-      throwsA(anything),
+      throwsA(isA<DandanplayServiceDisabled>()),
     );
   });
 }

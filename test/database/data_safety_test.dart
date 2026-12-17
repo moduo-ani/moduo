@@ -4,14 +4,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nipaplay/models/database/anime_episode_relation.dart';
 import 'package:nipaplay/models/database/asset_record.dart';
 import 'package:nipaplay/models/watch_history_database.dart';
 import 'package:nipaplay/services/anime_info/anime_info_service.dart';
 import 'package:nipaplay/services/database/database_service.dart';
-import 'package:nipaplay/utils/dandanplay_auth.dart';
 import 'package:nipaplay/utils/storage_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -98,11 +96,6 @@ void main() {
     await DatabaseService.upsertAssetRecord(DbAssetRecord(hashPre16MiBMd5: hash));
     await DatabaseService.linkVideoAssetToEpisode(hash,
         (await DatabaseService.getCommonEpisodeId(ddp, 101))!);
-    expect(await DandanplayAuth.getAppSecret(), 'server-managed');
-    final expectedSignature = base64Encode(sha256.convert(utf8.encode(
-        'nipaplayv11700000000/api/v2/matchsynthetic-review-secret')).bytes);
-    expect(DandanplayAuth.generateSignature(timestamp: 1700000000,
-        apiPath: '/api/v2/match', appSecret: 'synthetic-review-secret'), expectedSignature);
     expect(await legacyFile.readAsBytes(), orderedEquals(legacyBytes));
     for (final entry in sentinels.entries) {
       expect(await entry.key.readAsString(), entry.value);

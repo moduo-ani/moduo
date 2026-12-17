@@ -5,15 +5,12 @@ import 'package:kmbal_ionicons/kmbal_ionicons.dart';
 import 'package:nipaplay/app/app_display_surface.dart';
 import 'package:nipaplay/app/app_display_surface_scope.dart';
 import 'package:nipaplay/l10n/l10n.dart';
-import 'package:nipaplay/moduo/moduo_services.dart';
 import 'package:nipaplay/player_abstraction/player_factory.dart';
 import 'package:nipaplay/services/app_http_proxy.dart';
-import 'package:nipaplay/services/nipaplay_server_router.dart';
 import 'package:nipaplay/services/server_connectivity_service.dart';
 import 'package:nipaplay/settings/adaptive_settings_widgets.dart';
 import 'package:nipaplay/themes/cupertino/cupertino_adaptive_platform_ui.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_dialog.dart';
-import 'package:nipaplay/themes/nipaplay/widgets/blur_dropdown.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/hover_scale_text_button.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/tvos_remote_text_input_scope.dart';
 import 'package:nipaplay/utils/app_accent_color.dart';
@@ -37,19 +34,11 @@ class NetworkSettingsContent extends StatefulWidget {
 }
 
 class _NetworkSettingsContentState extends State<NetworkSettingsContent> {
-  final GlobalKey _serverDropdownKey = GlobalKey();
   final _connectivity = ServerConnectivityService.instance;
 
-  String _currentServer = '';
   String _currentBangumiServer = '';
-  DandanplayServerMode _currentMode = DandanplayServerMode.auto;
-  ServerRoutingSnapshot? _routing;
   bool _isLoading = true;
-  bool _isSavingCustom = false;
   bool _isSavingBangumiCustom = false;
-
-  /// 下拉菜单里代表「自动选择」的哨兵值（不是合法 URL）。
-  static const String _autoOptionValue = '__nipaplay_auto_server__';
 
   @override
   void initState() {
@@ -58,9 +47,6 @@ class _NetworkSettingsContentState extends State<NetworkSettingsContent> {
     _connectivity.dandanplayNotifier.addListener(_onConnectivityChanged);
     _connectivity.bangumiNotifier.addListener(_onConnectivityChanged);
     _connectivity.checkingNotifier.addListener(_onConnectivityChanged);
-    NipaplayServerRouter.instance.snapshotNotifier.addListener(
-      _onRoutingChanged,
-    );
   }
 
   @override
@@ -68,18 +54,11 @@ class _NetworkSettingsContentState extends State<NetworkSettingsContent> {
     _connectivity.dandanplayNotifier.removeListener(_onConnectivityChanged);
     _connectivity.bangumiNotifier.removeListener(_onConnectivityChanged);
     _connectivity.checkingNotifier.removeListener(_onConnectivityChanged);
-    NipaplayServerRouter.instance.snapshotNotifier.removeListener(
-      _onRoutingChanged,
-    );
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    // 摩多：上游网关开关关闭（默认）时，隐藏弹弹play / NipaPlay 线路选择。
-    final gatewayOn = ModuoServices.upstreamGatewayEnabled;
-
     if (_isLoading) {
       return const AdaptiveSettingsPage(
         children: [Center(child: CircularProgressIndicator())],
@@ -115,34 +94,6 @@ class _NetworkSettingsContentState extends State<NetworkSettingsContent> {
               phoneIcon: cupertino.CupertinoIcons.book,
               enabled: !_isSavingBangumiCustom,
               onTap: _editBangumiServer,
-            ),
-          ],
-        ),
-        if (gatewayOn) const SizedBox(height: 16),
-        if (gatewayOn)
-        AdaptiveSettingsSection(
-          children: [
-            AdaptiveSettingsTile<String>.dropdown(
-              title: l10n.dandanplayServer,
-              subtitle: _serverSubtitle(context),
-              icon: Ionicons.server_outline,
-              phoneIcon: cupertino.CupertinoIcons.cloud,
-              items: _serverDropdownItems(context),
-              onChanged: _changeServer,
-              dropdownKey: _serverDropdownKey,
-            ),
-            AdaptiveSettingsTile<void>.card(
-              title: _text(
-                context,
-                '自定义弹弹play API 服务器',
-                '自訂彈彈play API 伺服器',
-                'Custom DanDanPlay API Server',
-              ),
-              subtitle: _dandanplayCustomSubtitle(context),
-              icon: Ionicons.create_outline,
-              phoneIcon: cupertino.CupertinoIcons.pencil,
-              enabled: !_isSavingCustom,
-              onTap: _editDandanplayServer,
             ),
           ],
         ),
@@ -194,19 +145,6 @@ class _NetworkSettingsContentState extends State<NetworkSettingsContent> {
               ),
           ],
         ),
-        if (gatewayOn) const SizedBox(height: 16),
-        if (gatewayOn)
-        AdaptiveSettingsSection(
-          children: [
-            AdaptiveSettingsTile<void>.card(
-              title: l10n.serverDescriptionTitle,
-              subtitle: l10n.networkServerDescriptionPrimary,
-              icon: Ionicons.help_circle_outline,
-              phoneIcon: cupertino.CupertinoIcons.question_circle,
-              onTap: () {},
-            ),
-          ],
-        ),
       ],
     );
   }
@@ -215,136 +153,18 @@ class _NetworkSettingsContentState extends State<NetworkSettingsContent> {
     if (mounted) setState(() {});
   }
 
-  void _onRoutingChanged() {
-    if (!mounted) return;
-    setState(() {
-      _routing = NipaplayServerRouter.instance.snapshot;
-    });
-  }
-
-  /// 网络诊断：自动模式下先重新判定主/备用线路，再检测连通性。
+  /// 网络诊断：重新检测连通性。
   Future<void> _runDiagnostics() async {
-    final gatewayOn = await ModuoServices.isUpstreamGatewayEnabled();
-    if (gatewayOn && _currentMode == DandanplayServerMode.auto) {
-      await NipaplayServerRouter.instance.refresh();
-    }
     await _connectivity.checkConnectivity();
-    if (!mounted) return;
-    final mode = await NetworkSettings.getDandanplayServerMode();
-    final server = gatewayOn
-        ? await NipaplayServerRouter.instance.effectiveServer()
-        : '';
-    if (!mounted) return;
-    setState(() {
-      _currentMode = mode;
-      _currentServer = server;
-      _routing = NipaplayServerRouter.instance.snapshot;
-    });
   }
 
   Future<void> _loadCurrentServer() async {
-    final mode = await NetworkSettings.getDandanplayServerMode();
-    // 自动模式下顺带刷新一次判定，让界面能显示真实选中的线路。
-    final server = await ModuoServices.isUpstreamGatewayEnabled()
-        ? await NipaplayServerRouter.instance.effectiveServer()
-        : '';
     final bangumiServer = await NetworkSettings.getBangumiServer();
     if (!mounted) return;
     setState(() {
-      _currentMode = mode;
-      _currentServer = server;
       _currentBangumiServer = bangumiServer;
-      _routing = NipaplayServerRouter.instance.snapshot;
       _isLoading = false;
     });
-  }
-
-  Future<void> _changeServer(String optionValue) async {
-    if (optionValue == _autoOptionValue) {
-      await NetworkSettings.setDandanplayServerMode(
-        DandanplayServerMode.auto,
-      );
-    } else {
-      await NetworkSettings.setDandanplayServer(optionValue);
-    }
-    if (!mounted) return;
-    final mode = await NetworkSettings.getDandanplayServerMode();
-    final server = await NipaplayServerRouter.instance.effectiveServer();
-    if (!mounted) return;
-    setState(() {
-      _currentMode = mode;
-      _currentServer = server;
-    });
-    AdaptiveSnackBar.show(
-      context,
-      message: context.l10n.networkServerSwitchedTo(
-        _getServerDisplayName(context, optionValue),
-      ),
-      type: AdaptiveSnackBarType.success,
-    );
-  }
-
-  Future<void> _editDandanplayServer() async {
-    // 切到自动/固定模式后仍保留用户填过的自定义地址，这里回填便于再次修改。
-    final initialValue = await NetworkSettings.getCustomServer();
-    if (!mounted) return;
-    final title = _text(
-      context,
-      '自定义弹弹play API 服务器',
-      '自訂彈彈play API 伺服器',
-      'Custom DanDanPlay API Server',
-    );
-    final inputHint = context.l10n.customServerInputHint;
-    final invalidMessage = context.l10n.invalidServerAddress;
-    final switchedMessage = context.l10n.switchedToCustomServer;
-    final input = await _showServerInputDialog(
-      title: title,
-      message: inputHint,
-      initialValue: initialValue,
-    );
-    if (!mounted) return;
-    if (input == null) return;
-
-    if (input.isEmpty) {
-      // 留空表示清除自定义服务器并回到自动选择。
-      await NetworkSettings.clearCustomServer();
-      await _resetDandanplayServer();
-      return;
-    }
-
-    if (!NetworkSettings.isValidServerUrl(input)) {
-      AdaptiveSnackBar.show(
-        context,
-        message: invalidMessage,
-        type: AdaptiveSnackBarType.error,
-      );
-      return;
-    }
-
-    setState(() {
-      _isSavingCustom = true;
-    });
-    try {
-      await NetworkSettings.setDandanplayServer(input);
-      final mode = await NetworkSettings.getDandanplayServerMode();
-      final server = await NipaplayServerRouter.instance.effectiveServer();
-      if (!mounted) return;
-      setState(() {
-        _currentMode = mode;
-        _currentServer = server;
-      });
-      AdaptiveSnackBar.show(
-        context,
-        message: switchedMessage,
-        type: AdaptiveSnackBarType.success,
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSavingCustom = false;
-        });
-      }
-    }
   }
 
   Future<void> _editBangumiServer() async {
@@ -412,39 +232,6 @@ class _NetworkSettingsContentState extends State<NetworkSettingsContent> {
       if (mounted) {
         setState(() {
           _isSavingBangumiCustom = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _resetDandanplayServer() async {
-    final message = _text(
-      context,
-      '已切换到默认服务器',
-      '已切換到預設伺服器',
-      'Switched to default server.',
-    );
-    setState(() {
-      _isSavingCustom = true;
-    });
-    try {
-      await NetworkSettings.resetToDefaultServer();
-      final mode = await NetworkSettings.getDandanplayServerMode();
-      final server = await NipaplayServerRouter.instance.effectiveServer();
-      if (!mounted) return;
-      setState(() {
-        _currentMode = mode;
-        _currentServer = server;
-      });
-      AdaptiveSnackBar.show(
-        context,
-        message: message,
-        type: AdaptiveSnackBarType.success,
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isSavingCustom = false;
         });
       }
     }
@@ -777,118 +564,11 @@ class _NetworkSettingsContentState extends State<NetworkSettingsContent> {
     return result;
   }
 
-  List<DropdownMenuItemData<String>> _serverDropdownItems(
-    BuildContext context,
-  ) {
-    final items = <DropdownMenuItemData<String>>[
-      DropdownMenuItemData(
-        title: _text(
-          context,
-          '自动选择（推荐）',
-          '自動選擇（推薦）',
-          'Automatic (Recommended)',
-        ),
-        value: _autoOptionValue,
-        isSelected: _currentMode == DandanplayServerMode.auto,
-        description: _autoDescription(context),
-      ),
-      DropdownMenuItemData(
-        title: _text(
-          context,
-          '香港服务器（域名）',
-          '香港伺服器（網域）',
-          'Hong Kong Server (Domain)',
-        ),
-        value: NetworkSettings.hongKongServer,
-        isSelected: _currentMode == DandanplayServerMode.hongKong,
-        description: NetworkSettings.hongKongServer,
-      ),
-      DropdownMenuItemData(
-        title: _text(
-          context,
-          '国内服务器（IP 直连）',
-          '國內伺服器（IP 直連）',
-          'China Server (Direct IP)',
-        ),
-        value: NetworkSettings.chinaServer,
-        isSelected: _currentMode == DandanplayServerMode.china,
-        description: NetworkSettings.chinaServer,
-      ),
-    ];
-
-    if (_currentMode == DandanplayServerMode.custom &&
-        _currentServer.isNotEmpty) {
-      items.add(
-        DropdownMenuItemData(
-          title: context.l10n.customServerWithValue(_currentServer),
-          value: _currentServer,
-          isSelected: true,
-        ),
-      );
-    }
-
-    return items;
-  }
-
-  /// 自动模式下的说明文本，展示依据（IP 归属地）与当前实际线路。
-  String _autoDescription(BuildContext context) {
-    final base = _text(
-      context,
-      '按 IP 归属地自动选择国内或香港服务器，并在线路异常时自动切换备用服务器',
-      '依 IP 歸屬地自動選擇國內或香港伺服器，並在線路異常時自動切換備用伺服器',
-      'Pick the China or Hong Kong server by IP region, with automatic failover.',
-    );
-    final routing = _routing;
-    if (routing == null || routing.detectedRegion == null) {
-      return base;
-    }
-    final regionText =
-        routing.detectedRegion == NetworkSettings.autoRegionChina
-            ? _text(context, '已判定为国内网络', '已判定為國內網路', 'Region: China')
-            : _text(context, '已判定为海外网络', '已判定為海外網路', 'Region: Overseas');
-    return '$base\n$regionText';
-  }
-
-  /// 服务器选择项下方的摘要，自动模式会带上当前生效线路。
-  String _serverSubtitle(BuildContext context) {
-    switch (_currentMode) {
-      case DandanplayServerMode.auto:
-        final parts = <String>[
-          _text(context, '自动选择', '自動選擇', 'Automatic'),
-          '${_text(context, '当前', '目前', 'Current')}: '
-              '${_getServerDisplayName(context, _currentServer)}',
-        ];
-        if (_routing?.failoverActive == true) {
-          parts.add(
-            _text(
-              context,
-              '线路异常，已临时切换备用服务器',
-              '線路異常，已臨時切換備用伺服器',
-              'Failover active.',
-            ),
-          );
-        }
-        return parts.join('\n');
-      case DandanplayServerMode.hongKong:
-      case DandanplayServerMode.china:
-      case DandanplayServerMode.custom:
-        return context.l10n.currentServer(
-          _getServerDisplayName(context, _currentServer),
-        );
-    }
-  }
-
   String _diagnosticsSubtitle(BuildContext context) {
     final checkingText = _connectivity.isChecking
         ? _text(context, '检测中…', '檢測中…', 'Checking...')
         : _text(context, '点击重新检测', '點擊重新檢測', 'Tap to check again');
-    if (!ModuoServices.upstreamGatewayEnabled) {
-      return '${_text(context, '弹幕服务：未配置', '彈幕服務：未設定', 'Danmaku service: not configured')}\n'
-          'Bangumi: ${_statusText(context, _connectivity.bangumiAvailable)}\n'
-          '$checkingText';
-    }
-    return '${_getServerDisplayName(context, _currentServer)}\n'
-        '弹弹play: ${_statusText(context, _connectivity.dandanplayAvailable)}\n'
+    return '${_text(context, '弹幕服务：未配置', '彈幕服務：未設定', 'Danmaku service: not configured')}\n'
         'Bangumi: ${_statusText(context, _connectivity.bangumiAvailable)}\n'
         '$checkingText';
   }
@@ -905,13 +585,6 @@ class _NetworkSettingsContentState extends State<NetworkSettingsContent> {
     );
   }
 
-  String _dandanplayCustomSubtitle(BuildContext context) {
-    if (NetworkSettings.isCustomServer(_currentServer)) {
-      return _currentServer;
-    }
-    return context.l10n.customServerInputHint;
-  }
-
   String _statusText(BuildContext context, bool? available) {
     if (available == null) {
       // 摩多：联网识别和找番都关着时不检测，写「未检测」，不写成「检测中」或「不可用」。
@@ -922,29 +595,6 @@ class _NetworkSettingsContentState extends State<NetworkSettingsContent> {
     return available
         ? _text(context, '可用', '可用', 'Available')
         : _text(context, '不可用', '不可用', 'Unavailable');
-  }
-
-  String _getServerDisplayName(BuildContext context, String serverUrl) {
-    if (serverUrl == _autoOptionValue) {
-      return _text(context, '自动选择', '自動選擇', 'Automatic');
-    }
-    if (serverUrl == NetworkSettings.hongKongServer) {
-      return _text(
-        context,
-        '香港服务器',
-        '香港伺服器',
-        'Hong Kong Server',
-      );
-    }
-    if (serverUrl == NetworkSettings.chinaServer) {
-      return _text(
-        context,
-        '国内服务器',
-        '國內伺服器',
-        'China Server',
-      );
-    }
-    return serverUrl;
   }
 
   String _text(

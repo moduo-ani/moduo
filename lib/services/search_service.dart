@@ -263,22 +263,11 @@ class SearchService {
   /// 发送经过认证的HTTP请求（使用DanDanPlay标准认证）
   Future<http.Response> _makeAuthenticatedRequest(String url) async {
     try {
-      const String appId = DandanplayService.appId;
-      final String appSecret = await DandanplayService.getAppSecret();
-      final int timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
 
-      final Uri parsedUri = Uri.parse(url);
-      final String apiPath = parsedUri.path;
-      final String signature = DandanplayService.generateSignature(
-          appId, timestamp, apiPath, appSecret);
 
       final headers = {
         'Accept': 'application/json',
         'User-Agent': 'Moduo/0.1',
-        'X-AppId': appId,
-        'X-Signature': signature,
-        'X-Timestamp': timestamp.toString(),
       };
 
       // 如果已登录，添加Authorization头

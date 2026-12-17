@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,9 +5,10 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:nipaplay/models/trending_bangumi.dart';
 import 'package:nipaplay/providers/home_sections_settings_provider.dart';
+import 'package:nipaplay/services/dandanplay_http_client.dart'
+    show DandanplayServiceDisabled;
 import 'package:nipaplay/services/trending_bangumi_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:nipaplay/moduo/moduo_services.dart';
 
 void main() {
   test('desktop ranking actions stay beside the section title', () {
@@ -127,79 +127,15 @@ void main() {
     });
   });
 
-  group('TrendingBangumiService retry', () {
-    test('retries transient HTTP and API errors before succeeding', () async {
-      SharedPreferences.setMockInitialValues({
-        ModuoServices.upstreamGatewayKey: true,
-        'dandanplay_app_secret': 'test-secret',
-        'dandanplay_server_url': 'https://example.test',
-      });
-      var requestCount = 0;
-      final client = MockClient((request) async {
-        requestCount++;
-        if (requestCount == 1) {
-          return http.Response('temporarily unavailable', 503);
-        }
-        if (requestCount == 2) {
-          return http.Response(
-            json.encode({
-              'success': false,
-              'errorMessage': 'temporary ranking error',
-            }),
-            200,
-          );
-        }
-        return http.Response.bytes(
-          utf8.encode(json.encode({
-            'success': true,
-            'summary': {'rankingType': 'hot', 'period': 'week'},
-            'bangumiList': [
-              {
-                'animeId': 789,
-                'animeTitle': '重试成功',
-                'imageUrl': 'https://example.test/retry.jpg',
-                'rank': 1,
-                'heat': '99.9',
-              },
-            ],
-          })),
-          200,
-        );
-      });
-      final delays = <Duration>[];
-      final retries = <TrendingRetryProgress>[];
-      final service = TrendingBangumiService.forTesting(
-        client: client,
-        delay: (duration) async => delays.add(duration),
-      );
-
-      final result = await service.fetch(
-        const TrendingBangumiQuery(kind: TrendingRankingKind.allHot),
-        forceRefresh: true,
-        onRetry: retries.add,
-      );
-
-      expect(requestCount, 3);
-      expect(retries.map((progress) => progress.retryNumber), [1, 2]);
-      expect(retries.every((progress) => progress.maxRetries == 2), isTrue);
-      expect(delays, const [
-        Duration(milliseconds: 500),
-        Duration(milliseconds: 1200),
-      ]);
-      expect(result.items.single.anime.id, 789);
-    });
-
-    test('does not retry a non-transient client response', () async {
-      SharedPreferences.setMockInitialValues({
-        ModuoServices.upstreamGatewayKey: true,
-        'dandanplay_app_secret': 'test-secret',
-        'dandanplay_server_url': 'https://example.test',
-      });
+  group('TrendingBangumiService', () {
+    test('does not fetch the ranking: no request, refused as not configured',
+        () async {
+      SharedPreferences.setMockInitialValues({});
       var requestCount = 0;
       final service = TrendingBangumiService.forTesting(
         client: MockClient((request) async {
           requestCount++;
-          return http.Response('unauthorized', 401);
+          return http.Response('{}', 200);
         }),
         delay: (_) async {},
       );
@@ -209,16 +145,15 @@ void main() {
           const TrendingBangumiQuery(kind: TrendingRankingKind.allHot),
           forceRefresh: true,
         ),
-        throwsA(isA<Exception>()),
+        throwsA(isA<DandanplayServiceDisabled>()),
       );
-      expect(requestCount, 1);
+      expect(requestCount, 0);
     });
   });
 
   test('existing Home order automatically includes the ranking section',
       () async {
     SharedPreferences.setMockInitialValues({
-      ModuoServices.upstreamGatewayKey: true,
       'home_sections_order': <String>[
         'continue_watching',
         'today_series',

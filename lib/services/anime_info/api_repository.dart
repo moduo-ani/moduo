@@ -192,10 +192,7 @@ class _APIRepository {
 
   static Future<String> _requestDandanplayDanmakuJson(int ddpEpiId) async {
     final apiPath = '/api/v2/comment/$ddpEpiId';
-    final baseUrl = await NetworkSettings.getDandanplayServer();
-    final appSecret = await DandanplayAuth.getAppSecret();
-    final timestamp =
-        (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
+    final baseUrl = await DandanplayService.getApiBaseUrl();
     final uri = Uri.parse('$baseUrl$apiPath').replace(
       queryParameters: const <String, String>{
         'withRelated': 'true',
@@ -205,14 +202,7 @@ class _APIRepository {
       uri,
       headers: <String, String>{
         'Accept': 'application/json',
-        'User-Agent': DandanplayAuth.userAgent,
-        'X-AppId': DandanplayAuth.appId,
-        'X-Signature': DandanplayAuth.generateSignature(
-          timestamp: timestamp,
-          apiPath: apiPath,
-          appSecret: appSecret,
-        ),
-        'X-Timestamp': '$timestamp',
+        'User-Agent': DandanplayService.userAgent,
       },
     );
     if (response.statusCode != 200) {

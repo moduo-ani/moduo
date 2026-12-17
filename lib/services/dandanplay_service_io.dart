@@ -7,27 +7,21 @@ import 'package:nipaplay/services/dandanplay_http_client.dart' as http;
 import 'package:nipaplay/moduo/moduo_services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nipaplay/constants/danmaku/mode.dart';
-import 'package:nipaplay/utils/network_settings.dart';
-import 'package:nipaplay/utils/danmaku_parser.dart';
 import 'package:nipaplay/constants/settings_keys.dart';
 import 'danmaku_cache_manager.dart';
-import 'debug_log_service.dart';
 import 'android_saf_service.dart';
 import 'package:nipaplay/utils/remote_media_fetcher.dart';
 import 'package:nipaplay/utils/media_filename_parser.dart';
 import 'package:nipaplay/services/web_remote_access_service.dart';
-import 'package:nipaplay/services/nipaplay_server_router.dart';
 import 'package:nipaplay/src/rust/api/media_probe.dart' as rust_media;
 import 'package:nipaplay/src/rust/rust_init.dart';
 
 class DandanplayService {
-  static const String appId = "nipaplayv1";
   static const String userAgent = "NipaPlay/1.0";
   static const String _linkedBangumiAccountKey =
       'dandanplay_linked_bangumi_account';
   static const String _loginTimestampKey = 'dandanplay_login_timestamp';
   static String? _token;
-  static String? _appSecret;
   static const String _videoCacheKey = 'video_recognition_cache';
   static const String _animeSearchCacheKey = 'dandanplay_anime_search_cache';
   static const Duration _animeSearchCacheDuration = Duration(days: 7);
@@ -46,9 +40,6 @@ class DandanplayService {
   static String? _screenName;
   static Map<String, dynamic>? _linkedBangumiAccount;
   static int? _loginTimestamp;
-  static const Duration _danmakuRequestTimeout = Duration(seconds: 10);
-  static const int _danmakuRequestMaxAttempts = 2;
-  static const Duration _danmakuRetryDelay = Duration(milliseconds: 600);
   static final Map<String, List<Map<String, dynamic>>> _animeSearchMemoryCache =
       {};
   static final Map<String, DateTime> _animeSearchMemoryCacheTime = {};
@@ -74,22 +65,12 @@ class DandanplayService {
     return DateTime.tryParse(raw);
   }
 
-  /// Only the Dandanplay provider requires a Dandanplay account.
-  static Future<bool> canAccessCurrentServer() async {
-    // 摩多：上游网关开关关闭（默认）时，弹弹play 一律不可用，也不去取网关地址。
-    if (!await ModuoServices.isUpstreamGatewayEnabled()) return false;
-    return !NetworkSettings.isDandanplayServiceUri(
-            Uri.parse(await getApiBaseUrl())) ||
-        authorizationHeaders.isNotEmpty;
-  }
+  /// 摩多：底座的弹弹play 客户端没有可用的服务器（没有自己的 AppId），一律不可用。
+  /// 摩多自己的在线弹幕不经过这里。
+  static Future<bool> canAccessCurrentServer() async => false;
 
   static Future<void> ensureLoggedInForMatching() async {
-    if (!await ModuoServices.isUpstreamGatewayEnabled()) {
-      throw http.DandanplayServiceDisabled();
-    }
-    if (!await canAccessCurrentServer()) {
-      throw http.DandanplayLoginRequired();
-    }
+    throw http.DandanplayServiceDisabled();
   }
 
   /// 供仍保留独立请求实现的匹配器复用当前登录凭据。
@@ -121,18 +102,11 @@ class DandanplayService {
         .contains(target);
   }
 
-  static Map<String, String> _buildLoginRenewHeaders({
-    required int timestamp,
-    required String apiPath,
-    required String appSecret,
-  }) {
+  static Map<String, String> _buildLoginRenewHeaders() {
     return {
       'Content-Type': 'application/json',
       'Accept': 'application/json',
       'User-Agent': userAgent,
-      'X-AppId': appId,
-      'X-Signature': generateSignature(appId, timestamp, apiPath, appSecret),
-      'X-Timestamp': '$timestamp',
       'Authorization': 'Bearer $_token',
     };
   }
@@ -208,28 +182,18 @@ class DandanplayService {
     return;
   }
 
-  /// 获取弹幕相关 API 基础 URL（包含用户自定义设置与主/备用自动选择）
-  static Future<String> getApiBaseUrl() async {
-    return await NipaplayServerRouter.instance.effectiveServer();
-  }
+  /// 弹幕相关 API 的基础地址：底座的客户端在摩多里没有服务器，请求不会发出。
+  static Future<String> getApiBaseUrl() async =>
+      throw http.DandanplayServiceDisabled();
 
-  /// 获取账号相关 API 基础 URL。
-  ///
-  /// 网关是弹弹play上游的透明代理，账号接口同样受主/备自动选择影响，
-  /// 否则国内用户登录仍会走不稳定的香港线路。
-  static Future<String> getAccountApiBaseUrl() async {
-    return await NipaplayServerRouter.instance.effectiveServer();
-  }
+  /// 账号相关 API 的基础地址：同 [getApiBaseUrl]。
+  static Future<String> getAccountApiBaseUrl() async =>
+      throw http.DandanplayServiceDisabled();
 
   // 预加载最近更新的动画数据
   static Future<void> preloadRecentAnimes() async {
     try {
       debugPrint('[弹弹play服务] 开始预加载最近更新的番剧数据');
-
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
-      const apiPath = '/api/v2/bangumi/recent';
       final baseUrl = await getApiBaseUrl();
       final apiUrl = '$baseUrl/api/v2/bangumi/recent?limit=20';
 
@@ -238,14 +202,6 @@ class DandanplayService {
         headers: {
           'Accept': 'application/json',
           'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp,
-            apiPath,
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp',
           if (_token != null) 'Authorization': 'Bearer $_token',
         },
       );
@@ -352,7 +308,7 @@ class DandanplayService {
 
   static Future<bool>? _refusalCheck;
 
-  /// 网关拒绝了带着当前登录凭据的请求（401）。先续期一次，成功则返回 true，
+  /// 服务端拒绝了带着当前登录凭据的请求（401）。先续期一次，成功则返回 true，
   /// 调用方可以带新凭据重试；续期也被拒，就清除登录并通知界面。
   /// 同时到达的多次拒绝只确认一次。
   static Future<bool> handleTokenRefused(String? authorization) {
@@ -384,17 +340,10 @@ class DandanplayService {
     if (tokenAtStart == null) return _RenewOutcome.unavailable;
     try {
       const apiPath = '/api/v2/login/renew';
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
 
       final apiBaseUrl = await getAccountApiBaseUrl();
       final requestUri = Uri.parse('$apiBaseUrl$apiPath');
-      final headers = _buildLoginRenewHeaders(
-        timestamp: timestamp,
-        apiPath: apiPath,
-        appSecret: appSecret,
-      );
+      final headers = _buildLoginRenewHeaders();
       final requestResult = await _requestLoginRenewWithFallback(
         requestUri: requestUri,
         headers: headers,
@@ -668,22 +617,6 @@ class DandanplayService {
     }
   }
 
-  // 获取appSecret
-  static Future<String> getAppSecret() async {
-    return _appSecret ??= 'server-managed';
-  }
-
-  static String generateSignature(
-    String appId,
-    int timestamp,
-    String apiPath,
-    String appSecret,
-  ) {
-    final signatureString = '$appId$timestamp$apiPath$appSecret';
-    final hash = sha256.convert(utf8.encode(signatureString));
-    return base64.encode(hash.bytes);
-  }
-
   /// 所有精确弹幕匹配统一经过此入口，避免各媒体源重复实现鉴权与请求。
   static Future<Map<String, dynamic>> matchVideo({
     required String fileName,
@@ -694,9 +627,6 @@ class DandanplayService {
     debugPrint(
       '[弹幕自动匹配] 发出精确匹配请求: fileName=$fileName, fileSize=$fileSize',
     );
-    final appSecret = await getAppSecret();
-    final timestamp =
-        (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
     const apiPath = '/api/v2/match';
     final response = await http.post(
       Uri.parse('${await getApiBaseUrl()}$apiPath'),
@@ -704,14 +634,6 @@ class DandanplayService {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
         'User-Agent': userAgent,
-        'X-AppId': appId,
-        'X-Signature': generateSignature(
-          appId,
-          timestamp,
-          apiPath,
-          appSecret,
-        ),
-        'X-Timestamp': '$timestamp',
         ...authorizationHeaders,
       },
       body: json.encode({
@@ -776,79 +698,7 @@ class DandanplayService {
     if (!ModuoServices.dandanplayAccountAllowed) {
       return {'success': false, 'message': '摩多不使用弹弹play 账号'};
     }
-    if (!await ModuoServices.isUpstreamGatewayEnabled()) {
-      return {'success': false, 'message': '未配置弹幕服务，暂时无法登录弹弹play'};
-    }
-    try {
-      final appSecret = await getAppSecret();
-      final now = DateTime.now();
-      final utcNow = now.toUtc();
-      final timestamp = (utcNow.millisecondsSinceEpoch / 1000).round();
-      final hashString = '$appId$password$timestamp$username$appSecret';
-      final hash = md5.convert(utf8.encode(hashString)).toString();
-
-      final response = await http.post(
-        Uri.parse('${await getAccountApiBaseUrl()}/api/v2/login'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp,
-            '/api/v2/login',
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp',
-        },
-        body: json.encode({
-          'userName': username,
-          'password': password,
-          'appId': appId,
-          'unixTimestamp': timestamp,
-          'hash': hash,
-        }),
-      );
-
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        if (data['token'] != null) {
-          // 保存完整的登录信息，包括状态
-          final screenName = data['user']?['screenName'] ?? username;
-          await saveLoginInfo(data['token'], username, screenName);
-          if (data is Map<String, dynamic>) {
-            await _saveLinkedBangumiAccount(
-              _extractLinkedBangumiAccount(data),
-              loginTimestamp: _parseLoginTimestamp(data['ts']),
-            );
-          } else {
-            await _saveLinkedBangumiAccount(null);
-          }
-          return {
-            'success': true,
-            'message': '登录成功',
-            if (_linkedBangumiAccount != null)
-              'linkedBangumi': _linkedBangumiAccount,
-            if (_loginTimestamp != null) 'ts': _loginTimestamp,
-          };
-        } else {
-          return {
-            'success': false,
-            'message': data['errorMessage'] ?? '登录失败，请检查用户名和密码',
-          };
-        }
-      } else {
-        final errorMessage =
-            response.headers['x-error-message'] ?? response.body;
-        return {
-          'success': false,
-          'message': '网络请求失败 (${response.statusCode}): $errorMessage',
-        };
-      }
-    } catch (e) {
-      return {'success': false, 'message': '登录失败: ${e.toString()}'};
-    }
+    return {'success': false, 'message': '未配置弹幕服务，暂时无法登录弹弹play'};
   }
 
   static Future<Map<String, dynamic>> getBangumiOAuthLoginUrl({
@@ -859,9 +709,6 @@ class DandanplayService {
     }
 
     try {
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       const apiPath = '/api/v2/oauthprovider/bangumi/login';
       final baseUrl = await getAccountApiBaseUrl();
       final normalizedRedirect = redirectUrl?.trim();
@@ -875,14 +722,6 @@ class DandanplayService {
         headers: {
           'Accept': 'application/json',
           'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp,
-            apiPath,
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp',
           'Authorization': 'Bearer $_token',
         },
       );
@@ -927,15 +766,8 @@ class DandanplayService {
     try {
       final apiBaseUrl = await getAccountApiBaseUrl();
       const apiPath = '/api/v2/login/renew';
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       final requestUri = Uri.parse('$apiBaseUrl$apiPath');
-      final headers = _buildLoginRenewHeaders(
-        timestamp: timestamp,
-        apiPath: apiPath,
-        appSecret: appSecret,
-      );
+      final headers = _buildLoginRenewHeaders();
       final requestResult = await _requestLoginRenewWithFallback(
         requestUri: requestUri,
         headers: headers,
@@ -1008,155 +840,7 @@ class DandanplayService {
     if (!ModuoServices.dandanplayAccountAllowed) {
       return {'success': false, 'message': '摩多不使用弹弹play 账号'};
     }
-    if (!await ModuoServices.isUpstreamGatewayEnabled()) {
-      return {'success': false, 'message': '未配置弹幕服务，暂时无法注册弹弹play账号'};
-    }
-    final logService = DebugLogService();
-    logService.startCollecting();
-
-    try {
-      print('[弹弹play服务] 注册参数详情:');
-      print('用户名: $username');
-      print('邮箱: $email');
-      print('昵称: $screenName');
-
-      // 调试：打印当前的应用ID
-      //print('[弹弹play服务] 当前应用ID: $appId');
-
-      //logService.addLog('[弹弹play服务] 开始注册流程', level: 'INFO', tag: 'Register');
-      //logService.addLog('[弹弹play服务] 用户名: $username, 邮箱: $email, 昵称: $screenName', level: 'INFO', tag: 'Register');
-
-      // 验证参数（保持不变）
-      if (username.length < 5 || username.length > 20) {
-        logService.addError(
-          '[弹弹play服务] 用户名长度不符合要求: ${username.length}',
-          tag: 'Register',
-        );
-        return {'success': false, 'message': '用户名长度必须在5-20位之间'};
-      }
-
-      if (!RegExp(r'^[a-zA-Z][a-zA-Z0-9]*$').hasMatch(username)) {
-        logService.addError(
-          '[弹弹play服务] 用户名格式不符合要求: $username',
-          tag: 'Register',
-        );
-        return {'success': false, 'message': '用户名只能包含英文或数字，且首位不能为数字'};
-      }
-
-      if (password.length < 5 || password.length > 20) {
-        logService.addError(
-          '[弹弹play服务] 密码长度不符合要求: ${password.length}',
-          tag: 'Register',
-        );
-        return {'success': false, 'message': '密码长度必须在5-20位之间'};
-      }
-
-      if (email.isEmpty || email.length > 50) {
-        logService.addError(
-          '[弹弹play服务] 邮箱长度不符合要求: ${email.length}',
-          tag: 'Register',
-        );
-        return {'success': false, 'message': '请输入有效的邮箱地址'};
-      }
-
-      if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email)) {
-        logService.addError('[弹弹play服务] 邮箱格式不正确: $email', tag: 'Register');
-        return {'success': false, 'message': '请输入有效的邮箱格式'};
-      }
-
-      if (screenName.isEmpty || screenName.length > 50) {
-        logService.addError(
-          '[弹弹play服务] 昵称长度不符合要求: ${screenName.length}',
-          tag: 'Register',
-        );
-        return {'success': false, 'message': '昵称不能为空且长度不能超过50个字符'};
-      }
-
-      //logService.addLog('[弹弹play服务] 参数验证通过，开始获取AppSecret', level: 'INFO', tag: 'Register');
-
-      final appSecret = await getAppSecret();
-
-      // 调试：打印获取的AppSecret
-      //print('[弹弹play服务] 获取的AppSecret: ${appSecret.substring(0, 8)}...');
-      //logService.addLog('[弹弹play服务] AppSecret获取成功', level: 'INFO', tag: 'Register');
-
-      final now = DateTime.now();
-      final utcNow = now.toUtc();
-      final timestamp = (utcNow.millisecondsSinceEpoch / 1000).round();
-
-      // 计算hash：appId + password + unixTimestamp + userName + email + screenName + AppSecret
-      final hashString =
-          '$appId$email$password$screenName$timestamp$username$appSecret';
-      final hash = md5.convert(utf8.encode(hashString)).toString();
-
-      //logService.addLog('[弹弹play服务] Hash计算完成: ${hash.substring(0, 8)}...', level: 'INFO', tag: 'Register');
-      //ogService.addLog('[弹弹play服务] 时间戳: $timestamp', level: 'INFO', tag: 'Register');
-
-      final requestBody = {
-        'appId': appId,
-        'userName': username,
-        'password': password,
-        'email': email,
-        'screenName': screenName,
-        'unixTimestamp': timestamp,
-        'hash': hash,
-      };
-      // 调试：打印签名生成细节
-      final signature = generateSignature(
-        appId,
-        timestamp,
-        '/api/v2/register',
-        appSecret,
-      );
-      final response = await http.post(
-        Uri.parse('${await getAccountApiBaseUrl()}/api/v2/register'),
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-          'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': signature,
-          'X-Timestamp': '$timestamp',
-        },
-        body: json.encode(requestBody),
-      );
-      if (response.statusCode == 200) {
-        final data = json.decode(response.body);
-        //logService.addLog('[弹弹play服务] 注册响应体: ${json.encode(data)}', level: 'INFO', tag: 'Register');
-
-        if (data['success'] == true) {
-          //logService.addLog('[弹弹play服务] 注册成功', level: 'INFO', tag: 'Register');
-          // 注册成功，如果响应中包含token，则自动登录
-          if (data['token'] != null) {
-            await saveLoginInfo(data['token'], username, screenName);
-            //logService.addLog('[弹弹play服务] 注册成功并自动登录', level: 'INFO', tag: 'Register');
-            return {'success': true, 'message': '注册成功并已自动登录'};
-          } else {
-            //logService.addLog('[弹弹play服务] 注册成功，但未返回token', level: 'INFO', tag: 'Register');
-            return {'success': true, 'message': '注册成功，请使用新账号登录'};
-          }
-        } else {
-          final errorMsg = data['errorMessage'] ?? '注册失败，请检查填写信息';
-          logService.addError('[弹弹play服务] 注册失败: $errorMsg', tag: 'Register');
-          return {'success': false, 'message': errorMsg};
-        }
-      } else {
-        final errorMessage =
-            response.headers['x-error-message'] ?? response.body;
-        logService.addError(
-          '[弹弹play服务] 注册请求失败: HTTP ${response.statusCode}, $errorMessage',
-          tag: 'Register',
-        );
-        return {
-          'success': false,
-          'message': '网络请求失败 (${response.statusCode}): $errorMessage',
-        };
-      }
-    } catch (e, stackTrace) {
-      logService.addError('[弹弹play服务] 注册时发生异常: $e', tag: 'Register');
-      logService.addError('[弹弹play服务] 异常堆栈: $stackTrace', tag: 'Register');
-      return {'success': false, 'message': '注册失败: ${e.toString()}'};
-    }
+    return {'success': false, 'message': '未配置弹幕服务，暂时无法注册弹弹play账号'};
   }
 
   static Future<void> updateEpisodeWatchStatus(
@@ -1168,9 +852,6 @@ class DandanplayService {
     }
 
     try {
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       const apiPath = '/api/v2/playhistory';
 
       final response = await http.post(
@@ -1179,14 +860,6 @@ class DandanplayService {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
           'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp,
-            apiPath,
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp',
           'Authorization': 'Bearer $_token',
         },
         body: json.encode({
@@ -1462,9 +1135,6 @@ class DandanplayService {
     String keyword, {
     required String baseUrl,
   }) async {
-    final appSecret = await getAppSecret();
-    final timestamp =
-        (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
     const apiPath = '/api/v2/search/anime';
     final url =
         '$baseUrl$apiPath?keyword=${Uri.encodeComponent(keyword.trim())}';
@@ -1474,9 +1144,6 @@ class DandanplayService {
       headers: {
         'Accept': 'application/json',
         'User-Agent': userAgent,
-        'X-AppId': appId,
-        'X-Signature': generateSignature(appId, timestamp, apiPath, appSecret),
-        'X-Timestamp': '$timestamp',
         if (_token != null) 'Authorization': 'Bearer $_token',
       },
     );
@@ -1665,48 +1332,8 @@ class DandanplayService {
 
       ////debugPrint('缓存未命中，从网络加载弹幕');
 
-      // 获取当前配置的服务器
-      final currentServer = await getApiBaseUrl();
-      final isCustomServer = NetworkSettings.isCustomServer(currentServer);
-
-      if (isCustomServer) {
-        // 第一层：用户自定义服务器
-        try {
-          return await _fetchDanmakuFromServer(
-            episodeId,
-            animeId,
-            currentServer,
-          );
-        } catch (e) {
-          debugPrint('从自定义服务器($currentServer)获取弹幕失败: $e');
-        }
-      }
-
-      // 官方发行版统一通过 NipaPlay 网关访问，避免竞速造成一次播放触发
-      // 两次上游请求。
-      for (var round = 1; round <= 2; round++) {
-        debugPrint('网关弹幕请求第$round轮...');
-        try {
-          final result = await _fetchDanmakuFromServer(
-            episodeId,
-            animeId,
-            currentServer,
-          ).timeout(
-            const Duration(seconds: 10),
-            onTimeout: () => throw TimeoutException('网关请求超时'),
-          );
-          return result;
-        } catch (e) {
-          if (e is http.DandanplayLoginRequired) rethrow;
-          debugPrint('网关请求第$round轮失败: $e');
-          if (round == 2) {
-            throw Exception('NipaPlay 弹幕服务暂时不可用，请稍后再试。（$e）');
-          }
-          debugPrint('准备重试...');
-        }
-      }
-      // should not reach here — round 2 always throws
-      throw Exception('获取弹幕失败');
+      // 缓存里没有：底座的客户端在摩多里不联网取弹幕。
+      throw http.DandanplayServiceDisabled();
     } catch (e) {
       ////debugPrint('获取弹幕时出错: $e');
       // 联网失败（例如离线）时回退到已过新鲜期但仍保留的缓存，避免看过的
@@ -1728,176 +1355,6 @@ class DandanplayService {
       }
       rethrow;
     }
-  }
-
-  static Future<int> _getDanmakuChConvertFlag() async {
-    final prefs = await SharedPreferences.getInstance();
-    final convert =
-        prefs.getBool(SettingsKeys.danmakuConvertToSimplified) ?? true;
-    return convert ? 1 : 0;
-  }
-
-  static bool _shouldRetryDanmakuRequest(Object error) {
-    return error is TimeoutException ||
-        error is SocketException ||
-        error is HttpException ||
-        error is http.ClientException;
-  }
-
-  static Future<http.Response> _getDanmakuResponseWithRetry(
-    Uri uri,
-    Map<String, String> headers, {
-    int maxAttempts = _danmakuRequestMaxAttempts,
-  }) async {
-    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
-      try {
-        return await http
-            .get(uri, headers: headers)
-            .timeout(_danmakuRequestTimeout);
-      } catch (e, st) {
-        final shouldRetry = _shouldRetryDanmakuRequest(e) &&
-            attempt < _danmakuRequestMaxAttempts;
-        if (!shouldRetry) {
-          Error.throwWithStackTrace(e, st);
-        }
-        final nextAttempt = attempt + 1;
-        debugPrint('弹幕请求失败，准备重试($nextAttempt/$maxAttempts): $e');
-        await Future.delayed(
-          Duration(milliseconds: _danmakuRetryDelay.inMilliseconds * attempt),
-        );
-      }
-    }
-    throw Exception('弹幕请求失败');
-  }
-
-  /// 从指定服务器获取弹幕
-  static Future<Map<String, dynamic>> _fetchDanmakuFromServer(
-    String episodeId,
-    int animeId,
-    String serverUrl,
-  ) async {
-    final appSecret = await getAppSecret();
-    final timestamp =
-        (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
-    final apiPath = '/api/v2/comment/$episodeId';
-    final chConvert = await _getDanmakuChConvertFlag();
-
-    final targetUri = Uri.parse(
-      '$serverUrl$apiPath?withRelated=true&chConvert=$chConvert',
-    );
-    final uri = WebRemoteAccessService.proxyUri(targetUri);
-
-    debugPrint('发送弹幕请求到: $uri');
-
-    final response = await _getDanmakuResponseWithRetry(uri, {
-      'Accept': 'application/json',
-      'User-Agent': userAgent,
-      'X-AppId': appId,
-      'X-Signature': generateSignature(appId, timestamp, apiPath, appSecret),
-      'X-Timestamp': '$timestamp',
-      ...authorizationHeaders,
-    });
-
-    return _handleDanmakuResponse(response, episodeId, animeId);
-  }
-
-  static Map<String, dynamic> _handleDanmakuResponse(
-    http.Response response,
-    String episodeId,
-    int animeId,
-  ) {
-    debugPrint(
-      '弹幕API响应: 状态码=${response.statusCode}, 内容长度=${response.body.length}',
-    );
-
-    if (response.statusCode == 200) {
-      return _parseDanmakuBody(response.body, episodeId, animeId);
-    }
-
-    final errorMessage = _errorMessage(response);
-    debugPrint('获取弹幕失败: 状态码=${response.statusCode}, 错误信息=$errorMessage');
-    throw Exception('获取弹幕失败: $errorMessage');
-  }
-
-  static Map<String, dynamic> _parseDanmakuBody(
-    String responseBody,
-    String episodeId,
-    int animeId,
-  ) {
-    final data = json.decode(responseBody);
-    if (data['comments'] != null) {
-      final comments = data['comments'] as List;
-      ////debugPrint('获取到原始弹幕数: ${comments.length}');
-
-      final formattedComments = comments.map((comment) {
-        final raw = Map<String, dynamic>.from(comment as Map);
-        // 解析 p 字段，格式为 "时间,模式,颜色,用户ID"
-        final pParts = (raw['p'] as String).split(',');
-        final time = double.tryParse(pParts[0]) ?? 0.0;
-        final mode = DanmakuMode.fromCode(int.tryParse(pParts[1]));
-        final color = int.tryParse(pParts[2]) ?? 16777215; // 默认白色
-        final content = raw['m'] as String;
-        final senderId = resolveDanmakuSenderId(raw);
-
-        // 转换颜色格式
-        final r = (color >> 16) & 0xFF;
-        final g = (color >> 8) & 0xFF;
-        final b = color & 0xFF;
-        final colorValue = 'rgb($r,$g,$b)';
-
-        return {
-          'time': time,
-          'content': content,
-          'type': mode.typeName,
-          'color': colorValue,
-          'isMe': false,
-          if (senderId != null) 'senderId': senderId,
-          if (raw['cid'] != null) 'cid': raw['cid'],
-          'source': 'dandanplay',
-        };
-      }).toList();
-
-      // 去除重复弹幕
-      final uniqueComments = _removeDuplicateDanmaku(formattedComments);
-
-      debugPrint(
-        '从网络加载弹幕成功: $episodeId, 格式化后数量: ${formattedComments.length}, 去重后数量: ${uniqueComments.length}',
-      );
-
-      // 异步保存到缓存
-      DanmakuCacheManager.saveDanmakuToCache(
-        episodeId,
-        animeId,
-        uniqueComments,
-      ).then((_) => debugPrint('弹幕已保存到缓存: $episodeId'));
-
-      return {
-        'comments': uniqueComments,
-        'fromCache': false,
-        'count': uniqueComments.length,
-      };
-    }
-
-    ////debugPrint('API响应中没有comments字段: ${data.keys.toList()}');
-    throw Exception('该视频暂无弹幕');
-  }
-
-  /// 去除重复的弹幕
-  static List<dynamic> _removeDuplicateDanmaku(List<dynamic> comments) {
-    final seen = <String>{};
-    final uniqueComments = <dynamic>[];
-
-    for (final comment in comments) {
-      // 将弹幕转换为唯一字符串表示，用于去重
-      final key =
-          '${comment['time']}_${comment['content']}_${comment['type']}_${comment['color']}';
-      if (!seen.contains(key)) {
-        seen.add(key);
-        uniqueComments.add(comment);
-      }
-    }
-
-    return uniqueComments;
   }
 
   // 确保视频信息中包含格式化后的动画标题和集数标题
@@ -1956,9 +1413,6 @@ class DandanplayService {
     }
 
     try {
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       const apiPath = '/api/v2/playhistory';
 
       // 构建查询参数
@@ -1982,14 +1436,6 @@ class DandanplayService {
         headers: {
           'Accept': 'application/json',
           'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp,
-            apiPath,
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp',
           'Authorization': 'Bearer $_token',
         },
       ).timeout(
@@ -2035,9 +1481,6 @@ class DandanplayService {
     }
 
     try {
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       const apiPath = '/api/v2/playhistory';
 
       final requestBody = {
@@ -2054,14 +1497,6 @@ class DandanplayService {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
           'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp,
-            apiPath,
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp',
           'Authorization': 'Bearer $_token',
         },
         body: json.encode(requestBody),
@@ -2155,17 +1590,11 @@ class DandanplayService {
     int bangumiId,
   ) async {
     try {
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       final apiPath = '/api/v2/bangumi/$bangumiId';
 
       final headers = {
         'Accept': 'application/json',
         'User-Agent': userAgent,
-        'X-AppId': appId,
-        'X-Signature': generateSignature(appId, timestamp, apiPath, appSecret),
-        'X-Timestamp': '$timestamp',
       };
 
       // 如果已登录，添加认证头
@@ -2203,17 +1632,11 @@ class DandanplayService {
     int bgmtvSubjectId,
   ) async {
     try {
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       final apiPath = '/api/v2/bangumi/bgmtv/$bgmtvSubjectId';
 
       final headers = {
         'Accept': 'application/json',
         'User-Agent': userAgent,
-        'X-AppId': appId,
-        'X-Signature': generateSignature(appId, timestamp, apiPath, appSecret),
-        'X-Timestamp': '$timestamp',
       };
 
       if (_isLoggedIn && _token != null) {
@@ -2254,12 +1677,9 @@ class DandanplayService {
     int? seasonNumber,
   }) async {
     try {
-      final appSecret = await getAppSecret();
       final baseUrl = await getApiBaseUrl();
 
       // 第一步：通过 tmdbId 搜索正确的 animeId
-      final timestamp1 =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       const searchApiPath = '/api/v2/search/episodes';
       final searchQuery = Uri(
         queryParameters: {'tmdbId': tmdbId.toString()},
@@ -2273,14 +1693,6 @@ class DandanplayService {
         headers: {
           'Accept': 'application/json',
           'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp1,
-            searchApiPath,
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp1',
           if (_isLoggedIn && _token != null) 'Authorization': 'Bearer $_token',
         },
       ).timeout(const Duration(seconds: 10));
@@ -2327,8 +1739,6 @@ class DandanplayService {
       debugPrint('[弹弹play服务] tmdbId 搜索到 animeId: $animeId');
 
       // 第二步：通过 animeId 获取完整番剧详情（含 episodeNumber）
-      final timestamp2 =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       final detailApiPath = '/api/v2/bangumi/$animeId';
 
       final detailResponse = await http.get(
@@ -2336,14 +1746,6 @@ class DandanplayService {
         headers: {
           'Accept': 'application/json',
           'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp2,
-            detailApiPath,
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp2',
           if (_isLoggedIn && _token != null) 'Authorization': 'Bearer $_token',
         },
       ).timeout(const Duration(seconds: 10));
@@ -2437,9 +1839,6 @@ class DandanplayService {
     }
 
     try {
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       const apiPath = '/api/v2/favorite';
 
       final queryParams = <String, String>{};
@@ -2459,14 +1858,6 @@ class DandanplayService {
         headers: {
           'Accept': 'application/json',
           'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp,
-            apiPath,
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp',
           'Authorization': 'Bearer $_token',
         },
       ).timeout(
@@ -2505,9 +1896,6 @@ class DandanplayService {
     }
 
     try {
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       const apiPath = '/api/v2/favorite';
 
       final requestBody = {
@@ -2525,14 +1913,6 @@ class DandanplayService {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
           'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp,
-            apiPath,
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp',
           'Authorization': 'Bearer $_token',
         },
         body: json.encode(requestBody),
@@ -2566,9 +1946,6 @@ class DandanplayService {
     }
 
     try {
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       final apiPath = '/api/v2/favorite/$animeId';
 
       debugPrint('[弹弹play服务] 取消收藏: animeId=$animeId');
@@ -2578,14 +1955,6 @@ class DandanplayService {
         headers: {
           'Accept': 'application/json',
           'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp,
-            apiPath,
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp',
           'Authorization': 'Bearer $_token',
         },
       );
@@ -2700,9 +2069,6 @@ class DandanplayService {
     }
 
     try {
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       final apiPath = '/api/v2/comment/$episodeId';
 
       final requestBody = {
@@ -2720,14 +2086,6 @@ class DandanplayService {
           'Content-Type': 'application/json',
           'Accept': 'application/json',
           'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp,
-            apiPath,
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp',
           'Authorization': 'Bearer $_token',
         },
         body: json.encode(requestBody),
@@ -2778,10 +2136,6 @@ class DandanplayService {
 
     try {
       debugPrint('[弹弹play服务] 获取WebToken: business=$business');
-
-      final appSecret = await getAppSecret();
-      final timestamp =
-          (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
       final apiPath = '/api/v2/oauth/webToken';
 
       final response = await http.get(
@@ -2789,14 +2143,6 @@ class DandanplayService {
         headers: {
           'Accept': 'application/json',
           'User-Agent': userAgent,
-          'X-AppId': appId,
-          'X-Signature': generateSignature(
-            appId,
-            timestamp,
-            apiPath,
-            appSecret,
-          ),
-          'X-Timestamp': '$timestamp',
           'Authorization': 'Bearer $_token',
         },
       );

@@ -76,10 +76,6 @@ class DanmakuMatchingService {
     await ensureAccess();
     final normalized = animeTitle.trim();
     if (normalized.isEmpty) return const [];
-
-    final appSecret = await DandanplayService.getAppSecret();
-    final timestamp =
-        (DateTime.now().toUtc().millisecondsSinceEpoch / 1000).round();
     const apiPath = '/api/v2/search/episodes';
     final baseUrl = await DandanplayService.getApiBaseUrl();
     final response = await http.get(
@@ -88,14 +84,6 @@ class DanmakuMatchingService {
       ),
       headers: {
         'Accept': 'application/json',
-        'X-AppId': DandanplayService.appId,
-        'X-Signature': DandanplayService.generateSignature(
-          DandanplayService.appId,
-          timestamp,
-          apiPath,
-          appSecret,
-        ),
-        'X-Timestamp': '$timestamp',
         ...DandanplayService.authorizationHeaders,
       },
     );

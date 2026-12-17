@@ -3,7 +3,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:kmbal_ionicons/kmbal_ionicons.dart';
 import 'package:nipaplay/l10n/l10n.dart';
-import 'package:nipaplay/moduo/moduo_services.dart';
 import 'package:nipaplay/providers/appearance_settings_provider.dart';
 import 'package:nipaplay/providers/developer_options_provider.dart';
 import 'package:nipaplay/services/debug_log_service.dart';
@@ -42,35 +41,6 @@ class DeveloperOptionsSettingsContent extends StatelessWidget {
       builder: (context, devOptions, child) {
         return AdaptiveSettingsPage(
           children: [
-            // 摩多：上游网关开关（默认关闭）。摩多有了自己的弹幕服务后移除。
-            ValueListenableBuilder<bool>(
-              valueListenable: ModuoServices.upstreamGatewayNotifier,
-              builder: (context, gatewayOn, _) => AdaptiveSettingsSection(
-                children: [
-                  AdaptiveSettingsTile<bool>.toggle(
-                    title: l10n.moduoUpstreamGatewayTitle,
-                    subtitle: l10n.moduoUpstreamGatewaySubtitle,
-                    icon: Ionicons.git_network_outline,
-                    phoneIcon: cupertino.CupertinoIcons.cloud,
-                    value: gatewayOn,
-                    onChanged: (value) async {
-                      await ModuoServices.setUpstreamGatewayEnabled(value);
-                      if (!context.mounted) return;
-                      AdaptiveSnackBar.show(
-                        context,
-                        message: value
-                            ? l10n.moduoUpstreamGatewayEnabledMessage
-                            : l10n.moduoUpstreamGatewayDisabledMessage,
-                        type: value
-                            ? AdaptiveSnackBarType.warning
-                            : AdaptiveSnackBarType.success,
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
             AdaptiveSettingsSection(
               children: [
                 if (showCertificateToggle)

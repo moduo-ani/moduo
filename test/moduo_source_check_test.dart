@@ -90,7 +90,7 @@ void main() {
     expect(MoDiscoverSettings.instance.enabled, isFalse);
     await ServerConnectivityService.instance.checkConnectivity();
     expect(ServerConnectivityService.instance.bangumiAvailable, isFalse, reason: '全新安装的来源是摩多服务，测试里被拦下');
-    expect(ServerConnectivityService.instance.dandanplayAvailable, isNull, reason: '上游网关默认关，弹弹play 也不测');
+    expect(ServerConnectivityService.instance.dandanplayAvailable, isNull, reason: '弹弹play 不测（底座的弹弹play 客户端没有服务器）');
     expect(MoLiveGuard.blocked, {'api.moduo.tv'}, reason: '只有番剧资料来源这一个');
   });
 
@@ -102,7 +102,7 @@ void main() {
     expect(MoDiscoverSettings.instance.enabled, isFalse);
     await ServerConnectivityService.instance.checkConnectivity();
     expect(ServerConnectivityService.instance.bangumiAvailable, isNull);
-    expect(ServerConnectivityService.instance.dandanplayAvailable, isNull, reason: '上游网关默认关，弹弹play 也不测');
+    expect(ServerConnectivityService.instance.dandanplayAvailable, isNull, reason: '弹弹play 不测（底座的弹弹play 客户端没有服务器）');
     expect(MoLiveGuard.blocked, isEmpty, reason: '连被拦的请求都没有');
   });
 }

@@ -495,10 +495,6 @@ void main() {
           MoWebProxyPolicy.allows(Uri.parse('http://192.168.1.30:3000/v0/me'),
               extraOrigins: {'http://192.168.1.30:3000'}),
           isTrue);
-      expect(
-          MoWebProxyPolicy.allows(Uri.parse('https://api.dandanplay.net/api/v2/x'),
-              gatewayEnabled: true),
-          isTrue);
     });
 
     test('拒绝的', () {
@@ -507,14 +503,14 @@ void main() {
         'http://127.0.0.1:33222/dav/',
         'http://localhost:33221/',
         'https://example.com/',
+        'https://api.dandanplay.net/api/v2/x',
         'ftp://api.bgm.tv/',
         'http://api.bgm.tv/v0/x', // Bangumi 只认 https
         'file:///C:/Windows/win.ini',
       ]) {
         expect(MoWebProxyPolicy.allows(Uri.parse(url)), isFalse, reason: url);
       }
-      // 网关没开时弹弹play 也不行；自定义服务器换了端口不行。
-      expect(MoWebProxyPolicy.allows(Uri.parse('https://api.dandanplay.net/api/v2/x')), isFalse);
+      // 自定义服务器换了端口不行。
       expect(
           MoWebProxyPolicy.allows(Uri.parse('http://192.168.1.30:3001/'),
               extraOrigins: {'http://192.168.1.30:3000'}),
