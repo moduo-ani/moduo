@@ -302,6 +302,54 @@ void main() {
       expect(done, isNotEmpty);
     });
 
+    test('文件不见了的重新下载：先检查再开始，从头下；完成时间没变，下完照样再入一次库', () async {
+      final got = <String>[];
+      final d2 = MoDownloads(
+        settings: downloads.settings,
+        source: MoManualQbitSource(downloads.settings),
+        importer: _ImportedImporter(downloads.settings),
+      );
+      addTearDown(d2.dispose);
+      d2.onImported = (t) => got.add(t.name);
+      Future<void> wait(bool Function() ok) async {
+        for (var i = 0; i < 50 && !ok(); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      }
+
+      final h = fake.addTorrent('A', progress: 1, state: 'stalledUP');
+      fake.torrents[h]!['completion_on'] = 1700000000;
+      await d2.load();
+      await d2.refresh();
+      await wait(() => got.isNotEmpty);
+      expect(got, ['A']);
+      fake.torrents[h]!.addAll({'state': 'missingFiles', 'progress': 0.0});
+      await d2.refresh();
+      expect(d2.torrents.single.status, MoQbitStatus.filesGone);
+      final before = fake.requests.length;
+      await d2.start(d2.torrents.single);
+      expect([for (final r in fake.requests.skip(before)) if (r.path.contains('/torrents/')) r.path.split('/').last], ['recheck', 'start']);
+      expect(d2.torrents.single.status, MoQbitStatus.downloading);
+      expect(await downloads.settings.handled(), isEmpty);
+      // 检查到 100% 不是下完了：这时候入库会记上一笔，真下完反而跳过。
+      fake.torrents[h]!.addAll({'state': 'checkingUP', 'progress': 1.0});
+      await d2.refresh();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(got, ['A']);
+      expect(await downloads.settings.handled(), isEmpty);
+      fake.torrents[h]!.addAll({'state': 'stalledUP', 'progress': 1.0});
+      await d2.refresh();
+      await wait(() => got.length > 1);
+      expect(got, ['A', 'A']);
+      expect(await downloads.settings.handled(), ['$h|1700000000']);
+      // 停着的、出错的照旧只发开始。
+      fake.torrents[h]!.addAll({'state': 'stoppedUP'});
+      await d2.refresh();
+      final again = fake.requests.length;
+      await d2.start(d2.torrents.single);
+      expect([for (final r in fake.requests.skip(again)) r.path.split('/').last], isNot(contains('recheck')));
+    });
+
     test('入库时还没人接（启动时下载器第一次同步比订阅挂上早）：先记着，挂上时补报', () async {
       final d2 = MoDownloads(
         settings: downloads.settings,
@@ -346,11 +394,61 @@ void main() {
       // 假下载器在 127.0.0.1：算本机。
       expect(downloads.isLocal, isTrue);
       expect(downloads.debugNextInterval, MoDownloads.activeLocalInterval);
+      // 检查到 100% 不是下完了，接着查。
+      fake.torrents[mine]!.addAll({'state': 'checkingUP', 'progress': 1.0});
+      await downloads.refresh();
+      downloads.setVisible(true);
+      downloads.setVisible(false);
+      expect(downloads.debugNextInterval, MoDownloads.activeLocalInterval);
       // 下完了又不查（这组的媒体库不让读，只把任务删掉看间隔）。
       fake.torrents.remove(mine);
       await downloads.refresh();
       downloads.setVisible(true);
       downloads.setVisible(false);
+      expect(downloads.debugNextInterval, isNull);
+    });
+
+    test('加完下载器过一会儿才登记上：没看到就一秒问一次，看到了照旧；一直没有的两分钟后不再问', () async {
+      var now = DateTime(2026, 12, 18, 12);
+      final d = MoDownloads(settings: downloads.settings, source: MoManualQbitSource(downloads.settings), clock: () => now);
+      addTearDown(d.dispose);
+      fake.addLag = 2;
+      await d.load();
+      expect(d.debugNextInterval, isNull);
+      final hash = 'ab' * 20;
+      await d.add(magnet: 'magnet:?xt=urn:btih:$hash&dn=Show%20-%2004');
+      expect(d.torrents, isEmpty);
+      expect(d.debugNextInterval, MoDownloads.awaitInterval);
+      for (var i = 0; i < 200 && d.torrents.isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(d.torrents.single.hash, hash);
+      expect(d.debugNextInterval, MoDownloads.activeLocalInterval);
+      fake.torrents.remove(hash);
+      await d.refresh();
+      // 加的时候答应了，其实没有。
+      fake.addLag = 1000;
+      await d.add(magnet: 'magnet:?xt=urn:btih:${'cd' * 20}&dn=Show%20-%2005');
+      expect(d.debugNextInterval, MoDownloads.awaitInterval);
+      now = now.add(MoDownloads.awaitGiveUp);
+      await d.refresh();
+      d.setVisible(true);
+      d.setVisible(false);
+      expect(d.debugNextInterval, isNull);
+    });
+
+    test('番剧页开着、那部番有没下完的：和下载页开着时一样勤；都离开了才慢下来', () async {
+      fake.addTorrent('别人加的', dlspeed: 100);
+      await downloads.load();
+      expect(downloads.debugNextInterval, isNull);
+      final a = Object(), b = Object();
+      downloads.watch(a, true);
+      downloads.watch(b, true);
+      downloads.watch(a, true);
+      expect(downloads.debugNextInterval, MoDownloads.visibleInterval);
+      downloads.watch(a, false);
+      expect(downloads.debugNextInterval, MoDownloads.visibleInterval);
+      downloads.watch(b, false);
       expect(downloads.debugNextInterval, isNull);
     });
 
@@ -384,6 +482,38 @@ void main() {
       expect(t['category'], 'moduo');
       expect(fake.categories.keys, ['moduo']);
       expect(downloads.torrents.single.subjectId, 568244);
+    });
+
+    test('是不是真的在下：有速度就算，停了 5 秒以上才不算；连不上时都不算', () async {
+      var t0 = DateTime(2026, 12, 1, 8);
+      final settings = MoDownloadsSettings(secrets: MoSecretStore.memory());
+      await settings.saveConnection(url: fake.uri.toString(), username: 'admin', password: 'secret-pass');
+      final d = MoDownloads(settings: settings, source: MoManualQbitSource(settings), clock: () => t0);
+      addTearDown(d.dispose);
+      final h = fake.addTorrent('A', dlspeed: 100);
+      final q = fake.addTorrent('B', state: 'queuedDL');
+      await d.load();
+      MoQbitTorrent of(String hash) => d.torrents.firstWhere((t) => t.hash == hash);
+      expect(d.moving(of(h)), isTrue);
+      expect(d.moving(of(q)), isFalse);
+      var told = 0;
+      d.addListener(() => told++);
+      fake.torrents[h]!['dlspeed'] = 0;
+      t0 = t0.add(const Duration(seconds: 4));
+      await d.refresh();
+      expect(d.moving(of(h)), isTrue);
+      told = 0;
+      t0 = t0.add(const Duration(seconds: 2));
+      await d.refresh();
+      expect(d.moving(of(h)), isFalse);
+      expect(told, greaterThan(0), reason: '停了要告诉界面，微光才停得下来');
+      fake.torrents[h]!['dlspeed'] = 100;
+      await d.refresh();
+      expect(d.moving(of(h)), isTrue);
+      await fake.close();
+      await d.refresh();
+      expect(d.moving(of(h)), isFalse);
+      await fake.start();
     });
 
     test('删除：默认留文件；连文件删要显式传', () async {

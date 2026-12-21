@@ -36,6 +36,7 @@ import 'package:nipaplay/moduo/library/mo_library_recognition.dart';
 import 'package:nipaplay/moduo/library/mo_library_recognition_store.dart';
 import 'package:nipaplay/moduo/library/mo_series_other_files.dart';
 import 'package:nipaplay/moduo/library/mo_library_source.dart';
+import 'package:nipaplay/moduo/net/mo_net.dart';
 import 'package:nipaplay/moduo/library/mo_folder_index.dart';
 import 'package:nipaplay/moduo/library/mo_folder_views.dart';
 import 'package:nipaplay/moduo/library/mo_folder_columns.dart';
@@ -137,9 +138,6 @@ class _ShotVersions extends MoDiscoverVersions {
     ]);
     return MoVersionsResult(MoVersionsState.ok, mikanId: 9, groups: moBuildVersions(page), fetchedAt: DateTime.now());
   }
-
-  @override
-  Future<Map<String, MoEpisodeLocal>> localStates(int subjectId, List<MoVersionEpisode> episodes) async => const {};
 }
 
 class _NoVersions extends MoDiscoverVersions {
@@ -480,7 +478,7 @@ void main() {
     // 文件夹看法：编的两个来源。
     MoFolderIndex.debugInstance = _shotIndex(MoFolderIndex(), now);
     MoLibraryPage.debugFolderFiles = (source, dir) async => _shotFiles(source, dir);
-    MoLibraryPage.debugSeriesBuilder = (context, entry, id, onShowFiles) {
+    MoLibraryPage.debugSeriesBuilder = (context, entry, id, onOpenFolder) {
       final hasFiles = entry?.hasFiles ?? false;
       return MoSeriesPage(
         key: ValueKey('shot-series-$id'),
@@ -533,7 +531,7 @@ void main() {
         otherFilesOf: (subjectId, _) async => subjectId == 1 && hasFiles ? _shotOtherFiles : MoOtherFiles.empty,
         historyOf: () async => const [],
         episodesOf: (_) async => seriesDown ? null : _eps(DateTime(2026, 10, 4)),
-        onShowFiles: onShowFiles,
+        onOpenFolder: onOpenFolder,
         clock: () => now,
       );
     };
@@ -1259,10 +1257,10 @@ void main() {
     final index = await host(t, size: const Size(1440, 900));
     await t.tap(libRow('mo-lib-row-1'));
     await settle(t);
-    await cv(t, 'D-12', '番剧详情', '剧集·有文件', '1440 宽；订阅了的番：页签栏「剧集」「片源 已订阅」，第一行本机文件的情况和「打开文件夹」「查看文件」；右列只有「关联」', test: test);
+    await cv(t, 'D-12', '番剧详情', '剧集·有文件', '1440 宽；订阅了的番：资料头「播放」右边是「已订阅」，第一行本机文件的情况和「打开文件夹」「查看文件」；右列只有「关联」', test: test);
     await t.tap(find.byKey(const ValueKey('mo-series-tab-sources')));
     await settle(t);
-    await cv(t, 'D-15', '番剧详情', '片源·订阅了', '1440 宽；「片源」最上面「订阅」一行（自动下载开关、订阅设置），下面「字幕组版本」', test: test);
+    await cv(t, 'D-15', '番剧详情', '片源·订阅了', '1440 宽；「片源」只有「字幕组版本」，订了的组写「已订阅」', test: test);
     await t.tap(find.byKey(const ValueKey('mo-series-tab-episodes')));
     await settle(t);
     await t.drag(seriesScroll(1), const Offset(0, -220));
@@ -1272,12 +1270,18 @@ void main() {
     await cv(t, 'D-17', '番剧详情', '关联·其他展开', '1440 宽；往下滚了一点，右列「番外」「其他」的第二行最前面写 Bangumi 的关系名（记成续集的 OVA 写「续集」），「其他」点开', test: test);
     await t.tap(libRow('mo-lib-row-6'));
     await settle(t);
-    await cv(t, 'D-13', '番剧详情', '剧集·没有文件', '1440 宽；「群青调律师」想看、没订阅、本机没有文件：主按钮「找片源」，放送了的集写「没有文件」，行尾「找片源」', test: test);
+    await cv(t, 'D-13', '番剧详情', '剧集·没有文件', '1440 宽；「群青调律师」想看、没订阅、本机没有文件：主按钮「订阅」，放送了的集写「没有文件」，行尾「找片源」', test: test);
     await t.tap(find.byKey(const ValueKey('mo-series-tab-sources')));
     await settle(t);
     await cv(t, 'D-14', '番剧详情', '片源·没订阅', '1440 宽；没订阅：只有「字幕组版本」，订阅的入口在版本行上', test: test);
     await t.tap(find.byKey(const ValueKey('mo-series-tab-episodes')));
     await settle(t);
+    // 「找片源」在「章节」的行上，平时收着。
+    await t.ensureVisible(find.byKey(const ValueKey('mo-series-chapters-header')));
+    await settle(t);
+    await t.tap(find.byKey(const ValueKey('mo-series-chapters-header')));
+    await settle(t);
+    addTearDown(() => MoSeriesPage.debugChaptersOpen = null);
     final find6 = find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-series-ep-find-')).last;
     await t.ensureVisible(find6);
     await settle(t);
@@ -1390,6 +1394,10 @@ void main() {
     await connected(t);
     await syncedRow(t, 1);
     accountSingletons();
+    // 编的是官方来源的资料：导演、制作公司的编号另外取。
+    final source = MoNet.instance.bgmSource;
+    MoNet.instance.bgmSource = MoBgmSource.official;
+    addTearDown(() => MoNet.instance.bgmSource = source);
     shotFacts = true;
     shotRelated = (id) => id == 1 ? starRelated() : null;
     shotSubs = [starSub()];
@@ -1537,7 +1545,17 @@ void main() {
         ('anime/连载中/Kohaku Houkago BD', '03-没认出来'),
         ('anime/连载中/2026 秋季合集', '04-两部番'),
       ]) {
-        await t.tap(find.byKey(ValueKey('mo-lib-tree-webdav|nas|$dir')));
+        final row = find.byKey(ValueKey('mo-lib-tree-webdav|nas|$dir'));
+        // 窗口矮的时候这一行可能在树的外面，从头往下找。
+        final shown = find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-lib-tree-webdav|nas'));
+        final tree = Scrollable.of(t.element(shown.first)).position;
+        for (var at = 0.0; row.evaluate().isEmpty && at <= tree.maxScrollExtent; at += 60) {
+          tree.jumpTo(at);
+          await t.pump();
+        }
+        await t.ensureVisible(row);
+        await settle(t);
+        await t.tap(row);
         await settle(t);
         await shot(t, '$w-6d-$name');
       }

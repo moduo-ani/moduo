@@ -486,7 +486,7 @@ class _MoFeedsPanelState extends State<MoFeedsPanel> {
       final retry = moFeedRetryText(MoAutoDownloader.instance, v, _now);
       if (retry != null) add(retry);
     } else if (v.items == null) {
-      // 这次打开摩多以后还没拉过（条目只在内存里，摩多不自己联网）。
+      // 粘贴的订阅源，这次打开摩多以后还没拉过（条目不存，摩多不自己联网）。
       if (title != f.host) add(f.host);
       if (f.lastFetch != null) add(MoFeedText.lastFetchAt(f.lastFetch!));
       add(MoFeedText.notThisSession);

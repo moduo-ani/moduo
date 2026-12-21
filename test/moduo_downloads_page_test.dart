@@ -25,6 +25,7 @@ import 'package:nipaplay/moduo/platform/mo_secret_store.dart';
 import 'package:nipaplay/moduo/shell/mo_primitives.dart';
 import 'package:nipaplay/moduo/shell/mo_mini_player.dart';
 import 'package:nipaplay/moduo/shell/mo_route.dart';
+import 'package:nipaplay/moduo/shell/mo_split_view.dart' show MoMiddleGroup, MoMiddleRow;
 import 'package:nipaplay/moduo/subscribe/mo_aired.dart';
 import 'package:nipaplay/moduo/subscribe/mo_auto_download.dart';
 import 'package:nipaplay/moduo/subscribe/mo_auto_download_view.dart';
@@ -238,7 +239,6 @@ final _torrents = [
     state: 'downloading',
     progress: 0.62,
     size: 1288490188,
-    downloaded: 798863917,
     dlspeed: 2202009,
     eta: 180,
     savePath: '/downloads/连载中.做种/',
@@ -251,7 +251,6 @@ final _torrents = [
     state: 'stalledUP',
     progress: 1,
     size: 4294967296,
-    downloaded: 4294967296,
     upspeed: 184320,
     savePath: '/downloads/电影/',
     contentPath: '/downloads/电影/[Other] Some Movie [BD 1080p]',
@@ -322,6 +321,9 @@ class _FakeSubs extends MoSubscriptions {
   /// 加完核实的状态直接给；没给的当作已经在 qBittorrent 里。
   final Map<String, MoAddedState> states = {};
 
+  /// 库里有哪些集、看过哪些集；改了不发通知（平时是在别的页上变的）。
+  MoLibraryEpisodes? library;
+
   @override
   MoAddedState addedStateOf(MoItemRecord r) => states[r.keyHash] ?? MoAddedState.inQbit;
 
@@ -332,12 +334,21 @@ class _FakeSubs extends MoSubscriptions {
     notifyListeners();
   }
 
+  /// 过这么久才读出来；null 是一开始就读好了。
+  Duration? lateBy;
+
   @override
-  bool get loaded => true;
+  bool get loaded => lateBy == null;
   @override
-  List<MoSubscription> get subscriptions => List.unmodifiable(_list);
+  List<MoSubscription> get subscriptions => loaded ? List.unmodifiable(_list) : const [];
   @override
-  Future<void> load() async {}
+  Future<void> load() async {
+    if (lateBy case final d?) {
+      await Future<void>.delayed(d);
+      lateBy = null;
+      notifyListeners();
+    }
+  }
   @override
   Future<MoSubscription> create({
     required String title,
@@ -383,6 +394,7 @@ class _FakeSubs extends MoSubscriptions {
     final mine = [for (final r in _records) if (r.ruleId == ruleId) r];
     final counted = [for (final r in mine) if (addedStateOf(r) != MoAddedState.missing) r];
     return MoEvalContext(
+      library: library,
       addedKeys: {for (final r in counted) r.keyHash},
       addedEpisodes: {for (final r in counted) if (r.episode != null) r.episode!},
       addedStates: {for (final r in mine) r.keyHash: addedStateOf(r)},
@@ -420,6 +432,9 @@ void main() {
     MoNet.instance.bgmSource = MoBgmSource.official;
     // 开机启动项：测试里只记在设置里，不碰注册表。
     MoAutostart.debugInstance = MoPrefsAutostart();
+    // 没给订阅的用例当作一条都没有，不去开真的库。
+    MoSubscriptions.debugInstance = _FakeSubs(_FakeFeeds([]), _FakeDownloads());
+    addTearDown(() => MoSubscriptions.debugInstance = null);
   });
 
   testWidgets('没有连接（只有底层抽象走得到）：不再出「还没有设置下载器」那套空状态，照常是红横幅加「重试」', (tester) async {
@@ -485,6 +500,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('[Other] Some Movie [BD 1080p]'), findsOneWidget);
     expect(find.text('药屋少女的呢喃 第三季 第 4 集'), findsNothing);
+  });
+
+  testWidgets('从番剧页来：只列那部番的任务，上面一个筛选片，页头的数也只数它们；带着任务的打开详情、滚到看得见；点 × 回到全部', (tester) async {
+    final list = [
+      ..._torrents,
+      for (var i = 1; i <= 40; i++)
+        MoQbitTorrent(hash: 's$i', name: 'Show - $i', state: 'downloading', progress: 0.1, size: 1, tags: ['moduo', 'bgm:7', 'ep:$i'], addedOn: 1000 - i),
+    ];
+    final d = _FakeDownloads(list: list);
+    final nav = MoNav(initial: const MoRoute.downloads());
+    addTearDown(nav.dispose);
+    await _pump(tester, MoNavScope(nav: nav, child: Builder(builder: (context) => MoDownloadsPage(active: true, downloads: d))));
+    expect(find.byKey(const ValueKey('mo-dl-subject')), findsNothing);
+    nav.go(const MoRoute.downloads(subjectId: 7, subjectName: '星屑邮局', task: 's38'));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byKey(const ValueKey('mo-dl-subject')), matching: find.text('星屑邮局')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('mo-dl-page-meta')), matching: find.textContaining('40')), findsNothing);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('mo-dl-page-meta'))).data, contains('40'));
+    expect(find.byKey(const ValueKey('mo-dl-detail-s38')), findsOneWidget);
+    final row = find.byKey(const ValueKey('mo-dl-row-s38'));
+    expect(row, findsOneWidget, reason: '滚到看得见');
+    final table = tester.getRect(find.byKey(const ValueKey('mo-dl-table')));
+    expect(tester.getRect(row).top, greaterThanOrEqualTo(table.top));
+    expect(tester.getRect(row).bottom, lessThanOrEqualTo(table.bottom + 0.5));
+    // 关掉详情以后，下载器刷新也不会又弹回来。
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    d.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('mo-dl-detail-s38')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('mo-dl-subject')));
+    await tester.pumpAndSettle();
+    expect(nav.current, const MoRoute.downloads());
+    expect(find.byKey(const ValueKey('mo-dl-subject')), findsNothing);
+    expect(tester.widget<Text>(find.byKey(const ValueKey('mo-dl-page-meta'))).data, contains('${list.length}'));
   });
 
   testWidgets('点一行出详情：传输、文件、保存位置；目录不在扫描范围时给「去勾选」', (tester) async {
@@ -1280,12 +1330,12 @@ void main() {
   });
 
   group('订阅和记录分页', () {
-    testWidgets('没有订阅：中栏写「还没有订阅」；「订阅源」切到订阅源', (tester) async {
-      final d = _FakeDownloads(list: const []);
+    testWidgets('没有订阅：第一次停在「全部任务」；「订阅源」切到订阅源', (tester) async {
+      final d = _FakeDownloads(list: _torrents);
       final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: _feedItems())]);
       final subs = _FakeSubs(feeds, d);
       await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      expect(find.text('还没有订阅'), findsOneWidget);
+      expect(find.text('全部任务'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mo-dl-tab-feeds')));
       await tester.pumpAndSettle();
       expect(find.text('Kusuriya no Hitorigoto'), findsOneWidget);
@@ -1341,45 +1391,6 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('订阅列表和详情：还没下的条数、勾选下载、试运行写原因；记录分页', (tester) async {
-      final d = _FakeDownloads(list: const []);
-      final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: _feedItems())]);
-      final subs = _FakeSubs(feeds, d);
-      await subs.create(
-          title: '药屋少女的呢喃 第三季', subjectId: 568244, feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto'], groups: const ['Group']);
-      await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
-      await tester.pumpAndSettle();
-      // 原来那条「摩多不会自动下载」的横幅换成自动下载的总开关卡片（默认开着，这条订阅自己没开）。
-      expect(find.text('摩多不会自动下载。订阅帮你把订阅源里新出的集挑出来，下不下由你点。'), findsNothing);
-      expect(find.text(MoAutoText.onNone), findsOneWidget);
-      expect(find.byKey(const ValueKey('mo-auto-master')), findsOneWidget);
-      // Group 的 54、53 会下；52v2 只有种子地址也算，52 那集只有 v2，所以也会下。
-      expect(find.text('3 集未下载'), findsOneWidget);
-      await tester.tap(find.byKey(ValueKey('mo-sub-row-${subs.subscriptions.single.id}')));
-      await tester.pumpAndSettle();
-      expect(find.text('匹配的条目 · 3 条 · 3 集未下载'), findsOneWidget);
-      expect(find.text('下载选中的 3 条'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('mo-sub-download')));
-      await tester.pumpAndSettle();
-      expect(subs.downloaded, 3);
-      expect(find.text('已添加 3 个任务'), findsOneWidget);
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-      // 试运行：别的字幕组写「不合规则：字幕组」。
-      await tester.tap(find.byKey(const ValueKey('mo-sub-dryrun')));
-      await tester.pumpAndSettle();
-      expect(find.text('按当前规则预览，不会添加任务'), findsOneWidget);
-      expect(find.text('不匹配：字幕组'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('mo-dry-close')));
-      await tester.pumpAndSettle();
-      // 记录分页。
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-records')));
-      await tester.pumpAndSettle();
-      expect(find.text('已添加'), findsNWidgets(4));
-      expect(find.text('保留 90 天'), findsOneWidget);
-      expect(find.text('已跳过'), findsOneWidget); // 筛选片放出来了
-    });
   });
 
   group('从找番订阅', () {
@@ -1429,10 +1440,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mo-feed-refresh-s1')));
       await tester.pumpAndSettle();
       expect(feeds.calls, contains('refresh:s1'));
-      // 「查看订阅」去那条订阅的详情。
+      // 「查看订阅」打开那条订阅的订阅框。
       await tester.tap(find.byKey(const ValueKey('mo-feed-site-sub-s1')));
       await tester.pumpAndSettle();
-      expect(find.byKey(ValueKey('mo-sub-detail-${subs.subscriptions.single.id}')), findsOneWidget);
+      expect(find.text('订阅 某暗部的少女共栖'), findsOneWidget);
     });
 
     testWidgets('只有来自找番的、没有粘贴的：上面是来自找番的卡片，下面照旧是「还没有订阅源」', (tester) async {
@@ -1445,85 +1456,28 @@ void main() {
       expect(find.text('还没有订阅源'), findsOneWidget);
     });
 
-    testWidgets('订阅详情：来源写「蜜柑计划」，有「在找番里打开」；编辑规则没有字幕组和订阅源，换成只读的来源一行，番剧不能换', (tester) async {
+    testWidgets('订阅源的「查看订阅」打开订阅框：来自番剧页的列着订的那个组，没有「番剧」和订阅源', (tester) async {
       final d = _FakeDownloads(list: const []);
       final feeds = _FakeFeeds([MoFeedView(feed: site('s1', '喵萌奶茶屋'), items: _feedItems())]);
       final subs = _FakeSubs(feeds, d);
       await subs.create(
           title: '某暗部的少女共栖', subjectId: 568244, feedIds: const ['s1'], aliases: const ['x'], groups: const ['喵萌奶茶屋'], feedScoped: true);
-      final opened = <MoSubscription>[];
-      await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs, onOpenInDiscover: opened.add));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(ValueKey('mo-sub-row-${subs.subscriptions.single.id}')));
-      await tester.pumpAndSettle();
-      expect(find.text('蜜柑计划', findRichText: true), findsOneWidget);
-      expect(find.text('1 个订阅源'), findsNothing);
-      await tester.tap(find.byKey(const ValueKey('mo-sub-open-discover')));
-      expect(opened.single.id, subs.subscriptions.single.id);
-      await tester.tap(find.byKey(const ValueKey('mo-sub-edit')));
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('mo-sub-site-source')), findsOneWidget);
-      expect(find.text('蜜柑计划 · 喵萌奶茶屋'), findsOneWidget);
-      expect(find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-sub-group-')), findsNothing);
-      expect(find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-sub-feed-')), findsNothing);
-      expect(find.text('更换'), findsNothing);
-      expect(find.byKey(const ValueKey('mo-sub-cap')), findsOneWidget, reason: '其余一样');
-    });
-
-    testWidgets('订阅详情的匹配表：从找番建的订阅写订阅源的组名（标题里常认不准），完整标题只在悬停提示里', (tester) async {
-      final d = _FakeDownloads(list: const []);
-      final item = MoFeedItem(
-        title: '★10月新番★[某暗部的少女共栖][06][1080p][简日双语]',
-        guid: 'x',
-        magnet: 'magnet:?xt=urn:btih:${'a' * 40}',
-        published: DateTime(2026, 11, 14, 9),
-      );
-      final feeds = _FakeFeeds([MoFeedView(feed: site('s1', '喵萌奶茶屋'), items: [item])]);
-      final subs = _FakeSubs(feeds, d);
-      await subs.create(title: '某暗部的少女共栖', subjectId: 568244, feedIds: const ['s1'], aliases: const ['x'], groups: const ['喵萌奶茶屋'], feedScoped: true);
       await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
+      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-feeds')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(ValueKey('mo-sub-row-${subs.subscriptions.single.id}')));
+      await tester.tap(find.byKey(const ValueKey('mo-feed-sites')));
       await tester.pumpAndSettle();
-      final row = find.byKey(ValueKey('mo-sub-match-${item.keyHash}'));
-      expect(row, findsOneWidget);
-      expect(find.descendant(of: row, matching: find.text('喵萌奶茶屋')), findsOneWidget);
-      expect(find.descendant(of: row, matching: find.text(item.title)), findsNothing);
-    });
-
-    testWidgets('订阅详情：合集排在最下面，状态写「合集」，默认不勾、不算进条数；自己勾了照样能下', (tester) async {
-      final d = _FakeDownloads(list: const []);
-      MoFeedItem one(String title, int day) =>
-          MoFeedItem(title: title, guid: title, magnet: 'magnet:?xt=urn:btih:${(title.hashCode & 0xffffff).toRadixString(16).padLeft(40, '0')}', published: DateTime(2026, 11, day));
-      final single = one('[Group] Show 88 - 02 [1080p]', 10);
-      final wrong = one('[Group] Show 88 [01-12 合集][1080p]', 12);
-      final range = one('[Group] Show 88 [01-12][1080p]', 13);
-      final feeds = _FakeFeeds([MoFeedView(feed: site('s1', 'Group'), items: [range, wrong, single])]);
-      final subs = _FakeSubs(feeds, d);
-      await subs.create(title: 'Show 88', subjectId: 568244, feedIds: const ['s1'], aliases: const ['Show 88'], groups: const ['Group'], feedScoped: true);
-      await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
+      await tester.tap(find.byKey(const ValueKey('mo-feed-site-sub-s1')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(ValueKey('mo-sub-row-${subs.subscriptions.single.id}')));
+      Finder starts(String k) => find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith(k));
+      expect(starts('mo-sub-group-'), findsOneWidget);
+      expect(find.descendant(of: starts('mo-sub-group-'), matching: find.text('喵萌奶茶屋')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mo-sub-subject')), findsNothing);
+      await tester.ensureVisible(find.byKey(const ValueKey('mo-sub-more-toggle')));
+      await tester.tap(find.byKey(const ValueKey('mo-sub-more-toggle')));
       await tester.pumpAndSettle();
-      Finder row(MoFeedItem i) => find.byKey(ValueKey('mo-sub-match-${i.keyHash}'));
-      String status(MoFeedItem i) => tester.widget<Text>(find.byKey(ValueKey('mo-sub-status-${i.keyHash}'))).data!;
-      bool checked(MoFeedItem i) => tester.widget<MoCheckBox>(find.descendant(of: row(i), matching: find.byType(MoCheckBox))).value;
-      expect(tester.widget<Text>(find.byKey(const ValueKey('mo-sub-matched-title'))).data, '匹配的条目 · 1 条 · 1 集未下载');
-      expect([for (final i in [single, range, wrong]) status(i)], ['未下载', '合集', '合集']);
-      expect([for (final i in [single, range, wrong]) checked(i)], [true, false, false]);
-      expect(tester.getTopLeft(row(single)).dy, lessThan(tester.getTopLeft(row(wrong)).dy));
-      expect(find.descendant(of: row(range), matching: find.text('第 1–12 集')), findsOneWidget);
-      expect(find.descendant(of: row(wrong), matching: find.textContaining('第 ')), findsNothing, reason: '88 是名字里的数');
-      expect(moSkipText(MoSkipReason.notMatching, 'batch'), '不匹配：合集');
-      await tester.tap(find.byKey(const ValueKey('mo-sub-pick-notyet')));
-      await tester.pumpAndSettle();
-      expect(checked(wrong), isFalse, reason: '「选中未下载的」不带合集');
-      await tester.tap(row(wrong));
-      await tester.pumpAndSettle();
-      expect(find.text('下载选中的 2 条'), findsOneWidget);
+      expect(starts('mo-sub-feed-'), findsNothing);
+      expect(find.byKey(const ValueKey('mo-sub-cap')), findsOneWidget);
     });
 
     testWidgets('记录：另一条订阅下过的写「跳过：另一条订阅已下载本集」', (tester) async {
@@ -1547,6 +1501,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('跳过：另一条订阅已下载本集'), findsOneWidget);
       expect(moSkipText(MoSkipReason.otherSubscription), '另一条订阅已下载本集');
+      expect(moSkipText(MoSkipReason.notMatching, 'batch'), '不匹配：合集');
+      expect(moSkipText(MoSkipReason.watched), '看过');
     });
   });
 
@@ -1590,6 +1546,29 @@ void main() {
       expect(row, findsOneWidget);
       final count = tester.widget<Text>(find.descendant(of: row, matching: find.text('1')));
       expect(count.style?.color, isNot(equals(tester.widget<Text>(find.descendant(of: find.byKey(const ValueKey('mo-dl-tab-tasks')), matching: find.text('4'))).style?.color)));
+    });
+
+    testWidgets('以前下完过、文件不见了的：灰字「文件不见了」，不算出错，没有「播放」；没下完的照旧是出错', (tester) async {
+      final d = _FakeDownloads(list: const [
+        // 下载器重开过：进度变成 0，完成时间还在。
+        MoQbitTorrent(hash: 'g1', name: 'Gone A', state: 'missingFiles', size: 1, completionOn: 100, addedOn: 3),
+        // 还写着下完了的。
+        MoQbitTorrent(hash: 'g2', name: 'Gone B', state: 'error', progress: 1, size: 1, completionOn: 100, addedOn: 2),
+        MoQbitTorrent(hash: 'e1', name: 'Broken', state: 'missingFiles', size: 1, completionOn: -1, addedOn: 1),
+      ]);
+      await _pump(tester, MoDownloadsPage(active: true, downloads: d));
+      expect(find.text('文件不见了'), findsNWidgets(2));
+      expect(find.text('出错：文件不见了'), findsOneWidget);
+      expect(find.text('重新下载'), findsNWidgets(2));
+      expect(find.text('重试'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mo-dl-play-g2')), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('mo-dl-filter-error')), matching: find.text('1')), findsOneWidget);
+      final gone = tester.widget<Text>(find.text('文件不见了').first).style?.color;
+      expect(gone, isNot(equals(tester.widget<Text>(find.text('出错：文件不见了')).style?.color)));
+      await tester.tap(find.byKey(const ValueKey('mo-dl-filter-error')));
+      await tester.pumpAndSettle();
+      expect(find.text('Gone A'), findsNothing);
+      expect(find.text('Broken'), findsOneWidget);
     });
 
     testWidgets('任务详情：宽窗口停在右边（去掉速度、剩余两列），窄窗口盖在列表上；Esc 关掉', (tester) async {
@@ -1644,15 +1623,85 @@ void main() {
           feedId: 'a', keyHash: it.keyHash, title: it.title, infoHash: 'A1', ruleId: s.id, state: 'added', reason: 'auto',
           seenAt: DateTime(2026, 11, 14), actedAt: DateTime(2026, 11, 14)));
       await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
+      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-tasks')));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('药屋少女的呢喃 第三季 第 4 集'));
       await tester.pumpAndSettle();
       expect(find.text('订阅自动添加'), findsOneWidget);
       expect(find.byKey(const ValueKey('mo-dl-detail-sub')), findsOneWidget);
       expect(find.text('标签'), findsNothing);
       expect(find.text('bgm:568244'), findsNothing);
+      // 「来自」那一行打开订阅框，不离开这一页。
+      await tester.ensureVisible(find.byKey(const ValueKey('mo-dl-detail-sub')));
+      await tester.tap(find.byKey(const ValueKey('mo-dl-detail-sub')));
+      await tester.pumpAndSettle();
+      expect(find.text('订阅 药屋少女的呢喃 第三季'), findsOneWidget);
+      await tester.tap(find.text('取消').last);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('mo-dl-detail-a1')), findsOneWidget);
       await tester.tap(find.text('[Other] Some Movie [BD 1080p]'));
       await tester.pumpAndSettle();
       expect(find.text('其他方式添加'), findsOneWidget);
+    });
+
+    testWidgets('刚启动时订阅晚 2 秒才读出来：先停在「全部订阅」，有订阅就留在那，一条都没有才换到「全部任务」；等的时候点了别的就不动', (tester) async {
+      final d = _FakeDownloads(list: _torrents);
+      final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: _feedItems())]);
+      bool on(String key) => tester.widget<MoMiddleRow>(find.byKey(ValueKey(key))).selected;
+      for (final (has, clicks, want) in [
+        (true, false, const MoRoute.downloads(view: MoDlView.subscriptions)),
+        (false, false, const MoRoute.downloads()),
+        (false, true, const MoRoute.downloads(view: MoDlView.records)),
+      ]) {
+        final subs = _FakeSubs(feeds, d);
+        if (has) await subs.create(title: '另一部', feedIds: const ['a'], aliases: const ['Another']);
+        subs.lateBy = const Duration(seconds: 2);
+        final nav = MoNav()..go(moDownloadsStart(subs));
+        await pumpAt(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs), const Size(1440, 900), nav: nav);
+        expect(on('mo-dl-tab-subs'), isTrue);
+        expect(find.text('还没有订阅'), findsNothing, reason: '没读出来时不说没有');
+        if (clicks) {
+          await tester.tap(find.byKey(const ValueKey('mo-dl-tab-records')));
+          await tester.pumpAndSettle();
+        }
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pumpAndSettle();
+        expect(nav.current, want);
+        expect(on(has ? 'mo-dl-tab-subs' : (clicks ? 'mo-dl-tab-records' : 'mo-dl-tab-tasks')), isTrue);
+        expect(nav.backStack.whereType<MoDownloadsRoute>(), hasLength(clicks ? 1 : 0), reason: '换过去不算一步历史');
+        // 后来把订阅都删了，也不会被带走。
+        if (has) {
+          subs._list.clear();
+          subs.notifyListeners();
+          await tester.pumpAndSettle();
+          expect(nav.current, want);
+        }
+        await tester.pumpWidget(const SizedBox());
+        nav.dispose();
+      }
+    });
+
+    testWidgets('「全部订阅」点一行、任务详情的「番剧页」都去番剧页，上面写「← 下载」；后退回到原来那一项', (tester) async {
+      final d = _FakeDownloads(list: _torrents);
+      final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: _feedItems())]);
+      final subs = _FakeSubs(feeds, d);
+      await subs.create(title: '药屋少女的呢喃 第三季', subjectId: 568244, feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto']);
+      final nav = MoNav(initial: const MoRoute.downloads(view: MoDlView.subscriptions));
+      addTearDown(nav.dispose);
+      await pumpAt(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs), const Size(1440, 900), nav: nav);
+      await tester.tap(find.byKey(const ValueKey('mo-sub-row-bgm:568244')));
+      await tester.pumpAndSettle();
+      final to = nav.current as MoSubjectRoute;
+      expect((to.item.id, to.item.nameCn, to.back), (568244, '药屋少女的呢喃 第三季', '下载'));
+      nav.back();
+      await tester.pumpAndSettle();
+      expect(nav.current, const MoRoute.downloads(view: MoDlView.subscriptions));
+      expect(find.byKey(const ValueKey('mo-sub-table')), findsOneWidget);
+      nav.go(const MoRoute.downloads(subjectId: 568244, task: 'a1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('番剧页'));
+      await tester.pumpAndSettle();
+      expect((nav.current as MoSubjectRoute).item.id, 568244);
     });
 
     testWidgets('960 宽时记录的「条目」栏至少 160', (tester) async {
@@ -1723,81 +1772,56 @@ void main() {
       expect(reg.value, isNull);
     });
 
-    testWidgets('订阅：中栏每条一行，有还没下的集时行尾是青色的数，悬停「N 集未下载」；点了右栏换成这条订阅（没有面包屑），右边有「规则」「最近记录」', (tester) async {
-      final d = _FakeDownloads(list: const []);
+    testWidgets('中栏：「订阅」在「任务」上面，只有三行，数的是几部番；有订阅时第一次停在「全部订阅」', (tester) async {
+      final d = _FakeDownloads(list: _torrents);
       final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: _feedItems())]);
       final subs = _FakeSubs(feeds, d);
-      await subs.create(title: '药屋少女的呢喃 第三季', subjectId: 568244, feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto']);
-      final id = subs.subscriptions.single.id;
+      for (final (title, id) in [('药屋少女的呢喃 第三季', 568244), ('药屋少女的呢喃 第三季', 568244), ('另一部', null)]) {
+        await subs.create(title: title, subjectId: id, feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto']);
+      }
       await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      final row = find.byKey(ValueKey('mo-dl-sub-$id'));
-      expect(row, findsOneWidget);
-      expect(
-          find.descendant(
-              of: row, matching: find.byWidgetPredicate((w) => w is Tooltip && RegExp(r'^\d+ 集未下载$').hasMatch(w.message ?? ''))),
-          findsOneWidget);
-      expect(find.descendant(of: row, matching: find.textContaining('新 ')), findsNothing);
-      await tester.tap(row);
-      await tester.pumpAndSettle();
-      expect(find.byKey(ValueKey('mo-sub-detail-$id')), findsOneWidget);
-      expect(find.byKey(const ValueKey('mo-sub-crumb')), findsNothing);
-      expect(find.text('规则'), findsOneWidget);
-      expect(find.text('最近记录'), findsOneWidget);
-      expect(find.text('还没有记录'), findsOneWidget);
+      double top(String key) => tester.getTopLeft(find.byKey(ValueKey(key))).dy;
+      expect([top('mo-dl-tab-subs'), top('mo-dl-tab-feeds'), top('mo-dl-tab-records'), top('mo-dl-tab-tasks')],
+          orderedEquals([top('mo-dl-tab-subs'), top('mo-dl-tab-feeds'), top('mo-dl-tab-records'), top('mo-dl-tab-tasks')]..sort()));
+      final group = tester.widget<MoMiddleGroup>(find.byWidgetPredicate((w) => w is MoMiddleGroup && w.label == '订阅'));
+      expect(group.count, 2, reason: '同一部番订了两条算一部');
+      expect(group.children, hasLength(3));
+      expect(find.text('其他'), findsNothing);
+      expect(tester.widget<MoMiddleRow>(find.byKey(const ValueKey('mo-dl-tab-subs'))).selected, isTrue);
+      expect(find.byKey(const ValueKey('mo-sub-table')), findsOneWidget);
     });
 
-    testWidgets('被防护停了自动下载的订阅：行尾写「已暂停」', (tester) async {
-      final d = _FakeDownloads(list: const []);
-      final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: _feedItems())]);
-      final subs = _FakeSubs(feeds, d);
-      final s = await subs.create(title: '药屋少女的呢喃 第三季', subjectId: 568244, feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto']);
-      await subs.updateRule(s.rule.copyWith(auto: false, pausedReason: 'cap'));
-      await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      expect(find.descendant(of: find.byKey(ValueKey('mo-dl-sub-${s.id}')), matching: find.text('已暂停')), findsOneWidget);
-    });
-
-    testWidgets('没有订阅：中栏「订阅」组里一句「还没有订阅」和「去首页找番」', (tester) async {
-      final d = _FakeDownloads(list: const []);
-      final feeds = _FakeFeeds([]);
-      await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: _FakeSubs(feeds, d)));
-      expect(find.byKey(const ValueKey('mo-dl-subs-empty')), findsOneWidget);
-      expect(find.byKey(const ValueKey('mo-dl-subs-go-discover')), findsOneWidget);
-      expect(find.byKey(const ValueKey('mo-dl-tab-subs')), findsNothing);
-    });
-
-    testWidgets('没有订阅时右栏：指向番剧页的「片源」，主按钮去首页找番', (tester) async {
+    testWidgets('没有订阅时的「全部订阅」：指向番剧页的「订阅」，主按钮去首页找番，没有「设置」「全部暂停」', (tester) async {
       final d = _FakeDownloads(list: const []);
       final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: _feedItems())]);
       final nav = MoNav(initial: const MoRoute.downloads(view: MoDlView.subscriptions));
       addTearDown(nav.dispose);
       await pumpAt(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: _FakeSubs(feeds, d)), const Size(1440, 900),
           nav: nav);
-      expect(find.text('在番剧页的「片源」里订阅字幕组'), findsOneWidget);
-      expect(find.text('在「订阅源」里点「订阅这部」'), findsNothing);
+      expect(find.text('在番剧页点「订阅」'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mo-auto-master')), findsNothing);
       expect(find.widgetWithText(MoButton, '去首页找番'), findsWidgets);
       await tester.tap(find.byKey(const ValueKey('mo-sub-empty-home')));
       await tester.pumpAndSettle();
       expect(nav.current, const MoRoute.home());
     });
 
-    testWidgets('外框里：右栏跟着路由换，后退回到上一条订阅；「添加订阅源」的路由打开对话框后换成订阅源，不记历史', (tester) async {
+    testWidgets('外框里：右栏跟着路由换，后退回到上一项；「添加订阅源」的路由打开对话框后换成订阅源，不记历史', (tester) async {
       final d = _FakeDownloads(list: const []);
       final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: _feedItems())]);
       final subs = _FakeSubs(feeds, d);
-      final a = await subs.create(title: '药屋少女的呢喃 第三季', subjectId: 568244, feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto']);
-      final b = await subs.create(title: '另一部', feedIds: const ['a'], aliases: const ['Another']);
+      await subs.create(title: '药屋少女的呢喃 第三季', subjectId: 568244, feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto']);
       final nav = MoNav(initial: const MoRoute.downloads());
       addTearDown(nav.dispose);
       await pumpAt(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs), const Size(1440, 900), nav: nav);
-      await tester.tap(find.byKey(ValueKey('mo-dl-sub-${a.id}')));
+      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(ValueKey('mo-dl-sub-${b.id}')));
+      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-records')));
       await tester.pumpAndSettle();
-      expect(nav.current, MoRoute.downloads(subscriptionId: b.id));
-      expect(find.byKey(ValueKey('mo-sub-detail-${b.id}')), findsOneWidget);
+      expect(nav.current, const MoRoute.downloads(view: MoDlView.records));
       nav.back();
       await tester.pumpAndSettle();
-      expect(find.byKey(ValueKey('mo-sub-detail-${a.id}')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mo-sub-table')), findsOneWidget);
 
       nav.go(const MoRoute.downloads(addFeed: true));
       await tester.pumpAndSettle();
@@ -1850,67 +1874,9 @@ void main() {
       return (subs, d, feeds);
     }
 
-    testWidgets('订阅列表：第一行写最需要处理的那一件（要你挑在前），还没下挪到第二行', (tester) async {
+    testWidgets('记录写没加进去和 3 天没动', (tester) async {
       final (subs, d, feeds) = await setUpSubs();
       await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
-      await tester.pumpAndSettle();
-      final id = subs.subscriptions.single.id;
-      expect(tester.widget<Text>(find.byKey(ValueKey('mo-sub-now-$id'))).data, '1 集有多个版本，待选择');
-      expect(find.textContaining('1 集未下载 · '), findsOneWidget);
-    });
-
-    testWidgets('详情：要你挑的说明和「以后都要」；没加进去、3 天没动、下过了；「以后都要」写进规则，可以撤销', (tester) async {
-      final (subs, d, feeds) = await setUpSubs();
-      await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
-      await tester.pumpAndSettle();
-      final sub = subs.subscriptions.single;
-      await tester.tap(find.byKey(ValueKey('mo-sub-row-${sub.id}')));
-      await tester.pumpAndSettle();
-      expect(find.text('匹配的条目 · 5 条 · 1 集未下载 · 1 集待选择'), findsOneWidget);
-      expect(find.text('第 5 集有 2 个版本，未下载'), findsOneWidget);
-      expect(find.text('以后都要 HEVC 10bit · 简繁内封'), findsOneWidget);
-      expect(find.text('以后都要 AVC 8bit · 简体内嵌'), findsOneWidget);
-      String status(MoFeedItem it) => tester.widget<Text>(find.byKey(ValueKey('mo-sub-status-${it.keyHash}'))).data!;
-      expect(status(items[0]), '有 2 个版本，待选择');
-      expect(status(items[2]), '添加失败，可重下');
-      expect(status(items[3]), '下载中，3 天无进度');
-      expect(status(items[4]), '已下载过');
-      // 默认勾上的只有「没加进去」那一条（要你挑的不勾）。
-      expect(find.text('下载选中的 1 条'), findsOneWidget);
-      expect(find.textContaining('已下载过的集不会重复下载'), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('mo-sub-prefer-0')));
-      await tester.pumpAndSettle();
-      expect(subs.subscriptions.single.rule.versionPrefs, const MoVersionPrefs(codec: 'HEVC', bitDepth: 10, script: MoScript.both, pack: MoSubPack.soft));
-      expect(find.text('规则已改：编码 HEVC 10bit，简繁 简繁都有，字幕封装 内封'), findsOneWidget);
-      expect(find.byKey(const ValueKey('mo-sub-pick-banner')), findsNothing);
-      expect(status(items[0]), '未下载');
-      // 变成「还没下」的那一集也勾上；规格标签把位深写全。
-      expect(find.text('下载选中的 2 条'), findsOneWidget);
-      expect(find.text('HEVC 10bit'), findsWidgets);
-      await tester.tap(find.text('撤销'));
-      await tester.pumpAndSettle();
-      expect(subs.subscriptions.single.rule.versionPrefs, MoVersionPrefs.none);
-      await tester.pump(const Duration(seconds: 5));
-      await tester.pumpAndSettle();
-    });
-
-    testWidgets('试运行：中间一段「分不出来、要你挑的 1 集」；记录写没加进去和 3 天没动', (tester) async {
-      final (subs, d, feeds) = await setUpSubs();
-      await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(ValueKey('mo-sub-row-${subs.subscriptions.single.id}')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('mo-sub-dryrun')));
-      await tester.pumpAndSettle();
-      expect(find.text('待选择版本 · 1 集'), findsOneWidget);
-      expect(find.text('有 2 个版本'), findsNWidgets(2));
-      expect(find.text('已下载过'), findsWidgets);
-      await tester.tap(find.byKey(const ValueKey('mo-dry-close')));
-      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('mo-dl-tab-records')));
       await tester.pumpAndSettle();
       // 结果格只写「没加进去」，全文在悬停提示里。
@@ -1925,18 +1891,15 @@ void main() {
       final sub = subs.subscriptions.single;
       await subs.updateRule(sub.rule.copyWith(subtitleLangs: const ['简繁内封']));
       await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(ValueKey('mo-sub-row-${sub.id}')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('mo-sub-edit')));
+      // 没认出是哪部番的，点一行就是订阅框。
+      await tester.tap(find.byKey(ValueKey('mo-sub-row-sub:${sub.id}')));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('mo-sub-resolution')), findsOneWidget);
       expect(find.byKey(const ValueKey('mo-sub-codec')), findsOneWidget);
       expect(find.byKey(const ValueKey('mo-sub-script')), findsOneWidget);
       expect(find.byKey(const ValueKey('mo-sub-pack')), findsOneWidget);
       expect(find.byKey(const ValueKey('mo-sub-lang')), findsNothing);
-      expect(find.textContaining('最多等待 2 小时'), findsOneWidget);
+      expect(find.textContaining('最多等 2 小时'), findsOneWidget);
       expect(find.text('只下载选中的版本'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mo-sub-codec')));
       await tester.pumpAndSettle();
@@ -2011,7 +1974,7 @@ void main() {
       return a;
     }
 
-    testWidgets('总开关卡片；打开一条订阅先问要不要下载已出的几集（总开关关着时写一句），取消不变；关掉不用确认', (tester) async {
+    testWidgets('「全部暂停」「恢复」；打开一部番先问要不要下载已出的几集（全部暂停着时写一句），取消不变；关掉不用确认', (tester) async {
       final d = _FakeDownloads(list: const []);
       final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: _feedItems())]);
       final subs = _FakeSubs(feeds, d);
@@ -2021,13 +1984,11 @@ void main() {
       final sub = await subs.create(
           title: '药屋少女的呢喃 第三季', subjectId: 568244, feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto'], groups: const ['Group']);
       await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
-      await tester.pumpAndSettle();
-      expect(find.text('状态'), findsOneWidget);
-      expect(find.text(MoAutoText.colAuto), findsNWidgets(2)); // 卡片标题和列名
+      final toggle = find.byKey(const ValueKey('mo-sub-auto-bgm:568244'));
       // 打开：先弹确认。
-      await tester.tap(find.byKey(ValueKey('mo-sub-auto-${sub.id}')));
+      await tester.tap(toggle);
       await tester.pumpAndSettle();
+      expect(feeds.calls, ['refresh:a'], reason: '手上的条目可能是很久以前的，先取一次');
       expect(find.text('打开自动下载 · 药屋少女的呢喃 第三季'), findsOneWidget);
       expect(find.text('下载已出的 3 集'), findsOneWidget);
       expect(find.text('之后的新集自动下载，每轮最多 2 条，累计最多 30 条'), findsOneWidget);
@@ -2036,7 +1997,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mo-auto-enable-cancel')));
       await tester.pumpAndSettle();
       expect(subs.byId(sub.id)!.rule.auto, isFalse);
-      await tester.tap(find.byKey(ValueKey('mo-sub-auto-${sub.id}')));
+      await tester.tap(toggle);
       await tester.pumpAndSettle();
       // 去掉勾：只打开。
       await tester.tap(find.byKey(const ValueKey('mo-auto-enable-aired')));
@@ -2047,129 +2008,25 @@ void main() {
       expect(subs.downloaded, 0);
       expect(subs.byId(sub.id)!.rule.auto, isTrue);
       expect(subs.byId(sub.id)!.rule.autoSince, isNotNull);
-      // 暂停着 → 恢复：写几个订阅、下次什么时候检查。
-      expect(find.text('已全部暂停'), findsOneWidget);
+      // 全部暂停着：一行字，开关变淡；恢复以后没有那一行。
+      expect(find.text('自动下载已全部暂停'), findsOneWidget);
+      double faded() => tester.widget<Opacity>(find.ancestor(of: toggle, matching: find.byType(Opacity)).first).opacity;
+      expect(faded(), 0.45);
       expect(find.widgetWithText(MoButton, '恢复'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mo-auto-master')));
       await tester.pumpAndSettle();
       expect(auto.settings.enabled, isTrue);
+      expect(find.text('自动下载已全部暂停'), findsNothing);
+      expect(faded(), 1);
       expect(find.widgetWithText(MoButton, '全部暂停'), findsOneWidget);
-      expect(find.textContaining('1 个订阅 · 下次检查'), findsOneWidget);
+      expect(find.textContaining('下次检查'), findsNothing);
       expect(auto.hasTimer, isTrue);
-      // 关掉一条：不用确认。
-      await tester.tap(find.byKey(ValueKey('mo-sub-auto-${sub.id}')));
+      // 关掉一部：不用确认。
+      await tester.tap(toggle);
       await tester.pumpAndSettle();
       expect(find.text('打开自动下载 · 药屋少女的呢喃 第三季'), findsNothing);
       expect(subs.byId(sub.id)!.rule.auto, isFalse);
-      expect(find.text(MoAutoText.onNone), findsOneWidget);
       expect(auto.hasTimer, isFalse);
-    });
-
-    testWidgets('被防护停下：那一行黄点写原因、开关关着，横幅「查看」进详情，详情有黄色说明和「继续」', (tester) async {
-      final d = _FakeDownloads(list: const []);
-      final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: _feedItems())]);
-      final subs = _FakeSubs(feeds, d);
-      useAuto(subs, feeds, d);
-      final sub = await subs.create(
-          title: '药屋少女的呢喃 第三季', subjectId: 568244, feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto'], groups: const ['Group']);
-      await subs.updateRule(sub.rule.copyWith(auto: false, pausedReason: MoAutoPause.cap, addedCount: 30));
-      await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
-      await tester.pumpAndSettle();
-      expect(find.text('自动下载已停：已达累计上限（30 条）'), findsOneWidget);
-      expect(find.textContaining('自动添加 30 条'), findsOneWidget);
-      expect(find.text('「药屋少女的呢喃 第三季」已停止自动下载：已达累计上限（30 条）'), findsOneWidget);
-      expect(tester.widget<MoSwitch>(find.byKey(ValueKey('mo-sub-auto-${sub.id}'))).value, isFalse);
-      await tester.tap(find.byKey(const ValueKey('mo-auto-banner-view')));
-      await tester.pumpAndSettle();
-      expect(find.text('已达累计上限（30 条），自动下载已停'), findsOneWidget);
-      expect(find.text('自动下载 · 已添加 30 / 30'), findsOneWidget);
-      expect(find.byKey(const ValueKey('mo-sub-paused-reopen')), findsOneWidget);
-      // 一轮匹配太多的写法。
-      await subs.updateRule(subs.byId(sub.id)!.rule.copyWith(pausedReason: MoAutoPause.tooMany(7)));
-      await tester.pumpAndSettle();
-      expect(find.text('一轮匹配 7 条（上限 5 条），未添加，自动下载已停'), findsOneWidget);
-      expect(find.text('编辑规则'), findsWidgets);
-    });
-
-    testWidgets('「停」和「积压」一眼分得开：停的黄点写原因、详情有「继续」；积压的只写「还有 N 集未下载」', (tester) async {
-      final d = _FakeDownloads(list: const []);
-      final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: _feedItems())]);
-      final subs = _FakeSubs(feeds, d);
-      final auto = useAuto(subs, feeds, d);
-      final stopped = await subs.create(
-          title: '药屋少女的呢喃 第三季', subjectId: 568244, feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto'], groups: const ['Group']);
-      await subs.updateRule(stopped.rule.copyWith(auto: false, pausedReason: MoAutoPause.otherWork('Sousou no Frieren')));
-      final behind = await subs.create(title: '另一部', feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto'], groups: const ['Group']);
-      await subs.updateRule(behind.rule.copyWith(auto: true, autoSince: DateTime(2026, 11, 1)));
-      await auto.settings.save(enabled: true);
-      auto.status[behind.id] = const MoAutoRuleStatus(added: 2, left: 6);
-      await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
-      await tester.pumpAndSettle();
-      final stoppedRow = find.byKey(ValueKey('mo-sub-row-${stopped.id}'));
-      final behindRow = find.byKey(ValueKey('mo-sub-row-${behind.id}'));
-      expect(find.descendant(of: stoppedRow, matching: find.text('自动下载已停：匹配到其他番剧（Sousou no Frieren）')), findsOneWidget);
-      expect(find.descendant(of: behindRow, matching: find.text('还有 6 集未下载')), findsOneWidget);
-      expect(find.descendant(of: behindRow, matching: find.textContaining('已停')), findsNothing);
-      expect(find.textContaining('规则可能太宽'), findsNothing);
-      await tester.tap(stoppedRow);
-      await tester.pumpAndSettle();
-      expect(find.text('匹配到其他番剧（Sousou no Frieren），未添加，自动下载已停'), findsOneWidget);
-      expect(find.widgetWithText(MoButton, '继续'), findsOneWidget);
-      expect(find.text('编辑规则'), findsWidgets);
-      expect(find.text('下载选中的 0 条'), findsOneWidget, reason: '匹配错了停下的，条目不默认勾');
-      // 集号超出的写法。
-      await subs.updateRule(subs.byId(stopped.id)!.rule.copyWith(pausedReason: MoAutoPause.outOfRange('25')));
-      await tester.pumpAndSettle();
-      expect(find.text('匹配到超出集数的条目（第 25 集），未添加，自动下载已停'), findsOneWidget);
-    });
-
-    testWidgets('因为一轮匹配太多停下的订阅：进详情时条目不默认勾', (tester) async {
-      final d = _FakeDownloads(list: const []);
-      final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: _feedItems())]);
-      final subs = _FakeSubs(feeds, d);
-      useAuto(subs, feeds, d);
-      final sub = await subs.create(
-          title: '药屋少女的呢喃 第三季', subjectId: 568244, feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto'], groups: const ['Group']);
-      await subs.updateRule(sub.rule.copyWith(auto: false, pausedReason: MoAutoPause.tooMany(7)));
-      await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(ValueKey('mo-sub-row-${sub.id}')));
-      await tester.pumpAndSettle();
-      expect(find.text('下载选中的 0 条'), findsOneWidget);
-    });
-
-    testWidgets('在等你选的版本：列表青点写还要多久、第二行写先来的是什么；详情那一行不勾、写在等', (tester) async {
-      final d = _FakeDownloads(list: const []);
-      final now = DateTime.now();
-      final items = const MoFeedParser()
-          .parse(FakeRss().rss([
-            FakeRssItem(
-              title: '[G] Show - 05 [1080p][CHS]',
-              guid: 'chs',
-              hash: 'aa' * 20,
-              size: 1288490188,
-              published: now.subtract(const Duration(minutes: 30)).toUtc(),
-            ),
-          ]))
-          .items;
-      final feeds = _FakeFeeds([MoFeedView(feed: _feed('a'), items: items)]);
-      final subs = _FakeSubs(feeds, d);
-      final auto = useAuto(subs, feeds, d);
-      await auto.settings.save(enabled: true);
-      final sub = await subs.create(title: 'Show', feedIds: const ['a'], aliases: const ['Show'], versionPrefs: const MoVersionPrefs(script: MoScript.cht));
-      await subs.updateRule(sub.rule.copyWith(auto: true, autoSince: now.subtract(const Duration(hours: 1))));
-      await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('等待选中的版本，还剩 1 小时'), findsOneWidget);
-      expect(find.textContaining('第 5 集先到的是简体'), findsOneWidget);
-      await tester.tap(find.byKey(ValueKey('mo-sub-row-${sub.id}')));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('1 集等待中'), findsOneWidget);
-      expect(find.text('下载选中的 0 条'), findsOneWidget);
     });
 
     testWidgets('编辑规则：三项都不限时「只要选中的版本」点不动；选了简繁能勾，灰字跟着变，保存进规则；累计上限能改', (tester) async {
@@ -2179,12 +2036,12 @@ void main() {
       useAuto(subs, feeds, d);
       final plain = await subs.create(title: 'A', feedIds: const ['a'], aliases: const ['Kusuriya no Hitorigoto']);
       await _pump(tester, MoDownloadsPage(active: true, downloads: d, feeds: feeds, subs: subs));
-      await tester.tap(find.byKey(const ValueKey('mo-dl-tab-subs')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(ValueKey('mo-sub-row-${plain.id}')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('mo-sub-edit')));
-      await tester.pumpAndSettle();
+      Future<void> open() async {
+        await tester.tap(find.byKey(ValueKey('mo-sub-row-sub:${plain.id}')));
+        await tester.pumpAndSettle();
+      }
+
+      await open();
       await tester.ensureVisible(find.byKey(const ValueKey('mo-sub-strict')));
       await tester.tap(find.byKey(const ValueKey('mo-sub-strict')));
       await tester.pumpAndSettle();
@@ -2195,13 +2052,15 @@ void main() {
 
       await subs.updateRule(subs.byId(plain.id)!.rule.copyWith(versionPrefs: const MoVersionPrefs(script: MoScript.cht)));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('mo-sub-edit')));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('最多等待 2 小时'), findsOneWidget);
+      await open();
+      expect(find.textContaining('最多等 2 小时'), findsOneWidget);
       await tester.ensureVisible(find.byKey(const ValueKey('mo-sub-strict')));
       await tester.tap(find.byKey(const ValueKey('mo-sub-strict')));
       await tester.pumpAndSettle();
       expect(find.text('分辨率不符的不下载'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const ValueKey('mo-sub-more-toggle')));
+      await tester.tap(find.byKey(const ValueKey('mo-sub-more-toggle')));
+      await tester.pumpAndSettle();
       await tester.ensureVisible(find.byKey(const ValueKey('mo-sub-cap')));
       await tester.enterText(find.byKey(const ValueKey('mo-sub-cap')), '0');
       await tester.pumpAndSettle();
@@ -2242,7 +2101,14 @@ void main() {
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
       expect(s.perRule, 4);
-      expect(s.enabled, isTrue);
+      expect((s.enabled, s.checkHere), (true, false));
+      expect(find.text('检查间隔'), findsNothing);
+      expect(find.text('蜜柑计划的新集由摩多服务通知，不用打开；其他订阅源要打开才会自动更新'), findsOneWidget);
+      expect(tester.getTopLeft(find.text('本机定时检查订阅源')).dy, greaterThan(tester.getTopLeft(find.text('暂停全部自动下载')).dy));
+      await tester.tap(find.byKey(const ValueKey('mo-auto-set-check-here')));
+      await tester.pumpAndSettle();
+      expect((s.enabled, s.checkHere), (true, true));
+      expect((await SharedPreferences.getInstance()).getBool(MoAutoSettings.checkHereKey), isTrue);
       await tester.tap(find.byKey(const ValueKey('mo-auto-set-paused')));
       await tester.pumpAndSettle();
       expect(s.enabled, isFalse);

@@ -404,7 +404,7 @@ class _MoHiddenSegments extends StatelessWidget {
 
 /// 一项菜单。
 class MoMenuButtonItem {
-  const MoMenuButtonItem(this.label, this.onTap, {required this.key, this.icon});
+  const MoMenuButtonItem(this.label, this.onTap, {required this.key, this.icon, this.hint});
   final String label;
 
   /// null：这一项现在点不了。
@@ -413,6 +413,9 @@ class MoMenuButtonItem {
 
   /// 前面的小图标（全部来源那一块的「更多」）；null 时不放。
   final IconData? icon;
+
+  /// 右边的灰字。
+  final String? hint;
 }
 
 /// 点开是菜单的键（「更多」、地址栏的「…」）：菜单宽 200，出在键正下方、右边和键对齐。
@@ -464,6 +467,15 @@ class _MoMenuButtonState extends State<MoMenuButton> {
                 onPressed: it.onTap,
                 style: moMenuItemStyle(context, minWidth: width - MoSpace.s2 * 2 - 2),
                 leadingIcon: it.icon == null ? null : Icon(it.icon, size: MoSize.icon.sm, color: c.textSecondary),
+                trailingIcon: it.hint == null
+                    ? null
+                    : Padding(
+                        padding: const EdgeInsets.only(left: MoSpace.s6),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 200),
+                          child: Text(it.hint!, maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.caption.copyWith(color: c.textTertiary)),
+                        ),
+                      ),
                 child: Text(it.label, style: MoText.bodySm.copyWith(color: it.onTap == null ? c.textDisabled : c.textPrimary)),
               ),
             ),
@@ -546,6 +558,7 @@ class MoFolderPage extends StatefulWidget {
     required this.onOpenSeries,
     required this.onOpenFolder,
     this.onOpenUnrecognized,
+    this.selectFile,
     this.correction,
     this.files,
     this.rescan,
@@ -554,6 +567,9 @@ class MoFolderPage extends StatefulWidget {
   });
 
   final String folderKey;
+
+  /// 进来时选中这个文件（相对来源的路径），滚到看得见；null 时什么都不选。
+  final String? selectFile;
   final MoFolderIndex index;
   final MoSeriesIndex? seriesIndex;
   final ValueChanged<int> onOpenSeries;
@@ -662,8 +678,26 @@ class _MoFolderPageState extends State<MoFolderPage> {
     unawaited(MoFolderViewPref.instance.load());
     _sel.addListener(_columnsChanged);
     _sel.addListener(_logSelection);
+    _want = widget.selectFile;
     unawaited(_load());
     if (_parsed != null) unawaited(_list());
+  }
+
+  /// 要选中的文件：文件读到、画出来以后选上，选上了就清掉。
+  String? _want;
+  final GlobalKey _wanted = GlobalKey();
+
+  void _selectWanted() {
+    final rel = _want;
+    if (rel == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _want != rel || _itemOf('f:$rel') == null) return;
+      _sel.click('f:$rel');
+      _keys.requestFocus();
+      setState(() => _want = null);
+      final ctx = _wanted.currentContext;
+      if (ctx != null) unawaited(Scrollable.ensureVisible(ctx, alignment: 0.5));
+    });
   }
 
   @override
@@ -677,8 +711,11 @@ class _MoFolderPageState extends State<MoFolderPage> {
       // 换一个文件夹，选中清空。
       _sel.clear();
       _videos = null;
+      _want = widget.selectFile;
       unawaited(_load());
       if (_parsed != null) unawaited(_list());
+    } else if (widget.selectFile != null && old.selectFile != widget.selectFile) {
+      _want = widget.selectFile;
     }
   }
 
@@ -1083,6 +1120,7 @@ class _MoFolderPageState extends State<MoFolderPage> {
     final items = _items(node, videos, extras);
     _lastItems = items;
     _sel.setOrder([for (final i in items) i.key]);
+    if (_videos != null) _selectWanted();
     final view = MoFolderViewPref.instance.value;
     // 地址栏右边的「更多」：打开番剧页、指定番剧、打开位置 / 复制路径（不单独放键），重新识别该文件夹内容。
     final menu = [
@@ -1368,6 +1406,7 @@ class _MoFolderPageState extends State<MoFolderPage> {
         onOpen: () => _open(item),
         onContextMenu: (at) => unawaited(_contextMenu(item, at)),
         builder: (context, hovered) => Container(
+          key: _want == item.rel ? _wanted : null,
           height: 40,
           padding: const EdgeInsets.symmetric(horizontal: MoSpace.s3),
           decoration: BoxDecoration(
@@ -1738,7 +1777,8 @@ class _MoFolderPageState extends State<MoFolderPage> {
           onSelect: ({required ctrl, required shift}) => _sel.click(it.key, ctrl: ctrl, shift: shift),
           onOpen: () => _open(it),
           onContextMenu: (at) => unawaited(_contextMenu(it, at)),
-          builder: (context, hovered) => MoFolderTile(view: view, data: data(it), selected: selected, hovered: hovered),
+          builder: (context, hovered) => KeyedSubtree(
+              key: _want == it.rel ? _wanted : null, child: MoFolderTile(view: view, data: data(it), selected: selected, hovered: hovered)),
         );
       },
     );

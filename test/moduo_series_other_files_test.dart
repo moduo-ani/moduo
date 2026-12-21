@@ -169,6 +169,8 @@ Future<void> _settle(WidgetTester tester) async {
 
 void main() {
   sqfliteFfiInit();
+  setUp(() => MoSeriesPage.debugChaptersOpen = true);
+  tearDown(() => MoSeriesPage.debugChaptersOpen = null);
 
   group('查询', () {
     late MoLibraryStore store;
@@ -176,6 +178,19 @@ void main() {
       store = MoLibraryStore(await MoLibraryDb.openAt(inMemoryDatabasePath, factory: databaseFactoryFfi));
     });
     tearDown(() => store.database.close());
+
+    test('几部番的文件一次读出来：对上章节的带章节，没对上的带文件名里的集号（特典不带）', () async {
+      await _put(store, 'a', _ep(1), subjectId: 1, episodeId: 101);
+      await _put(store, 'a', _ep(13), subjectId: 1, waiting: true);
+      await _put(store, 'a', '[LoliHouse] Kusuriya no Hitorigoto - NCOP1 [1080p].mkv', subjectId: 1);
+      await _put(store, 'b', _ep(2, title: 'Other'), subjectId: 2);
+      await _put(store, 'b', _ep(3, title: 'Other'), subjectId: 3);
+      final m = await store.filesOfSubjects({1, 2});
+      expect(m.keys, unorderedEquals([1, 2]));
+      expect({for (final f in m[1]!) (f.episodeId, f.looseNumber)}, {(101, null), (null, 13.0), (null, null)});
+      expect(m[2]!.single.looseNumber, 2);
+      expect(await store.filesOfSubject(9), isEmpty);
+    });
 
     test('未对上集：归在这部番名下、没对上集的正片和剧场版；特典、找不到了的、对上了集的不列；等章节照列', () async {
       const dir = 'TV/药屋少女的呢喃';

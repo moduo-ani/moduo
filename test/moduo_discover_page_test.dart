@@ -162,7 +162,6 @@ void main() {
         mikanKnown: () async => {9001},
       );
 
-  final openedSubs = <String>[];
   final posters = MoDiscoverPosters(dir: () async => Directory.systemTemp, enabled: () => false);
 
   Future<void> pump(WidgetTester tester, MoDiscover d, {String? opened, MoSeriesIndex? index}) async {
@@ -173,7 +172,7 @@ void main() {
       theme: AppTheme.darkTheme(),
       home: Scaffold(
           body: MoDiscoverPage(
-              discover: d, posters: posters, onOpenSubscription: openedSubs.add, versions: _NoVersions(), seriesIndex: index)),
+              discover: d, posters: posters, versions: _NoVersions(), seriesIndex: index)),
     ));
     await tester.pumpAndSettle();
   }
@@ -358,7 +357,7 @@ void main() {
     expect(find.byKey(const ValueKey('mo-disc-card-7000')), findsOneWidget);
   });
 
-  testWidgets('番剧详情页：资料行、标签去掉年月、简介；本机没有文件已订阅时「查看订阅」；「← 分类浏览」回去筛选还在', (tester) async {
+  testWidgets('番剧详情页：资料行、标签去掉年月、简介；本机没有文件、已订阅时只有「已订阅」；「← 分类浏览」回去筛选还在', (tester) async {
     await settings.setEnabled(true);
     await pump(tester, discover(library: {7001: 8}, subs: [_sub(7001)]));
     await tester.tap(find.byKey(const ValueKey('mo-disc-cat-tv')));
@@ -374,8 +373,8 @@ void main() {
     expect(find.text('2026年10月'), findsNothing);
     expect(find.text('简介 7001'), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-series-record')), findsOneWidget);
-    expect(find.byKey(const ValueKey('mo-disc-view-sub')), findsOneWidget);
-    expect(find.text('已订阅，等字幕组更新'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mo-series-subscribed')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mo-series-play')), findsNothing);
     expect(tester.widget<MoSeriesPage>(find.byType(MoSeriesPage)).backLabel, '分类浏览');
     await tester.tap(find.byKey(const ValueKey('mo-disc-crumb')));
     await tester.pumpAndSettle();
@@ -404,21 +403,6 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('mo-disc-card-7003')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('mo-disc-subject-adult')), findsNothing);
-  });
-
-  testWidgets('番剧页：同一部番几条订阅，「查看订阅」切到「片源」页签，订阅一条一行', (tester) async {
-    await settings.setEnabled(true);
-    openedSubs.clear();
-    await pump(tester, discover(subs: [_sub(7001), _sub(7001, id: 'r2')]));
-    await tester.tap(find.byKey(const ValueKey('mo-disc-card-7001')));
-    await tester.pumpAndSettle();
-    expect(find.text('已订阅，等字幕组更新'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('mo-disc-view-sub')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('mo-series-sub-card')), findsOneWidget);
-    expect(find.text('订阅设置'), findsNWidgets(2));
-    await tester.tap(find.text('订阅设置').last);
-    expect(openedSubs, ['r2'], reason: '「订阅设置」去那一条订阅的详情');
   });
 
   group('找番并进首页，跟着路由走', () {

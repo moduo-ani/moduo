@@ -43,7 +43,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// 外框的离线截图：显示器休眠时 PrintWindow 截不到实机，用真字体在测试里画。平时跳过；
 /// `MODUO_SHOTS_DIR=<目录>` 时存：1440、1280、960 × 深浅 × 100% / 150%，每个入口一张。
-/// 首页、媒体库是占位页（只画外框，页面内容不画）；找番、下载、个人中心是摩多自己的页面在测试环境里的样子。
+/// 首页、媒体库是占位页（只画外框，页面内容不画）；下载、个人中心是摩多自己的页面在测试环境里的样子。
 const _fonts = <String, List<String>>{
   'Segoe UI': [r'C:\Windows\Fonts\segoeui.ttf', r'C:\Windows\Fonts\segoeuib.ttf'],
   'Microsoft YaHei UI': [r'C:\Windows\Fonts\msyh.ttc', r'C:\Windows\Fonts\msyhbd.ttc'],
@@ -93,7 +93,9 @@ class _Placeholder extends StatelessWidget {
 
 /// 外框启动时 `MoBangumiSync.instance.attach()` 装了每 6 小时一次的定时器：测试结束前收掉，换一个新的实例，
 /// 不然测试框架报「A Timer is still pending」。
+/// 例行识别启动 1 分钟后再排一个 24 小时的，一起停掉。
 void _releaseSync() {
+  MoLibraryRecognition.instance.debugCancelTimers();
   MoBangumiSync.instance.dispose();
   MoBangumiSync.debugInstance = null;
 }
@@ -188,11 +190,10 @@ void main() {
   }
 
   const sizes = [Size(1440, 900), Size(1280, 800), Size(960, 600)];
-  const entries = [AppPageIds.home, AppPageIds.mediaLibrary, AppPageIds.discover, AppPageIds.torrent, 'settings', AppPageIds.account];
+  const entries = [AppPageIds.home, AppPageIds.mediaLibrary, AppPageIds.torrent, 'settings', AppPageIds.account];
   const names = {
     AppPageIds.home: '首页',
     AppPageIds.mediaLibrary: '媒体库',
-    AppPageIds.discover: '找番',
     AppPageIds.torrent: '下载',
     'settings': '设置',
     AppPageIds.account: '个人中心',

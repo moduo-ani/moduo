@@ -12,6 +12,7 @@ import 'package:nipaplay/moduo/theme/mo_colors.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/settings_no_ripple_theme.dart';
 import 'package:nipaplay/utils/globals.dart' as globals;
 import 'package:nipaplay/utils/video_player_state.dart';
+import 'package:nipaplay/widgets/in_view_dialog.dart';
 import 'package:provider/provider.dart';
 
 class BlurSnackBar {
@@ -43,6 +44,8 @@ class BlurSnackBar {
     // 摩多：前面的小图标（自动更新的提示条：信息、成功、警告）；不给就和原来一样
     IconData? icon,
     Color? iconColor,
+    // 摩多：一直留着的提示条，开着弹窗时不出来，关了弹窗再出
+    bool behindDialogs = false,
   }) {
     if (osdOverride?.call(content) ?? false) return;
     if (_currentOverlayEntry != null) {
@@ -58,6 +61,8 @@ class BlurSnackBar {
       debugPrint('[BlurSnackBar] 无可用 Overlay，放弃显示: $content');
       return;
     }
+    // 摩多：提示条在右下角，窗口窄时会盖住弹窗下面那排键。弹窗是后开的就先收起来，关了弹窗再接着显示。
+    final dialogsBefore = behindDialogs ? 0 : moInViewDialogs.value;
     late final OverlayEntry overlayEntry;
     late final Animation<double> animation;
     late final Animation<Offset> slideAnimation;
@@ -241,7 +246,10 @@ class BlurSnackBar {
               : body,
         );
 
-        final animated = FadeTransition(
+        final animated = ValueListenableBuilder<int>(
+          valueListenable: moInViewDialogs,
+          builder: (context, open, child) => Visibility(visible: open <= dialogsBefore, maintainState: true, child: child!),
+          child: FadeTransition(
             opacity: animation,
             child: SlideTransition(
               position: slideAnimation,
@@ -254,6 +262,7 @@ class BlurSnackBar {
                 ),
               ),
             ),
+          ),
         );
         // 摩多的播放层：右下角、控制条上方，有浮件时叠在浮件上面，永远不盖住
         // 控制条。

@@ -34,11 +34,14 @@ enum MoFeedErrorKind {
 }
 
 class MoFeedException implements Exception {
-  const MoFeedException(this.kind, {this.status});
+  const MoFeedException(this.kind, {this.status, this.retryAfter});
   final MoFeedErrorKind kind;
 
   /// [MoFeedErrorKind.http] 时的状态码。
   final int? status;
+
+  /// 对方要求等多久再来（`Retry-After`）；没说时 null。
+  final Duration? retryAfter;
 
   @override
   String toString() => 'MoFeedException(${kind.name}${status == null ? '' : ' $status'})';
@@ -97,7 +100,7 @@ class MoFeedClient {
       }
       if (resp.statusCode >= 400) {
         await resp.stream.drain<void>();
-        throw MoFeedException(MoFeedErrorKind.http, status: resp.statusCode);
+        throw MoFeedException(MoFeedErrorKind.http, status: resp.statusCode, retryAfter: retryAfterOf(resp.headers['retry-after']));
       }
       final declared = resp.contentLength;
       if (declared != null && declared > maxBytes) throw const MoFeedException(MoFeedErrorKind.tooLarge);
@@ -128,6 +131,24 @@ class MoFeedClient {
     } finally {
       if (_client == null) client.close();
     }
+  }
+
+  /// `Retry-After`：秒数，或者一个时间。写得离谱的最多等一天。
+  static Duration? retryAfterOf(String? header, {DateTime? now}) {
+    final text = header?.trim() ?? '';
+    final seconds = int.tryParse(text);
+    Duration? wait;
+    if (seconds != null) {
+      wait = Duration(seconds: seconds.clamp(0, 86400));
+    } else if (text.isNotEmpty) {
+      try {
+        wait = HttpDate.parse(text).difference(now ?? DateTime.now());
+      } on HttpException {
+        return null;
+      }
+    }
+    if (wait == null || wait <= Duration.zero) return null;
+    return wait > const Duration(days: 1) ? const Duration(days: 1) : wait;
   }
 
   static bool _isLookup(String message) => message.toLowerCase().contains('host lookup');

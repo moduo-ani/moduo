@@ -46,9 +46,9 @@ class _Dl extends MoDownloads {
   @override
   List<MoQbitTorrent> get torrents => const [];
   @override
-  Future<Set<double>> libraryEpisodesOf(int subjectId) async => const {};
+  Future<Set<double>> libraryEpisodesOf(int subjectId, {bool peers = false}) async => const {};
   @override
-  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId) async => (ids: const <int>{}, chapters: null);
+  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId, {bool peers = false}) async => (ids: const <int>{}, chapters: null);
 }
 
 void main() {
@@ -248,6 +248,41 @@ void main() {
       expect(sub2.id, isNot(sub.id));
       expect(sub2.rule.feedIds, [feed.id]);
       expect(feeds.feeds.where((f) => f.feed.isSite), hasLength(1));
+    });
+
+    test('订阅源删掉了的照原来的站和组建回来；自己粘贴的建不回来，原样留着', () async {
+      final site = await v.siteVersions(subject, MoReleaseSite.dmhy);
+      final lh = moMergeVersions(null, [site]).groups.firstWhere((g) => g.name == 'LoliHouse');
+      final sub = await v.subscribeSite(subject, site, lh, row: lh.rows.first);
+      expect(await v.reviveFeeds(sub.rule), sub.rule.feedIds, reason: '还在的不动');
+      final old = sub.rule.feedIds.single;
+      await feeds.remove(old);
+      dmhyRequests.clear();
+      final ids = await v.reviveFeeds(sub.rule);
+      expect(ids.single, isNot(old));
+      expect(feeds.bySiteKey('dmhy:kw:某暗部的少女共栖')!.id, ids.single);
+      expect(dmhyRequests.last.queryParameters['keyword'], '某暗部的少女共栖');
+      await subs.updateRule(sub.rule.copyWith(feedIds: ids));
+      expect(moRuleStale(subs.byId(sub.id)!.rule, feeds), isFalse);
+      expect(await v.reviveFeeds(sub.rule.copyWith(feedIds: const ['没有这个'])), ['没有这个']);
+    });
+
+    test('在动漫花园订的组：蜜柑上也有了、或者别的站上的同一个组，都算订着；别的番的不算', () async {
+      final site = await v.siteVersions(subject, MoReleaseSite.dmhy);
+      final show = MoShowVersions.of(null, {MoReleaseSite.dmhy: site}, single: false);
+      final lh = show.groups.firstWhere((g) => g.name == 'LoliHouse');
+      expect(MoDiscoverVersions.canSubscribe(lh, show), isTrue);
+      expect(v.subscriptionOf(subject.id, lh, null), isNull);
+      final now = DateTime(2026, 12, 18);
+      final sub = await v.subscribeGroup(subject, show, lh,
+          MoRule(id: 'd', followId: 'd', resolutions: const ['1080p'], mustNot: const ['合集'], totalCap: 12, createdAt: now, updatedAt: now));
+      expect((sub.rule.subjectScoped, sub.rule.resolutions.single, sub.rule.mustNot.single, sub.rule.totalCap), (true, '1080p', '合集', 12));
+      expect(v.subscriptionOf(subject.id, lh, null)?.id, sub.id);
+      const onMikan = MoVersionGroup(id: 77, name: 'LoliHouse', rows: []);
+      expect(v.subscriptionOf(subject.id, onMikan, 4061)?.id, sub.id);
+      expect(v.subscriptionOf(subject.id + 1, lh, null), isNull);
+      expect(v.subscriptionOf(subject.id, const MoVersionGroup(id: 78, name: '别的组', rows: []), 4061), isNull);
+      expect(MoDiscoverVersions.canSubscribe(onMikan, show), isFalse, reason: '没对上蜜柑');
     });
 
     test('来源那一行：「动漫花园 · 关键词「…」」；订阅源删掉以后写站名、标成不再更新（订阅留着）', () async {

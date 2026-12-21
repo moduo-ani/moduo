@@ -43,9 +43,9 @@ class _Dl extends MoDownloads {
   @override
   List<MoQbitTorrent> get torrents => const [];
   @override
-  Future<Set<double>> libraryEpisodesOf(int subjectId) async => const {};
+  Future<Set<double>> libraryEpisodesOf(int subjectId, {bool peers = false}) async => const {};
   @override
-  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId) async => (ids: const <int>{}, chapters: null);
+  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId, {bool peers = false}) async => (ids: const <int>{}, chapters: null);
   @override
   Future<String?> add({String? magnet, ({String name, List<int> bytes})? torrentFile, String? savePath, bool sequential = false, MoDownloadGuess? guess}) async {
     added.add(magnet!);
@@ -282,6 +282,40 @@ void main() {
       acgDown = false;
     });
 
+    test('「重试」三个站都不受冷却限制；别的时候打开照旧等', () async {
+      var sent = <String>[];
+      var down = true;
+      http.Client net() => MockClient((r) async {
+            sent.add(r.url.host);
+            if (down) throw const SocketException('down');
+            return http.Response('', 404);
+          });
+      final mikan = MoMikanClient(client: net, host: () => 'mikan.test', clock: () => now, delay: (_) async {});
+      final v = MoDiscoverVersions(
+        client: mikan,
+        matcher: MoMikanMatcher(client: mikan, data: () async => MoBangumiData(const {537738: 4061}), clock: () => now),
+        downloads: dl,
+        subs: _Subs(),
+        siteClients: {for (final s in MoReleaseSite.values) s: MoSiteClient(s, client: net, host: () => '${s.id}.test', clock: () => now, delay: (_) async {})},
+      );
+      const toaru = MoBgmCatalogItem(id: 537738, name: 'x', nameCn: '某暗部的少女共栖', eps: 12);
+      Future<List<String>> load({bool refresh = false}) async {
+        sent = [];
+        await Future.wait([v.versions(toaru, refresh: refresh), for (final s in MoReleaseSite.values) v.siteVersions(toaru, s, refresh: refresh)]);
+        return sent..sort();
+      }
+
+      expect(await load(), ['acgrip.test', 'dmhy.test', 'mikan.test']);
+      expect(await load(), isEmpty, reason: '冷却里，打开页面不发');
+      expect(await load(refresh: true), ['acgrip.test', 'dmhy.test', 'mikan.test'], reason: '点「重试」就发');
+      expect(await load(), isEmpty, reason: '又失败了，照旧冷却');
+      sent = [];
+      await expectLater(v.searchMikan('某暗部'), throwsA(isA<MoMikanUnavailable>()));
+      expect(sent, ['mikan.test'], reason: '「搜索蜜柑计划」也是亲手点的');
+      down = false;
+      expect(await load(refresh: true), contains('mikan.test'));
+    });
+
     const toaru = MoBgmCatalogItem(id: 537738, name: 'とある暗部の少女共棲', nameCn: '某暗部的少女共栖', eps: 12);
 
     testWidgets('三个站并成一张表：组名下面一行写来源（每个组都写）；标题右边写各站的情况，连不上的带「网络设置」', (tester) async {
@@ -296,7 +330,11 @@ void main() {
       expect(find.text('刚刚更新'), findsOneWidget);
       expect(find.byKey(const ValueKey('mo-ver-sites-net')), findsOneWidget);
       // LoliHouse 有第 7 集了（来自花园）。
-      expect(find.descendant(of: find.byKey(const ValueKey('mo-ver-group-370')), matching: find.text('更新到第 7 集')), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byKey(const ValueKey('mo-ver-group-370')),
+              matching: find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.endsWith('-ep:7'))),
+          findsWidgets);
     });
 
     testWidgets('蜜柑还没回来时先画别的站的；蜜柑回来以后并进去', (tester) async {
@@ -312,6 +350,9 @@ void main() {
       expect(find.byKey(const ValueKey('mo-ver-group-370')), findsOneWidget);
       expect(find.text('刚刚更新'), findsOneWidget);
       expect(find.text('蜜柑计划'), findsWidgets);
+      // 只列了一部分的组接着取完整列表，这个假站每次都要等 3 秒。
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
     });
 
     testWidgets('蜜柑上没有这部番、别的站有：照样列版本，标题右边「蜜柑计划 没有找到」能点（打开搜索蜜柑计划）；别站的组也能订', (tester) async {
@@ -321,7 +362,7 @@ void main() {
       expect(find.byKey(const ValueKey('mo-ver-mikan-missing')), findsOneWidget);
       expect(find.text('LoliHouse'), findsOneWidget);
       expect(find.text('订阅'), findsWidgets);
-      expect(find.text('下载'), findsWidgets);
+      expect(find.textContaining(RegExp(r'^下载 \d+ 集$')), findsWidgets);
     });
 
     testWidgets('ACG.RIP 第一页满了：那一行有「ACG.RIP 更早的发布」，点了取下一页，取完没有下一页就不再出', (tester) async {
@@ -369,13 +410,13 @@ void main() {
       final yMisc = tester.getTopLeft(find.byKey(const ValueKey('mo-ver-group-$moMiscGroupId'))).dy;
       final yGroup = tester.getTopLeft(find.text('测试组').first).dy;
       expect(yMisc, greaterThan(yGroup));
-      // 一行写来源和原标题；「下载」整条加进下载，不展开选集。
+      // 一行写来源和原标题；「下载」整条加进下载。
       expect(find.textContaining('动漫花园 · [测试组] 某暗部的少女共栖 / Toaru Anbu no Item [BDRip 1080p HEVC]'), findsOneWidget);
       expect(find.textContaining('FLAC'), findsNothing);
       await tester.tap(find.descendant(of: find.byKey(const ValueKey('mo-ver-group-$moMiscGroupId')), matching: find.text('下载')).first);
       await tester.pumpAndSettle();
       expect(dl.added, hasLength(1));
-      expect(find.byKey(const ValueKey('mo-ver-eps')), findsNothing);
+      expect(find.text('下载里已有'), findsOneWidget);
       await tester.pump(const Duration(seconds: 10)); // 提示条自己收起
       await tester.pumpAndSettle();
     });

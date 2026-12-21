@@ -741,8 +741,13 @@ class MoLibraryStore {
         where: 'parser_version != ?',
         whereArgs: [moLibraryParserVersion]);
     if (rows.isEmpty) return 0;
-    final batch = _sql.batch();
-    for (final r in rows) {
+    var batch = _sql.batch();
+    for (final (i, r) in rows.indexed) {
+      // 分批写：一条要零点几毫秒，上万条一口气做完界面会停住几秒。
+      if (i > 0 && i % 50 == 0) {
+        await batch.commit(noResult: true);
+        batch = _sql.batch();
+      }
       final rel = r['rel_path']! as String;
       final kind = MoSourceKind.tryParse(r['source_kind']! as String);
       if (kind == null) continue;

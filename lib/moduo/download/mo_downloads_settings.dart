@@ -325,4 +325,10 @@ class MoDownloadsSettings {
     list.add(key);
     await prefs.setStringList(handledKey, list.length > 500 ? list.sublist(list.length - 500) : list);
   }
+
+  Future<void> unmarkHandled(String key) async {
+    final prefs = await _prefs;
+    final list = prefs.getStringList(handledKey) ?? const <String>[];
+    if (list.contains(key)) await prefs.setStringList(handledKey, [for (final k in list) if (k != key) k]);
+  }
 }

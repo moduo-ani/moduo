@@ -7,10 +7,15 @@ import 'package:nipaplay/moduo/discover/mikan/mo_mikan_parser.dart';
 import 'package:nipaplay/moduo/discover/mo_discover.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_page.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions.dart';
+import 'package:nipaplay/moduo/discover/mo_source_board.dart';
+import 'package:nipaplay/moduo/discover/mo_source_card.dart';
 import 'package:nipaplay/moduo/discover/sites/mo_release_site.dart';
 import 'package:nipaplay/moduo/discover/sites/mo_site_versions.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
 import 'package:nipaplay/moduo/download/mo_downloads_page.dart';
+import 'package:nipaplay/moduo/library/mo_folder_views.dart' show MoSelection;
+import 'package:nipaplay/moduo/series/mo_episode_grid.dart';
+import 'package:nipaplay/moduo/series/mo_episode_state.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_network.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_router.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_widgets.dart';
@@ -18,13 +23,13 @@ import 'package:nipaplay/moduo/shell/mo_primitives.dart';
 import 'package:nipaplay/moduo/shell/mo_route.dart';
 import 'package:nipaplay/moduo/subscribe/mo_release_version.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
-import 'package:nipaplay/moduo/subscribe/mo_subscriptions_view.dart';
+import 'package:nipaplay/moduo/subscribe/mo_subscribe_dialog.dart';
 import 'package:nipaplay/moduo/theme/mo_theme.dart';
 import 'package:nipaplay/moduo/widgets/mo_controls.dart';
+import 'package:nipaplay/moduo/widgets/mo_on_screen.dart';
 import 'package:nipaplay/settings/unified_settings_entries.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/widgets/in_view_dialog.dart';
-import 'package:nipaplay/moduo/subscribe/mo_aired.dart';
 
 /// 文案。
 abstract final class MoVersionText {
@@ -34,23 +39,11 @@ abstract final class MoVersionText {
   static String updated(String ago) => '蜜柑计划 · $ago更新';
   static const refresh = '刷新';
   static const repin = '重新指定';
-  static String upTo(String n) => '更新到第 $n 集';
-  static String full(int n) => '全 $n 集';
-  static const batch = '合集';
   static String range(String a, String b) => '第 $a–$b 集';
   static String episode(String n) => '第 $n 集';
   static const unknownSpec = '规格未知';
   static const download = '下载';
-  static String summary(int n, int picked, String size) => picked == 0 ? '$n 条' : '$n 条 · 已选 $picked 条 · $size';
-  static const pickNew = '选中未下载的';
-  static String downloadPicked(int n) => n == 0 ? '下载选中的' : '下载选中的 $n 条';
-  static const inLibrary = '媒体库已有';
-  static const inQbit = '下载里已有';
-  static const downloaded = '已下载过';
-  static const failed = '添加失败';
-  static const sameTorrent = '下载里已有这个种子';
-  static String showEarlier(int n) => '显示更早的 $n 条';
-  // 选集上面那一行，跟着 qBittorrent 的状态写。
+  // 选中那一条的灰字，跟着下载器的状态写。
   static const qbitIdle = '下载器没有在运行，无法添加';
   static const qbitMissing = '下载器的文件不全，无法添加';
   static const qbitUnreachable = '下载器没有回应，无法添加';
@@ -86,9 +79,6 @@ abstract final class MoVersionText {
   // 从番剧页订阅
   static const subscribe = '订阅';
   static const subscribed = '已订阅';
-  static const viewSubscription = '查看订阅';
-  static String sourceLine(String upTo) => upTo.isEmpty ? '蜜柑计划' : '蜜柑计划 · $upTo';
-  static String subscribedToast(String title, String group) => '已订阅 $title · $group';
 
   // 找某一集（从剧集行的「找片源」来）
   static String groupsHave(int n) => '$n 个字幕组有这一集';
@@ -125,8 +115,6 @@ abstract final class MoVersionText {
   static String moreLoading(String name) => '正在取 $name 更早的发布';
   static String moreFailed(String name) => '连不上 $name';
   static String moreTip(String name) => '$name 一次只给 30 条';
-  static String siteSourceLine(String site, String keyword, String upTo) =>
-      upTo.isEmpty ? '$site · 关键词「$keyword」' : '$site · 关键词「$keyword」 · $upTo';
 
   /// 9 → 「9」，9.5 → 「9.5」，个位数不补零。
   static String n(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
@@ -141,9 +129,8 @@ abstract final class MoVersionText {
   }
 }
 
-/// 番剧页的「版本」一块：标题行、一个字幕组一张卡片、每个版本一行，
-/// 点一行展开选集；几种状态（加载中、蜜柑上没有、暂无字幕组、连不上、格式变了）写在标题下面。
-/// 这一步没有订阅键，也不留位置。
+/// 番剧页「片源」的字幕组版本：标题行、一个字幕组一张卡片、一个版本一排方块，一集一块，上下对齐。点一块在那一排下面看那一条
+/// 发布；几种状态（加载中、蜜柑上没有、暂无字幕组、连不上、格式变了）写在标题下面。
 class MoDiscoverVersionsSection extends StatefulWidget {
   const MoDiscoverVersionsSection({
     super.key,
@@ -151,16 +138,26 @@ class MoDiscoverVersionsSection extends StatefulWidget {
     this.versions,
     this.onNetworkSettings,
     this.onOpenDownloads,
-    this.onOpenSubscription,
-    this.poster,
     this.clock,
     this.onMikanFound,
     this.onMikanMissing,
     this.episode,
     this.onClearEpisode,
+    this.board = MoEpisodeBoard.empty,
+    this.at,
+    this.onOpenTask,
   });
 
-  /// 找某一集：只留有这一集的版本（合集里有的也算），行尾「下载第 N 集」；null 是平常的版本表。
+  /// 这部番画哪几集、每一集什么状态（和「剧集」同一份）。
+  final MoEpisodeBoard board;
+
+  /// 「剧集」里选中的是第几集：集数多、分页时先停在它那一页。
+  final double? at;
+
+  /// 「查看」：去下载页看这个任务。
+  final ValueChanged<String>? onOpenTask;
+
+  /// 找某一集：只留有这一集的版本（合集里有的也算），行尾「下载第 N 集」，第一排的这一集先选中；null 是平常的版本表。
   final double? episode;
 
   /// 「第 N 集」筛选片的叉、「显示全部版本」：回到全部版本。
@@ -173,12 +170,6 @@ class MoDiscoverVersionsSection extends StatefulWidget {
   final ValueChanged<int>? onMikanMissing;
 
   final MoBgmCatalogItem subject;
-
-  /// 去订阅详情（字幕组卡片上的「已订阅」、订阅成功提示条的「查看」）。
-  final ValueChanged<String>? onOpenSubscription;
-
-  /// 订阅确认框里的小海报。
-  final Widget? poster;
 
   /// 数据（测试注入）；默认 [MoDiscoverVersions.instance]。
   final MoDiscoverVersions? versions;
@@ -202,7 +193,10 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
 
   /// 别的资源站的结果：没有这一项是还在取；各自到了就并进版本表，不等蜜柑、也不挡蜜柑。
   final Map<MoReleaseSite, MoSiteVersionsResult> _sites = {};
-  MoMergedVersions? _merged;
+
+  /// 几个站合起来的。
+  MoShowVersions _show = const MoShowVersions();
+  MoMergedVersions? get _merged => _show.merged;
 
   /// 每次重新取加一：换了番、刷新以后，晚到的旧结果不要。
   int _gen = 0;
@@ -211,39 +205,32 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
   final Set<MoReleaseSite> _moreLoading = {};
 
   /// 版本表的各组（蜜柑和别的资源站并起来的）。
-  List<MoVersionGroup> get _groups => _merged?.groups ?? _r?.groups ?? const [];
+  List<MoVersionGroup> get _groups => _show.all;
 
-  void _remerge() {
-    final r = _r;
-    final ok = r != null && r.state == MoVersionsState.ok;
-    final siteOk = [for (final v in _sites.values) if (v.state == MoSiteVersionsState.ok) v];
-    if (siteOk.isEmpty) {
-      _merged = null;
-    } else if (ok && r.page == null) {
-      // 没有蜜柑原页（测试注入的结果）：蜜柑的组照旧，别站的另起。
-      final m = moMergeVersions(null, siteOk, single: moSubjectSingle(widget.subject));
-      _merged = MoMergedVersions([...r.groups.where((g) => !g.misc), ...m.groups], m.extraRows);
-    } else {
-      _merged = moMergeVersions(ok ? r.page : null, siteOk, single: moSubjectSingle(widget.subject));
-    }
-  }
+  void _remerge() => _show = MoShowVersions.of(_r, _sites, single: moSubjectSingle(widget.subject), full: _full);
   bool _slow = false;
   Timer? _slowTimer;
 
-  /// 展开着的那一行（[MoVersionRow.key]）；同时只展开一行。
-  String? _open;
+  /// 选中的在哪一排（[MoSourceRow.key]）；只在同一排里选，点别的一排就重新选。
+  String? _row;
+  final MoSelection _sel = MoSelection();
+
+  /// 用户点过（收起来也算）：从「找片源」进来先选中的那一集不再自动选。
+  bool _touched = false;
+
+  /// 集数多时看的是哪一页；没翻过时 null。
+  int? _page;
+  final Map<String, FocusNode> _nodes = {};
+
+  /// 现在画着的几排，从上到下（方向键走到上一排、下一排）。
+  List<(MoVersionGroup, MoSourceRow)> _drawn = const [];
+  MoSourceLayout? _layout;
 
   /// 番剧页只列了一部分的组，取回来的完整列表。
   final Map<int, MoVersionGroup> _full = {};
-  final Set<int> _fullLoading = {};
-  final Map<int, Object> _fullError = {};
 
-  Map<String, MoEpisodeLocal> _local = const {};
-  Set<String> _qbit = const {};
-  final Set<String> _picked = {};
+  /// 这次刚加进下载的（下载器的列表里可能还没有）。
   final Set<String> _added = {};
-  final Set<String> _failed = {};
-  bool _all = false;
   bool _busy = false;
 
   @override
@@ -277,14 +264,29 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
       _reset();
       unawaited(_load());
     } else if (old.episode != widget.episode) {
-      setState(() => _open = null);
-      unawaited(_refreshFound());
+      _clearPick();
+      _touched = false;
+      _page = null;
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final s = Scrollable.maybeOf(context)?.position;
+    if (identical(s, _scroll)) return;
+    _scroll?.removeListener(_fill);
+    _scroll = s?..addListener(_fill);
   }
 
   @override
   void dispose() {
     _slowTimer?.cancel();
+    _scroll?.removeListener(_fill);
+    _sel.dispose();
+    for (final n in _nodes.values) {
+      n.dispose();
+    }
     _dl.removeListener(_dlChanged);
     _v.subs.removeListener(_subsChanged);
     _v.feeds.removeListener(_subsChanged);
@@ -292,21 +294,34 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     super.dispose();
   }
 
+  /// 下载器里和这部番有关的变了才重画。
+  int _dlSign = 0;
+
   void _dlChanged() {
-    if (!mounted || _open == null) return;
-    final q = _v.qbitHashes();
-    if (q.length != _qbit.length || !q.containsAll(_qbit)) setState(() => _qbit = q);
+    if (!mounted) return;
+    final known = {for (final g in _groups) for (final r in _groupView(g).rows) for (final e in r.episodes) e.row.infoHash};
+    final sign = Object.hashAll([
+      _dl.connection,
+      for (final t in _dl.torrents)
+        if (t.subjectId == widget.subject.id || known.contains(t.hash.toLowerCase())) ...[t.hash, t.status, (t.progress * 100).floor(), _dl.moving(t)],
+    ]);
+    if (sign == _dlSign) return;
+    _dlSign = sign;
+    setState(() {});
+  }
+
+  void _clearPick() {
+    _row = null;
+    _sel.setOrder(const []);
   }
 
   void _reset() {
-    _open = null;
+    _clearPick();
+    _touched = false;
+    _page = null;
     _full.clear();
-    _fullLoading.clear();
-    _fullError.clear();
-    _picked.clear();
+    _fillStopped = false;
     _added.clear();
-    _failed.clear();
-    _all = false;
   }
 
   Future<void> _load({bool refresh = false}) async {
@@ -316,6 +331,8 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
       _loading = true;
       _slow = false;
       if (refresh) _full.clear();
+      _fillStopped = false;
+      _refreshed = refresh;
       _sites.clear();
     });
     for (final s in MoReleaseSite.values) {
@@ -336,16 +353,6 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
       _slow = false;
       _remerge();
     });
-    unawaited(_refreshFound());
-    final open = _open;
-    if (open != null) {
-      final row = _rowOf(open);
-      if (row == null) {
-        setState(() => _open = null);
-      } else {
-        unawaited(_refreshLocal(row));
-      }
-    }
   }
 
   Future<void> _loadSite(MoReleaseSite site, int gen, {bool refresh = false}) async {
@@ -361,7 +368,6 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
       _sites[site] = r;
       _remerge();
     });
-    unawaited(_refreshFound());
   }
 
   Future<void> _loadMore(MoReleaseSite site) async {
@@ -421,204 +427,248 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
   // ------------------------------------------------------------------ 订阅
 
   /// 这个字幕组从找番订阅过的那条（站点订阅源对得上）；粘贴 RSS 订的不算。
-  MoSubscription? _subOf(MoVersionGroup g) {
-    if (g.siteOnly) {
-      final site = MoDiscoverVersions.siteToSubscribe(g, _sites);
-      final kw = site == null ? null : _sites[site]?.keyword;
-      return site == null || kw == null ? null : _v.siteSubscriptionFor(site, kw, g.name);
-    }
-    final id = _r?.mikanId;
-    return id == null ? null : _v.subscriptionFor(id, g.id);
-  }
+  MoSubscription? _subOf(MoVersionGroup g) => _v.subscriptionOf(widget.subject.id, g, _show.mikanId);
 
-  /// 这一组能不能从番剧页订：蜜柑的组要对上了蜜柑；别站的组要知道用哪个站（「合集和其他」不能订）。
-  bool _canSubscribeGroup(MoVersionGroup g) =>
-      g.siteOnly ? MoDiscoverVersions.siteToSubscribe(g, _sites) != null : _r?.mikanId != null;
-
-  Future<void> _subscribe(MoVersionGroup g, MoVersionRow row) async {
-    final mikanId = _r?.mikanId;
-    final siteKind = MoDiscoverVersions.siteToSubscribe(g, _sites);
-    final site = siteKind == null ? null : _sites[siteKind];
-    if (g.siteOnly ? site == null : mikanId == null) return;
-    final s = widget.subject;
-    final entries = await _v.feedEntriesOf(_groupView(g));
-    if (!mounted) return;
-    final r = await showInViewDialog<MoSubscribeResult>(
-      context: context,
-      barrierColor: context.mo.scrimModal,
-      builder: (_) => MoSubscribeDialog(
-        subs: _v.subs,
-        downloads: _dl,
-        site: MoSiteSubscribe(
-          subjectId: s.id,
-          title: s.displayName,
-          poster: widget.poster,
-          groupName: g.name,
-          sourceLine: site != null
-              ? MoVersionText.siteSourceLine(MoVersionText.siteLabel(site.site.id), site.keyword!, _upTo(row))
-              : MoVersionText.sourceLine(_upTo(row)),
-          entries: entries,
-          // 蜜柑的页上只列最近的几条，更早的另取（同展开那一行）。
-          loadAll: _groupView(g).hasMore && !g.siteOnly
-              ? () async {
-                  await _fetchFull(g);
-                  return _v.feedEntriesOf(_groupView(g));
-                }
-              : null,
-          resolution: row.resolution,
-          sig: row.sig,
-          otherSubs: _v.subscriptionsOf(s.id).length,
-          create: (draft, {required bool auto}) =>
-              site != null ? _v.subscribeSite(s, site, g, draft: draft, auto: auto) : _v.subscribe(s, mikanId!, g, draft: draft, auto: auto),
-        ),
-      ),
+  /// 打开订阅框；[pick] 是在哪个组、哪一排上点的「订阅」。
+  Future<void> _openSubscribe([MoSubscribePick? pick]) async {
+    final existing = _v.subscriptionsOf(widget.subject.id);
+    await moShowSubscribe(
+      context,
+      subs: _v.subs,
+      downloads: _dl,
+      subject: widget.subject,
+      existing: existing,
+      versions: _v,
+      found: _show,
+      pick: pick,
+      progress: existing.isEmpty ? '' : moEpSummary(widget.board.aired),
+      onGoTasks: widget.onOpenDownloads,
     );
-    if (r == null || !mounted) return;
-    setState(() {});
-    BlurSnackBar.show(context, MoVersionText.subscribedToast(s.displayName, g.name),
-        actionText: MoVersionText.view, onAction: () => widget.onOpenSubscription?.call(r.sub.id));
-    await moDownloadAired(context, _v.subs, r.sub, r.aired,
-        done: (n) => MoAiredText.subscribedToast(s.displayName, n), onTasks: () => widget.onOpenDownloads?.call());
     if (mounted) setState(() {});
   }
 
   // ------------------------------------------------------------------ 找某一集
 
-  /// 这一行里是 [n] 那一集的发布（合集行：覆盖到这一集的合集）；没有时 null。
-  static MoVersionEpisode? episodeIn(MoVersionRow row, double n) {
-    for (final e in row.episodes) {
-      if (row.batch) {
-        final a = e.episode, b = e.episodeEnd;
-        if (a != null && b != null && a <= n && n <= b) return e;
-      } else if (e.episode == n) {
-        return e;
-      }
-    }
-    return null;
-  }
+  /// 每个字幕组里有这一集的几排。只按已经取到的发布算，不为了判断多发请求（字幕组只列了一部分时也一样）。
+  List<(MoVersionGroup, List<MoSourceRow>)> _found(double n) =>
+      [for (final (g, rows) in _board.rows) (g, [for (final r in rows) if (r.having(n) != null) r])];
 
-  /// 每个字幕组里有这一集的行。只按已经取到的发布算，不为了判断多发请求（字幕组只列了一部分时也一样）。
-  List<(MoVersionGroup, List<(MoVersionRow, MoVersionEpisode)>)> _found(double n) => [
-        for (final g in _groups)
-          (g, [for (final row in _groupView(g).rows) if (episodeIn(row, n) case final e?) (row, e)]),
-      ];
-
-  /// 找某一集时，这一集在本机的状态（媒体库已有、下载里已有）：只读本机，不发请求。
-  Future<void> _refreshFound() async {
-    final n = widget.episode;
-    if (n == null || _groups.isEmpty) return;
-    final eps = [for (final (_, rows) in _found(n)) for (final (_, e) in rows) e];
-    if (eps.isEmpty) return;
-    await _refreshLocalOf(eps);
-  }
-
-  // ------------------------------------------------------------------ 行和选集
+  // ------------------------------------------------------------------ 几排方块
 
   MoVersionGroup _groupView(MoVersionGroup g) => _full[g.id] ?? g;
 
-  MoVersionRow? _rowOf(String key) {
-    for (final g in _groups) {
-      for (final r in g.rows) {
-        if (r.key == key) {
-          final full = _full[g.id];
-          if (full != null) {
-            for (final fr in full.rows) {
-              if (fr.key == key) return fr;
-            }
-          }
-          return r;
-        }
-      }
-    }
-    return null;
+  /// 这个组只取到一部分发布：没看到的写「没找到」，不写「还没有」。
+  bool _partial(MoVersionGroup g) {
+    if (_groupView(g).hasMore) return true;
+    return _sites.values.any((v) => v.hasMore && g.sources.contains(v.site.id));
   }
 
-  Future<void> _toggle(MoVersionGroup g, MoVersionRow row) async {
-    if (_open == row.key) {
-      setState(() => _open = null);
+  /// 这一栏多宽（排几块、一页几集照它算）。
+  double _width = 0;
+
+  /// 各组各排现在这一页的方块。每次重画算一次。
+  late ({List<(MoVersionGroup, List<MoSourceRow>)> rows, MoSourceLayout layout, List<List<double>> pages, int page}) _board;
+
+  void _buildBoard() {
+    final groups = [for (final g in _cards) _groupView(g)];
+    final range = moSourceRange(groups, widget.board);
+    final layout = MoSourceLayout.of(_width, range.numbers.length);
+    final pages = layout.dense ? moSourcePages(range.numbers, layout.page) : [range.numbers];
+    final at = widget.episode ?? widget.at;
+    var page = _page ?? (at == null ? -1 : pages.indexWhere((p) => p.isNotEmpty && at <= p.last));
+    // 没有选中的：停在最新放送的那一页。
+    if (page < 0) page = pages.lastIndexWhere((p) => p.isNotEmpty && p.first <= range.latest);
+    page = page.clamp(0, pages.length - 1);
+    final tasks = MoSourceTasks(_dl.torrents, subjectId: widget.subject.id);
+    final connected = _dl.connection == MoDownloadsConnection.connected;
+    final cells = moSourceCells(widget.board);
+    _layout = layout;
+    _board = (
+      rows: [
+        for (final g in groups)
+          (
+            g,
+            moSourceRows(
+              g,
+              board: widget.board,
+              numbers: pages[page],
+              latest: range.latest,
+              tasks: tasks,
+              cells: cells,
+              added: _added,
+              total: widget.subject.eps,
+              moving: (t) => connected && _dl.moving(t),
+            )
+          ),
+      ],
+      layout: layout,
+      pages: pages,
+      page: page,
+    );
+  }
+
+  // 蜜柑的番剧页上一个组只列最近的几条。现在这一页里有更早的集没列出来时，把这个组的完整列表取回来，不然会画成「没发」。
+  // 露出来的组才取，一组一个请求，排着队；有一个没取到就都不取了，等用户点「刷新」。
+
+  /// 现在这一页里缺了早的几集、还没取过完整列表的组。每次重画算一次。
+  Set<int> _short = const {};
+  final Map<int, GlobalKey> _cardKeys = {};
+  ScrollPosition? _scroll;
+  bool _filling = false;
+  bool _fillStopped = false;
+
+  /// 这次是用户点「刷新」取的。
+  bool _refreshed = false;
+
+  void _fill() {
+    if (!mounted || _filling || _fillStopped || _short.isEmpty || !TickerMode.valuesOf(context).enabled) return;
+    for (final (g, _) in _board.rows) {
+      final card = _cardKeys[g.id]?.currentContext;
+      // [_short] 要等重画才更新，刚取到的不能再取一遍。
+      if (!_short.contains(g.id) || _full.containsKey(g.id) || card == null || !moOnScreen(card)) continue;
+      _filling = true;
+      unawaited(_fetchFull(g).then((ok) {
+        _filling = false;
+        if (!ok) _fillStopped = true;
+        // 取到了会重画，接着看下一组；中途换了番、点了刷新的，重新看。
+        if (ok && mounted) _fill();
+      }));
       return;
     }
-    setState(() {
-      _open = row.key;
-      _picked.clear();
-      _failed.clear();
-      _all = false;
-      _local = const {};
-      _qbit = _v.qbitHashes();
-    });
-    if (g.hasMore && !g.siteOnly && !_full.containsKey(g.id)) await _fetchFull(g);
-    final now = _rowOf(row.key);
-    if (now != null && _open == row.key) await _refreshLocal(now);
   }
 
-  Future<void> _fetchFull(MoVersionGroup g) async {
-    final id = _r?.mikanId;
-    if (id == null) return;
-    setState(() {
-      _fullLoading.add(g.id);
-      _fullError.remove(g.id);
-    });
+  bool _needsFull(MoVersionGroup g, List<MoSourceRow> rows) =>
+      _r?.mikanId != null && g.hasMore && !g.siteOnly && !_full.containsKey(g.id) && rows.any((r) => r.missingEarlier);
+
+  /// 没取到时 false。
+  Future<bool> _fetchFull(MoVersionGroup g) async {
+    final gen = _gen;
     try {
-      final full = await _v.expandGroup(id, g, extra: _merged?.extraRows[g.id] ?? const []);
-      if (!mounted) return;
-      setState(() {
-        if (full != null) _full[g.id] = full;
-      });
+      final full = await _v.fullGroup(_show, g, refresh: _refreshed);
+      if (mounted && gen == _gen) setState(() => _full[g.id] = full ?? g);
+      return true;
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _fullError[g.id] = e);
-    } finally {
-      if (mounted) setState(() => _fullLoading.remove(g.id));
+      debugPrint('[MoDiscoverVersions] 完整列表没取到：$e');
+      // 已经换了番、重新取过的，不算这一次的错。
+      return gen != _gen;
     }
   }
 
-  Future<void> _refreshLocal(MoVersionRow row) => _refreshLocalOf(row.episodes);
+  // ------------------------------------------------------------------ 选中
 
-  Future<void> _refreshLocalOf(List<MoVersionEpisode> episodes) async {
-    try {
-      final st = await _v.localStates(widget.subject.id, episodes);
-      if (!mounted) return;
-      setState(() {
-        _local = st;
-        _qbit = _v.qbitHashes();
-      });
-    } catch (e) {
-      debugPrint('[MoDiscoverVersions] 本机状态没读出来：$e');
+  FocusNode _nodeOf(String row) => _nodes[row] ??= FocusNode(debugLabel: 'mo-ver-$row');
+
+  /// 选中的是哪一排的哪几块；从「找片源」进来、还没点过时是第一排的那一集。
+  ({MoSourceRow row, Set<String> keys})? _picked(List<(MoVersionGroup, MoSourceRow)> drawn) {
+    if (_row != null) {
+      final row = drawn.where((x) => x.$2.key == _row).firstOrNull?.$2;
+      if (row == null) return null;
+      final has = {for (final t in row.all) t.key};
+      final keys = _sel.selected.where(has.contains).toSet();
+      return keys.isEmpty ? null : (row: row, keys: keys);
+    }
+    final n = widget.episode;
+    if (n == null || _touched || drawn.isEmpty) return null;
+    final first = drawn.first.$2;
+    final t = first.having(n);
+    return t == null ? null : (row: first, keys: {t.key});
+  }
+
+  void _select(MoSourceRow row, MoSourceTile t, {bool ctrl = false, bool shift = false}) {
+    final before = _picked(_drawn);
+    final order = [for (final x in row.all) if (x.state != MoSourceState.none) x.key];
+    _nodeOf(row.key).requestFocus();
+    setState(() {
+      _touched = true;
+      if (_row != row.key) {
+        final auto = before?.row.key == row.key ? before!.keys.first : null;
+        _row = row.key;
+        _sel.setOrder(const []);
+        _sel.setOrder(order);
+        if (auto != null) _sel.click(auto);
+      } else {
+        _sel.setOrder(order);
+      }
+      // 合集一次看一个，不和单集一起选。
+      final many = (ctrl || shift) && !t.batch && !_sel.selected.any((k) => k.startsWith('batch:'));
+      if (!many && _sel.length == 1 && _sel.contains(t.key)) {
+        _clearPick();
+      } else {
+        _sel.click(t.key, ctrl: many && ctrl, shift: many && shift);
+        if (many && shift) {
+          for (final k in _sel.selected.where((k) => k.startsWith('batch:')).toList()) {
+            _sel.click(k, ctrl: true);
+          }
+        }
+        if (_sel.isEmpty) _clearPick();
+      }
+    });
+  }
+
+  /// 方向键走到一块：没发的跳过去，接着往同一边找。
+  void _moveTo(MoSourceRow row, String key, {required bool shift}) {
+    final tiles = row.all.toList();
+    var i = tiles.indexWhere((t) => t.key == key);
+    final from = tiles.indexWhere((t) => t.key == (_sel.focus ?? _picked(_drawn)?.keys.firstOrNull));
+    final step = i >= from ? 1 : -1;
+    while (i >= 0 && i < tiles.length && tiles[i].state == MoSourceState.none) {
+      i += step;
+    }
+    if (i < 0 || i >= tiles.length || i == from) return;
+    _select(row, tiles[i], shift: shift);
+  }
+
+  /// 上下键走出这一排：到上一排、下一排的同一列。
+  void _leave(MoSourceRow row, {required bool down, int? column}) {
+    if (column == null) return;
+    var at = _drawn.indexWhere((x) => x.$2.key == row.key);
+    if (at < 0) return;
+    for (at += down ? 1 : -1; at >= 0 && at < _drawn.length; at += down ? 1 : -1) {
+      final next = _drawn[at].$2;
+      final tiles = next.all.toList();
+      if (tiles.every((t) => t.state == MoSourceState.none)) continue;
+      final want = moEpEnterAt(tiles.length, _layout?.columns ?? 1, down: down, column: column);
+      // 那一块没发时找离它最近的。
+      var best = -1;
+      for (var i = 0; i < tiles.length; i++) {
+        if (tiles[i].state != MoSourceState.none && (best < 0 || (i - want).abs() < (best - want).abs())) best = i;
+      }
+      _select(next, tiles[best]);
+      return;
     }
   }
 
-  bool _locked(MoVersionEpisode e) => _qbit.contains(e.row.infoHash) || _added.contains(e.row.infoHash);
+  // ------------------------------------------------------------------ 下载
 
-  String? _status(MoVersionEpisode e) {
-    final h = e.row.infoHash;
-    if (_failed.contains(h)) return MoVersionText.failed;
-    if (_added.contains(h)) return MoVersionText.inQbit;
-    return switch (_local[h]) {
-      MoEpisodeLocal.inLibrary => MoVersionText.inLibrary,
-      MoEpisodeLocal.inQbit => MoVersionText.inQbit,
-      MoEpisodeLocal.downloaded => MoVersionText.downloaded,
-      _ => _qbit.contains(h) ? MoVersionText.inQbit : null,
-    };
-  }
+  bool get _connected => _dl.connection == MoDownloadsConnection.connected;
 
-  Future<void> _download(MoVersionRow row) async {
-    final picked = [for (final e in row.episodes) if (_picked.contains(e.row.infoHash) && !_locked(e)) e];
-    if (picked.isEmpty || _busy) return;
-    final size = picked.fold<int>(0, (a, e) => a + (e.row.size ?? 0));
+  /// 下这几块。超过 10 条先确认。
+  Future<void> _download(List<MoSourceTile> tiles) async {
+    final picked = [for (final t in tiles) if (t.canDownload) t];
+    if (picked.isEmpty || _busy || !_connected) return;
     if (picked.length > 10) {
       final ok = await moConfirm(
         context,
         title: MoVersionText.confirmTitle(picked.length),
-        body: MoVersionText.confirmBody(MoDlText.bytes(size)),
+        body: MoVersionText.confirmBody(MoDlText.bytes(_sizeOf(picked))),
         confirmLabel: MoVersionText.confirm,
         cancelLabel: MoVersionText.cancel,
       );
       if (!ok || !mounted) return;
     }
-    await _add(picked);
+    // 同一条还在下载器里、文件没了的：让它重新下，不是再加一遍。
+    final again = [for (final t in picked) if (t.own != null) t.own!];
+    for (final t in again) {
+      await _dl.start(t);
+    }
+    if (!mounted) return;
+    final fresh = [for (final t in picked) if (t.own == null) t.release!];
+    if (fresh.isNotEmpty) await _add(fresh);
   }
 
-  /// 把这几条加进下载（选集的「下载选中的」、找某一集的「下载第 N 集」）。规矩和原来一样：只是加任务。
+  static int _sizeOf(List<MoSourceTile> tiles) => tiles.fold(0, (a, t) => a + (t.release?.row.size ?? 0));
+
+  /// 把这几条加进下载。只是加任务。
   Future<void> _add(List<MoVersionEpisode> picked) async {
     if (picked.isEmpty || _busy) return;
     setState(() => _busy = true);
@@ -627,10 +677,6 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     setState(() {
       _busy = false;
       _added.addAll(r.added);
-      _failed
-        ..removeAll(r.added)
-        ..addAll(r.failed.keys);
-      _picked.removeAll(r.added);
     });
     if (r.failed.isNotEmpty) {
       BlurSnackBar.show(context, MoVersionText.addFailed(r.failed.length),
@@ -644,19 +690,24 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
   // ------------------------------------------------------------------ 画
 
   @override
-  Widget build(BuildContext context) {
-    return Column(
-      key: const ValueKey('mo-ver'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: _discoverOff
-          ? [_headRow(context, const []), _offBlock(context)]
-          : [
-              if (widget.episode != null) _findBar(context),
-              _head(context),
-              ..._body(context),
-            ],
-    );
-  }
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        _width = box.maxWidth;
+        _buildBoard();
+        _drawn = const [];
+        _short = {for (final (g, rows) in _board.rows) if (_needsFull(g, rows)) g.id};
+        if (_short.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _fill());
+        return Column(
+          key: const ValueKey('mo-ver'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: _discoverOff
+              ? [_headRow(context, const []), _offBlock(context)]
+              : [
+                  if (widget.episode != null) _findBar(context),
+                  _head(context),
+                  ..._body(context),
+                ],
+        );
+      });
 
   /// 找某一集时最上面一行：按下的筛选片「第 10 集 ×」，后面灰字「2 个字幕组有这一集」。
   Widget _findBar(BuildContext context) {
@@ -695,7 +746,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     final have = [for (final g in found) if (g.$2.isNotEmpty) g];
     final missing = [for (final g in found) if (g.$2.isEmpty) g.$1];
     final label = MoVersionText.n(n);
-    final partial = missing.any((g) => _groupView(g).hasMore);
+    final partial = missing.any(_partial);
     final String? note = have.isEmpty
         ? MoVersionText.noneHave(label)
         : missing.isEmpty
@@ -705,7 +756,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
                 : (partial ? MoVersionText.othersNotFound(missing.length, label) : MoVersionText.othersMissing(missing.length, label));
     return [
       if (r.stale) _banner(context, r),
-      for (final (g, rows) in have) _group(context, g, found: rows),
+      ..._groupCards(context, have, find: true),
       if (note != null)
         Padding(
           padding: const EdgeInsets.only(top: MoSpace.s5),
@@ -808,6 +859,17 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     return _headRow(context, right, repin: r != null && r.manual && !_loading);
   }
 
+  /// 超过 52 集：标题右边一个翻页，管下面所有组。
+  bool get _pager => _board.pages.length > 1 && _cards.isNotEmpty;
+
+  void _turn(int page) {
+    setState(() {
+      _page = page;
+      _touched = true;
+      _clearPick();
+    });
+  }
+
   Widget _refreshButton() => MoIconButton(
         key: const ValueKey('mo-ver-refresh'),
         icon: Icons.refresh_rounded,
@@ -823,7 +885,11 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
       child: Row(children: [
         // 和番剧详情页别的小节标题一样 15 号粗体。
         Text(MoVersionText.title, style: MoText.titleSm.copyWith(color: c.textPrimary, fontWeight: MoFont.bold)),
-        const SizedBox(width: MoSpace.s6),
+        SizedBox(width: _pager ? MoSpace.s5 : MoSpace.s6),
+        if (_pager) ...[
+          MoEpPager(labels: [for (final p in _board.pages) moSourcePageLabel(p)], index: _board.page, onPick: _turn),
+          const SizedBox(width: MoSpace.s5),
+        ],
         if (repin) ...[
           MoButton(
             key: const ValueKey('mo-ver-repin'),
@@ -935,7 +1001,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     if (widget.episode != null) return _foundBody(context, r ?? const MoVersionsResult(MoVersionsState.ok));
     return [
       if (r != null && r.stale) _banner(context, r),
-      for (final g in cards) _group(context, g),
+      ..._groupCards(context, _board.rows),
       ..._tail(context),
     ];
   }
@@ -1105,7 +1171,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
       for (final s in const ['mikan', 'dmhy', 'acgrip'])
         if ((_merged?.sitesOfRow(e.row) ?? {e.row.site ?? 'mikan'}).contains(s)) MoVersionText.siteLabel(s),
     ].join('、');
-    final st = _status(e);
+    final inQbit = _added.contains(e.row.infoHash) || _tasks.of(e) != null;
     final size = e.row.size;
     return Container(
       key: ValueKey('mo-ver-misc-${e.row.infoHash}'),
@@ -1145,8 +1211,8 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
           width: 148,
           child: Align(
             alignment: Alignment.centerRight,
-            child: st != null && _locked(e)
-                ? Text(st, style: MoText.caption.copyWith(color: c.textTertiary))
+            child: inQbit
+                ? Text(MoSourceText.inQbit, style: MoText.caption.copyWith(color: c.textTertiary))
                 : MoButton(
                     key: ValueKey('mo-ver-misc-dl-${e.row.infoHash}'),
                     label: MoVersionText.download,
@@ -1264,7 +1330,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
         if (widget.episode != null) return _foundBody(context, r);
         return [
           if (r.stale) _banner(context, r),
-          for (final g in _cards) _group(context, g),
+          ..._groupCards(context, _board.rows),
           ..._tail(context),
         ];
     }
@@ -1333,82 +1399,219 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     ]);
   }
 
-  /// [found]：找某一集时这个组里有这一集的行（行尾只有「下载第 N 集」，不出「订阅」、不展开选集）。
-  Widget _group(BuildContext context, MoVersionGroup g0, {List<(MoVersionRow, MoVersionEpisode)>? found}) {
-    final c = context.mo;
-    final g = _groupView(g0);
-    final sub = _subOf(g0);
-    // 左列不到 760 宽时收一收：字幕组那一格 184 → 148，不写发布时间。
-    return LayoutBuilder(builder: (context, box) {
-      final narrow = box.maxWidth < 760;
-      final rows = <Widget>[];
-      if (found != null) {
-        for (final (row, e) in found) {
-          if (rows.isNotEmpty) rows.add(Divider(height: 1, thickness: 1, color: c.borderSubtle));
-          rows.add(_row(context, g0, row, false, found: e, narrow: narrow));
-        }
-      } else {
-        for (final row in g.rows) {
-          if (rows.isNotEmpty) rows.add(Divider(height: 1, thickness: 1, color: c.borderSubtle));
-          final open = _open == row.key;
-          rows.add(_row(context, g0, row, open, canSubscribe: sub == null && !row.batch && _canSubscribeGroup(g0), narrow: narrow));
-          if (open) rows.add(_episodes(context, g0, row));
-        }
-      }
-      return Container(
-      key: ValueKey('mo-ver-group-${g.id}'),
-      margin: const EdgeInsets.only(top: MoSpace.s5),
-      decoration: BoxDecoration(
-        color: c.surfaceRaised,
-        border: Border.all(color: c.borderSubtle),
-        borderRadius: BorderRadius.circular(MoRadius.lg),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(MoRadius.lg),
-        child: IntrinsicHeight(
-          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            SizedBox(
-              width: narrow ? 148 : 184,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(MoSpace.s6, MoSpace.s6, MoSpace.s4, MoSpace.s6),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(g.name, style: MoText.titleSm.copyWith(color: c.textPrimary, fontWeight: MoFont.bold, height: 24 / 15)),
-                  // 来源（说明「组头的来源」）：组名下面一行灰字，每个组都写；站名之间空 8，放不下整个站名换行。
-                  const SizedBox(height: MoSpace.s1),
-                  Wrap(
-                    key: ValueKey('mo-ver-src-${g.id}'),
-                    spacing: MoSpace.s4,
-                    children: [
-                      for (final s in _sourcesOf(g0))
-                        Text(MoVersionText.siteLabel(s), style: MoText.caption.copyWith(color: c.textTertiary, height: 18 / 12)),
-                    ],
-                  ),
-                  // 字幕组这一层标「已订阅」，点了去那条订阅的详情。
-                  if (sub != null) ...[
-                    const SizedBox(height: MoSpace.s3),
-                    Transform.translate(
-                      offset: Offset(-MoSize.control.paddingSm, 0),
-                      child: MoButton(
-                        key: ValueKey('mo-ver-subscribed-${g.id}'),
-                        label: MoVersionText.subscribed,
-                        icon: Icons.notifications_active_rounded,
-                        kind: MoButtonKind.ghost,
-                        small: true,
-                        tooltip: MoVersionText.viewSubscription,
-                        onTap: widget.onOpenSubscription == null ? null : () => widget.onOpenSubscription!(sub.id),
-                      ),
-                    ),
+  MoSourceTasks get _tasks => MoSourceTasks(_dl.torrents, subjectId: widget.subject.id);
+
+  /// 各组的卡片。[find]：找某一集，行尾只有「下载第 N 集」，不出「订阅」。
+  List<Widget> _groupCards(BuildContext context, List<(MoVersionGroup, List<MoSourceRow>)> groups, {bool find = false}) {
+    final layout = _board.layout;
+    _drawn = [for (final (g, rows) in groups) for (final r in rows) (g, r)];
+    final picked = _picked(_drawn);
+    final subscribed = _v.subscriptionsOf(widget.subject.id).isNotEmpty;
+    return [
+      for (final (g, rows) in groups)
+        () {
+          final sub = _subOf(g);
+          final sites = [for (final s in _sourcesOf(g)) MoVersionText.siteLabel(s)];
+          // 放完的番不出「订阅」：常常只剩合集，订了可能一集都不会下。
+          final canSubscribe = !find && sub == null && !widget.board.completion.ended && MoDiscoverVersions.canSubscribe(g, _show);
+          final card = MoSourceCard(
+            key: ValueKey('mo-ver-group-${g.id}'),
+            group: g,
+            sources: sites,
+            layout: layout,
+            rows: [
+              for (final (i, row) in rows.indexed)
+                MoSourceRowView(
+                  key: ValueKey('mo-ver-row-${row.key}'),
+                  row: row,
+                  layout: layout,
+                  specs: _specs(row.version),
+                  head: layout.dense && i == 0
+                      ? Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+                          Flexible(child: MoSourceGroupName(g.name, oneLine: true)),
+                          const SizedBox(width: MoSpace.s4),
+                          MoSourceSites(group: g, sources: sites),
+                        ])
+                      : null,
+                  actions: [
+                    if (!find && sub != null && i == 0) _subscribedButton(g),
+                    // 规格已经定了：一个组只在第一排放「订阅」。
+                    if (canSubscribe && !row.batchOnly && (!subscribed || i == 0)) _subscribeButton(g, row),
+                    if (find) _findAction(row) else if (row.countable.isNotEmpty) _rowDownload(row),
                   ],
-                ]),
-              ),
-            ),
-            VerticalDivider(width: 1, thickness: 1, color: c.borderSubtle),
-            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: rows)),
-          ]),
-        ),
-      ),
+                  focusNode: _nodeOf(row.key),
+                  hintOf: (t) => moSourceHint(t, group: g.name, partial: _partial(g)),
+                  selected: picked?.row.key == row.key ? picked!.keys : const {},
+                  current: picked?.row.key == row.key ? (_sel.focus ?? picked!.keys.first) : null,
+                  onSelect: (t, {required ctrl, required shift}) => _select(row, t, ctrl: ctrl, shift: shift),
+                  onMove: (key, {required shift}) => _moveTo(row, key, shift: shift),
+                  onEdge: ({required down, int? column}) => _leave(row, down: down, column: column),
+                  strip: picked?.row.key == row.key ? _strip(context, [for (final t in row.all) if (picked!.keys.contains(t.key)) t]) : null,
+                ),
+            ],
+          );
+          // 一张卡片一层：几百块方块里变一块，只重画它那一张。
+          return RepaintBoundary(key: _cardKeys[g.id] ??= GlobalKey(), child: card);
+        }(),
+    ];
+  }
+
+  Widget _subscribedButton(MoVersionGroup g) => MoButton(
+        key: ValueKey('mo-ver-subscribed-${g.id}'),
+        label: MoVersionText.subscribed,
+        icon: Icons.notifications_active_rounded,
+        kind: MoButtonKind.ghost,
+        small: true,
+        onTap: () => unawaited(_openSubscribe()),
+      );
+
+  Widget _subscribeButton(MoVersionGroup g, MoSourceRow row) => MoButton(
+        key: ValueKey('mo-ver-sub-${row.key}'),
+        label: MoVersionText.subscribe,
+        icon: Icons.notifications_outlined,
+        kind: MoButtonKind.ghost,
+        small: true,
+        onTap: () => unawaited(_openSubscribe((groupId: g.id, resolution: row.version.resolution, sig: row.version.sig))),
+      );
+
+  /// 行尾「下载 2 集」：这一排的空框都下，不用先选。停一会儿写是哪几集。
+  Widget _rowDownload(MoSourceRow row) {
+    final list = row.countable;
+    final numbers = [for (final t in list) if (t.number != null) t.number!];
+    return MoButton(
+      key: ValueKey('mo-ver-dl-${row.key}'),
+      label: MoSourceText.download(list.length),
+      small: true,
+      tooltip: !_connected ? _offText : (numbers.length == list.length ? moEpRanges(numbers) : null),
+      onTap: !_connected || _busy ? null : () => unawaited(_download(list)),
     );
-    });
+  }
+
+  /// 选中以后下面那一条。
+  Widget _strip(BuildContext context, List<MoSourceTile> tiles) {
+    final c = context.mo;
+    final dim = MoText.num(MoText.caption).copyWith(color: c.textTertiary);
+    Widget download(List<MoSourceTile> list, String label, {bool primary = true}) => MoButton(
+          key: const ValueKey('mo-ver-pick-dl'),
+          label: label,
+          icon: Icons.download_rounded,
+          kind: primary ? MoButtonKind.primary : MoButtonKind.secondary,
+          small: true,
+          onTap: list.isEmpty || !_connected || _busy ? null : () => unawaited(_download(list)),
+        );
+    if (tiles.length > 1) {
+      final can = [for (final t in tiles) if (t.canDownload) t];
+      final size = _sizeOf(tiles);
+      return MoSourceStrip(
+        meta: _connected
+            ? Text(MoSourceText.picked(tiles.length, size == 0 ? '' : MoDlText.bytes(size)), key: const ValueKey('mo-ver-pick-meta'), style: dim)
+            : _offLine(context),
+        action: [if (!_connected) _offAction(), download(can, MoSourceText.download(can.length))],
+      );
+    }
+    final t = tiles.single;
+    final e = t.release!;
+    final view = t.own != null && !t.canDownload;
+    final published = e.row.published;
+    final size = e.row.size == null ? e.row.sizeText : MoDlText.bytes(e.row.size!);
+    return MoSourceStrip(
+      title: e.row.title,
+      version: e.release.version,
+      meta: _connected || view
+          ? Text(
+              [
+                moSourceEpisode(t),
+                if (size.isNotEmpty) size,
+                if (published != null) MoVersionText.when(published, _now()),
+                if (moSourceNote(t) case final note?) note,
+              ].join(' · '),
+              key: const ValueKey('mo-ver-pick-meta'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: dim)
+          : _offLine(context),
+      action: [
+        if (view)
+          MoButton(
+            key: const ValueKey('mo-ver-pick-view'),
+            label: MoVersionText.view,
+            small: true,
+            onTap: () => widget.onOpenTask != null ? widget.onOpenTask!(t.own!.hash) : widget.onOpenDownloads?.call(),
+          )
+        else ...[
+          if (!_connected) _offAction(),
+          // 已经有、别的组在下的也能再下一份。
+          download([t], MoVersionText.download, primary: t.state == MoSourceState.open || t.state == MoSourceState.gone),
+        ],
+      ],
+    );
+  }
+
+  String get _offText => _dl.managedMissing
+      ? MoVersionText.qbitMissing
+      : _dl.managedNotRunning
+          ? MoVersionText.qbitIdle
+          : MoVersionText.qbitUnreachable;
+
+  /// 下载器没在运行时，灰字换成这一句。
+  Widget _offLine(BuildContext context) {
+    final c = context.mo;
+    return Row(children: [
+      Container(width: 8, height: 8, decoration: BoxDecoration(color: c.statusWarning, shape: BoxShape.circle)),
+      const SizedBox(width: MoSpace.s3),
+      Flexible(
+        child: Text(_offText,
+            key: const ValueKey('mo-ver-qbit-off'), maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.caption.copyWith(color: c.textSecondary)),
+      ),
+    ]);
+  }
+
+  Widget _offAction() => _dl.managedMissing
+      ? MoButton(
+          key: const ValueKey('mo-ver-qbit-settings'),
+          label: MoVersionText.goSettings,
+          kind: MoButtonKind.ghost,
+          small: true,
+          onTap: () => MoSettingsRouter.open(UnifiedSettingEntryIds.downloader),
+        )
+      : _dl.managedNotRunning
+          ? MoButton(
+              key: const ValueKey('mo-ver-qbit-start'),
+              label: MoVersionText.startQbit,
+              kind: MoButtonKind.ghost,
+              small: true,
+              onTap: () => unawaited(_dl.startManaged()),
+            )
+          : MoButton(
+              key: const ValueKey('mo-ver-qbit-retry'),
+              label: MoVersionText.retry,
+              kind: MoButtonKind.ghost,
+              small: true,
+              onTap: () => unawaited(_dl.load()),
+            );
+
+  /// 找某一集时行尾唯一的键：「下载第 N 集」（只有合集里有这一集的写「下载合集」：只能整个加进去）。这一集媒体库已有、
+  /// 下载里已有、刚加过时禁用，键上写状态。
+  Widget _findAction(MoSourceRow row) {
+    final t = row.having(widget.episode!)!;
+    final added = _added.contains(t.release!.row.infoHash);
+    final done = added || !t.canDownload || t.state == MoSourceState.have || t.state == MoSourceState.loading;
+    final label = added
+        ? MoVersionText.addedOne
+        : t.state == MoSourceState.have
+            ? MoSourceText.inLibrary
+            : done
+                ? MoSourceText.inQbit
+                : t.batch
+                    ? MoVersionText.downloadBatch
+                    : MoVersionText.downloadEpisode(MoVersionText.n(widget.episode!));
+    return MoButton(
+      key: ValueKey('mo-ver-find-dl-${row.key}'),
+      label: label,
+      small: true,
+      tooltip: done || _connected ? null : _offText,
+      onTap: done || _busy || !_connected ? null : () => unawaited(_download([t])),
+    );
   }
 
   List<String> _specs(MoVersionRow row) {
@@ -1416,335 +1619,6 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     final subs = '${s.script?.label ?? ''}${s.pack?.label ?? ''}';
     final out = [if (row.resolution != null) row.resolution!, if (subs.isNotEmpty) subs, if (s.codecLabel != null) s.codecLabel!];
     return out.isEmpty ? const [MoVersionText.unknownSpec] : out;
-  }
-
-  String _upTo(MoVersionRow row) {
-    if (row.batch) {
-      final e = row.episodes.isEmpty ? null : row.episodes.first;
-      final a = e?.episode, b = e?.episodeEnd;
-      if (a != null && b != null) return MoVersionText.range(MoVersionText.n(a), MoVersionText.n(b));
-      return MoVersionText.batch;
-    }
-    final last = row.latestEpisode;
-    if (last == null) return '';
-    final total = widget.subject.eps;
-    if (total > 0 && last >= total) return MoVersionText.full(total);
-    return MoVersionText.upTo(MoVersionText.n(last));
-  }
-
-  Widget _row(BuildContext context, MoVersionGroup g, MoVersionRow row, bool open,
-      {bool canSubscribe = false, MoVersionEpisode? found, bool narrow = false}) {
-    final c = context.mo;
-    final updated = row.updated;
-    return MoPressable(
-      key: ValueKey('mo-ver-row-${row.key}'),
-      onTap: found != null ? null : () => unawaited(_toggle(g, row)),
-      focusable: false,
-      semanticLabel: _specs(row).join(' '),
-      builder: (context, state) => Container(
-        constraints: const BoxConstraints(minHeight: 56),
-        color: open ? c.stateSelected : (state.hovered ? c.stateHover : Colors.transparent),
-        padding: const EdgeInsets.fromLTRB(MoSpace.s6, MoSpace.s4, MoSpace.s5, MoSpace.s4),
-        child: Row(children: [
-          Expanded(
-            child: Wrap(spacing: MoSpace.s3, runSpacing: MoSpace.s3, children: [
-              if (row.batch) const MoTag(MoVersionText.batch, outline: true),
-              for (final t in _specs(row)) IntrinsicWidth(child: MoTag(t)),
-            ]),
-          ),
-          const SizedBox(width: MoSpace.s6),
-          SizedBox(width: 116, child: Text(_upTo(row), style: MoText.num(MoText.bodySm).copyWith(color: c.textPrimary))),
-          if (!narrow) ...[
-            const SizedBox(width: MoSpace.s6),
-            SizedBox(
-              width: 124,
-              child: Text(updated == null ? '' : MoVersionText.when(updated, _now()),
-                  style: MoText.num(MoText.caption).copyWith(color: c.textTertiary)),
-            ),
-          ],
-          SizedBox(width: narrow ? MoSpace.s5 : MoSpace.s6),
-          // 操作区定宽 148、靠右：有没有「订阅」键，前面三列都在原位。
-          SizedBox(
-            width: 148,
-            child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-              if (found != null)
-                _findAction(row, found)
-              else ...[
-              if (canSubscribe) ...[
-                MoButton(
-                  key: ValueKey('mo-ver-sub-${row.key}'),
-                  label: MoVersionText.subscribe,
-                  icon: Icons.notifications_outlined,
-                  kind: MoButtonKind.ghost,
-                  small: true,
-                  onTap: () => unawaited(_subscribe(g, row)),
-                ),
-                const SizedBox(width: MoSpace.s2),
-              ],
-              MoButton(
-                key: ValueKey('mo-ver-dl-${row.key}'),
-                label: MoVersionText.download,
-                small: true,
-                trailingIcon: open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-                onTap: () => unawaited(_toggle(g, row)),
-              ),
-              ],
-            ]),
-          ),
-        ]),
-      ),
-    );
-  }
-
-  /// 找某一集时行尾唯一的键：「下载第 N 集」（合集行写「下载合集」：只能整个加进去）。这一集媒体库已有、下载里已有、
-  /// 刚加过时禁用，键上写状态。
-  Widget _findAction(MoVersionRow row, MoVersionEpisode e) {
-    final st = _status(e);
-    final added = _added.contains(e.row.infoHash);
-    final local = _local[e.row.infoHash];
-    final done = added || _locked(e) || local == MoEpisodeLocal.inLibrary || local == MoEpisodeLocal.inQbit;
-    final label = added
-        ? MoVersionText.addedOne
-        : done && st != null
-            ? st
-            : row.batch
-                ? MoVersionText.downloadBatch
-                : MoVersionText.downloadEpisode(MoVersionText.n(widget.episode!));
-    return MoButton(
-      key: ValueKey('mo-ver-find-dl-${row.key}'),
-      label: label,
-      small: true,
-      onTap: done || _busy || _dl.connection != MoDownloadsConnection.connected ? null : () => unawaited(_add([e])),
-    );
-  }
-
-  Widget _episodes(BuildContext context, MoVersionGroup g, MoVersionRow row) {
-    final c = context.mo;
-    final compact = MediaQuery.sizeOf(context).width < 1100;
-    final eps = row.episodes;
-    final picked = [for (final e in eps) if (_picked.contains(e.row.infoHash) && !_locked(e)) e];
-    final size = picked.fold<int>(0, (a, e) => a + (e.row.size ?? 0));
-    final connected = _dl.connection == MoDownloadsConnection.connected;
-    final loadingFull = _fullLoading.contains(g.id);
-    final fullError = _fullError[g.id];
-    final shown = _all || eps.length <= 30 ? eps : eps.take(30).toList();
-    final dim = MoText.num(MoText.bodySm).copyWith(color: c.textTertiary);
-
-    final bar = Padding(
-      padding: const EdgeInsets.fromLTRB(MoSpace.s6, MoSpace.s4, MoSpace.s5, MoSpace.s4),
-      child: Row(children: [
-        Expanded(
-          child: connected
-              ? Text(MoVersionText.summary(eps.length, picked.length, MoDlText.bytes(size)),
-                  key: const ValueKey('mo-ver-eps-summary'),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: MoText.num(MoText.bodySm).copyWith(color: c.textSecondary))
-              : Row(children: [
-                  Container(width: 8, height: 8, decoration: BoxDecoration(color: c.statusWarning, shape: BoxShape.circle)),
-                  const SizedBox(width: MoSpace.s3),
-                  Flexible(
-                    child: Text(
-                        _dl.managedMissing
-                            ? MoVersionText.qbitMissing
-                            : _dl.managedNotRunning
-                                ? MoVersionText.qbitIdle
-                                : MoVersionText.qbitUnreachable,
-                        key: const ValueKey('mo-ver-qbit-off'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: MoText.bodySm.copyWith(color: c.textSecondary)),
-                  ),
-                ]),
-        ),
-        if (!connected) ...[
-          const SizedBox(width: MoSpace.s4),
-          if (_dl.managedMissing)
-            MoButton(
-              key: const ValueKey('mo-ver-qbit-settings'),
-              label: MoVersionText.goSettings,
-              kind: MoButtonKind.ghost,
-              small: true,
-              onTap: () => MoSettingsRouter.open(UnifiedSettingEntryIds.downloader),
-            )
-          else if (_dl.managedNotRunning)
-            MoButton(
-              key: const ValueKey('mo-ver-qbit-start'),
-              label: MoVersionText.startQbit,
-              kind: MoButtonKind.ghost,
-              small: true,
-              onTap: () => unawaited(_dl.startManaged()),
-            )
-          else
-            MoButton(
-              key: const ValueKey('mo-ver-qbit-retry'),
-              label: MoVersionText.retry,
-              kind: MoButtonKind.ghost,
-              small: true,
-              onTap: () => unawaited(_dl.load()),
-            ),
-        ],
-        const SizedBox(width: MoSpace.s4),
-        MoButton(
-          key: const ValueKey('mo-ver-pick-new'),
-          label: MoVersionText.pickNew,
-          kind: MoButtonKind.ghost,
-          small: true,
-          onTap: () => setState(() {
-            for (final e in eps) {
-              if (_status(e) == null && !_locked(e)) _picked.add(e.row.infoHash);
-            }
-          }),
-        ),
-        const SizedBox(width: MoSpace.s4),
-        MoButton(
-          key: const ValueKey('mo-ver-download'),
-          label: MoVersionText.downloadPicked(picked.length),
-          kind: MoButtonKind.primary,
-          icon: Icons.download_rounded,
-          small: true,
-          onTap: picked.isEmpty || !connected || _busy ? null : () => unawaited(_download(row)),
-        ),
-      ]),
-    );
-
-    final children = <Widget>[bar];
-    if (loadingFull) {
-      for (var i = 0; i < 3; i++) {
-        children.add(const Padding(
-          padding: EdgeInsets.fromLTRB(MoSpace.s6, MoSpace.s3, MoSpace.s5, MoSpace.s3),
-          child: MoSkeleton(height: 16),
-        ));
-      }
-    } else {
-      if (fullError != null) {
-        children.add(Padding(
-          key: const ValueKey('mo-ver-full-error'),
-          padding: const EdgeInsets.fromLTRB(MoSpace.s6, 0, MoSpace.s5, MoSpace.s4),
-          child: Row(children: [
-            Expanded(child: Text(_errorText(fullError), style: MoText.bodySm.copyWith(color: c.statusWarning))),
-            MoButton(label: MoVersionText.retry, small: true, onTap: () => unawaited(_fetchFull(g))),
-          ]),
-        ));
-      }
-      for (final e in shown) {
-        children.add(Divider(height: 1, thickness: 1, color: c.borderSubtle));
-        children.add(_episodeRow(context, e, compact, dim));
-      }
-      if (shown.length < eps.length) {
-        children.add(Divider(height: 1, thickness: 1, color: c.borderSubtle));
-        children.add(Padding(
-          padding: const EdgeInsets.symmetric(vertical: MoSpace.s3),
-          child: Center(
-            child: MoButton(
-              key: const ValueKey('mo-ver-earlier'),
-              label: MoVersionText.showEarlier(eps.length - shown.length),
-              kind: MoButtonKind.ghost,
-              small: true,
-              onTap: () => setState(() => _all = true),
-            ),
-          ),
-        ));
-      }
-    }
-    return Container(
-      key: const ValueKey('mo-ver-eps'),
-      color: c.surfaceSunken,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
-    );
-  }
-
-  Widget _episodeRow(BuildContext context, MoVersionEpisode e, bool compact, TextStyle dim) {
-    final c = context.mo;
-    final h = e.row.infoHash;
-    final locked = _locked(e);
-    final on = _picked.contains(h) && !locked;
-    final st = _status(e);
-    final a = e.episode, b = e.episodeEnd;
-    final label = a == null
-        ? MoVersionText.batch
-        : b != null
-            ? MoVersionText.range(MoVersionText.n(a), MoVersionText.n(b))
-            : MoVersionText.episode(MoVersionText.n(a));
-    final version = e.release.version;
-    final published = e.row.published;
-    final box = Opacity(opacity: locked ? MoOpacity.disabled : 1, child: MoCheckBox(value: on));
-    return MoPressable(
-      key: ValueKey('mo-ver-ep-$h'),
-      onTap: locked
-          ? null
-          : () => setState(() {
-                if (!_picked.remove(h)) _picked.add(h);
-              }),
-      focusable: false,
-      semanticLabel: label,
-      builder: (context, state) => Container(
-        height: 40,
-        color: state.hovered && !locked ? c.stateHover : Colors.transparent,
-        child: Row(children: [
-          SizedBox(
-            width: 44,
-            child: Padding(
-              padding: const EdgeInsets.only(left: MoSpace.s6),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: locked ? Tooltip(message: MoVersionText.sameTorrent, child: box) : box,
-              ),
-            ),
-          ),
-          SizedBox(
-            width: 104,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: MoSpace.s4),
-              child: Row(children: [
-                Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.num(MoText.bodySm).copyWith(color: c.textPrimary))),
-                if (version != null && version > 1) ...[
-                  const SizedBox(width: MoSpace.s3),
-                  IntrinsicWidth(child: MoTag('v$version')),
-                ],
-              ]),
-            ),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: MoSpace.s4),
-              child: Tooltip(
-                message: e.row.title,
-                waitDuration: const Duration(milliseconds: 500),
-                child: Text(e.row.title, maxLines: 1, overflow: TextOverflow.ellipsis, softWrap: false, style: dim),
-              ),
-            ),
-          ),
-          SizedBox(
-            width: 76,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: MoSpace.s4),
-              child: Text(e.row.size == null ? e.row.sizeText : MoDlText.bytes(e.row.size!), maxLines: 1, style: dim),
-            ),
-          ),
-          if (!compact)
-            SizedBox(
-              width: 132,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: MoSpace.s4),
-                child: Text(published == null ? '' : MoVersionText.when(published, _now()), maxLines: 1, style: dim),
-              ),
-            ),
-          SizedBox(
-            width: 136,
-            child: Padding(
-              padding: const EdgeInsets.only(left: MoSpace.s4, right: MoSpace.s5),
-              child: Text(st ?? '',
-                  key: ValueKey('mo-ver-st-$h'),
-                  textAlign: TextAlign.right,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: MoText.caption.copyWith(color: st == MoVersionText.failed ? c.statusWarning : c.textTertiary)),
-            ),
-          ),
-        ]),
-      ),
-    );
   }
 }
 

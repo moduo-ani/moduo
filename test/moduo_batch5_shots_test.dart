@@ -16,6 +16,7 @@ import 'package:nipaplay/moduo/discover/sites/mo_release_site.dart';
 import 'package:nipaplay/app/app_page_ids.dart';
 import 'package:nipaplay/app/unified_app_pages.dart';
 import 'package:nipaplay/l10n/app_localizations.dart';
+import 'package:nipaplay/models/watch_history_model.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_client.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_repository.dart';
@@ -36,15 +37,20 @@ import 'package:nipaplay/moduo/home/mo_home_catalog.dart';
 import 'package:nipaplay/moduo/home/mo_home_view.dart';
 import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/library/mo_library_recognition.dart';
+import 'package:nipaplay/moduo/library/mo_library_recognition_store.dart';
+import 'package:nipaplay/moduo/library/mo_play_progress_store.dart' show MoProgressRow;
 import 'package:nipaplay/moduo/library/mo_series_index.dart';
 import 'package:nipaplay/moduo/platform/mo_secret_store.dart';
 import 'package:nipaplay/moduo/shell/mo_route.dart';
 import 'package:nipaplay/moduo/shell/mo_shell.dart';
+import 'package:nipaplay/moduo/subscribe/mo_auto_download.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feed_parser.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feeds.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feed_store.dart';
+import 'package:nipaplay/moduo/subscribe/mo_sub_shows.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
+import 'package:nipaplay/moduo/subscribe/mo_updates.dart';
 import 'package:nipaplay/moduo/tracking/mo_bangumi_sync.dart';
 import 'package:nipaplay/moduo/tracking/mo_tracking.dart';
 import 'package:nipaplay/utils/app_theme.dart';
@@ -98,7 +104,6 @@ MoQbitTorrent _t(String hash, int subject, int ep, String group, String state, d
       state: state,
       progress: progress,
       size: 1288490188,
-      downloaded: (1288490188 * progress).round(),
       dlspeed: dl,
       upspeed: up,
       eta: eta,
@@ -302,9 +307,20 @@ class _Downloads extends MoDownloads {
   }
 }
 
+class _Updates extends MoUpdates {
+  ({bool stopped, Duration lasted})? now;
+  void set(({bool stopped, Duration lasted})? v) {
+    now = v;
+    notifyListeners();
+  }
+
+  @override
+  ({bool stopped, Duration lasted})? outage() => now;
+}
+
 class _Feeds extends MoFeeds {
   _Feeds(this.views) : super(secrets: MoSecretStore.memory());
-  final List<MoFeedView> views;
+  List<MoFeedView> views;
   @override
   bool get loaded => true;
   @override
@@ -315,8 +331,128 @@ class _Feeds extends MoFeeds {
   Future<void> load() async {}
 }
 
+/// 「全部订阅」的八部番（编的）：放送到第 8 集的、放完的、两季的、一百多集的、一千多集的、自己关的、停下的、没认出是哪部番的。
+class _Shows {
+  static final _day = DateTime(2026, 11, 14);
+  static const titles = {1: '星屑邮局', 2: '潮汐图书馆', 3: '夜行动物观察日记', 4: '机械鲸落', 5: '港町事件簿', 6: '北纬三十度的雪', 7: '纸飞机航线'};
+  static const eps = {1: 8, 2: 13, 3: 26, 4: 148, 5: 1150, 6: 3, 7: 6};
+
+  static List<int> _files(int id) => [
+        for (final i in switch (id) {
+          1 => [1, 2, 3, 4],
+          2 => [for (var i = 1; i <= 13; i++) i],
+          3 => [for (var i = 4; i <= 25; i++) i],
+          4 => [for (var i = 1; i <= 147; i++) if (i != 58) i],
+          5 => [for (var i = 1; i <= 1149; i++) if (!const {88, 203, 391, 512, 700, 829, 1013}.contains(i)) i],
+          6 => [1, 2],
+          _ => [1, 2, 3, 4],
+        })
+          i,
+      ];
+
+  /// 看到第几集，后一集看了一半。
+  static const _seen = {1: 2, 2: 9, 3: 20, 4: 40, 5: 1145, 6: 1, 7: 4};
+  static const _half = {1, 2, 3, 5};
+  static String _path(int id, int ep) => 'D:/v/$id/$ep.mkv';
+
+  static MoSubSources get sources => MoSubSources(
+        files: (id) async => [
+          for (final i in _files(id))
+            MoSubjectFile(
+                source: const MoSourceRef(MoSourceKind.local, 's'),
+                relPath: '$id/$i.mkv',
+                dirPath: '$id',
+                name: '$i.mkv',
+                locator: '$i',
+                playablePath: _path(id, i),
+                episodeId: id * 10000 + i),
+        ],
+        chapters: (id) async => [
+          for (var i = 1; i <= eps[id]!; i++)
+            MoBgmEpisode(id: id * 10000 + i, type: 0, sort: i.toDouble(), ep: i.toDouble(), airdate: id == 5 && i == eps[id] ? DateTime.now().toIso8601String().substring(0, 10) : '${2026 - (eps[id]! - i) ~/ 50}-01-01'),
+        ],
+        freshChapters: (_) async => null,
+        subject: (_) async => null,
+        history: () async => [
+          for (final id in titles.keys)
+            for (final i in _files(id))
+              if (i <= _seen[id]! || (i == _seen[id]! + 1 && _half.contains(id)))
+                WatchHistoryItem(
+                    filePath: _path(id, i),
+                    animeName: '',
+                    watchProgress: i <= _seen[id]! ? 1 : 0.5,
+                    lastPosition: i <= _seen[id]! ? 1440000 : 720000,
+                    duration: 1440000,
+                    lastWatchTime: _day),
+        ],
+        gone: (_) async => {
+          3: {for (var i = 1; i <= 3; i++) 30000 + i: MoProgressRow(key: '$i', positionMs: 1440000, durationMs: 1440000, completed: true, updatedAt: _day)},
+        },
+      );
+
+  static MoQbitTorrent _task(int id, int ep, String state, double progress) => MoQbitTorrent(
+      hash: 's$id-$ep',
+      name: '[晨星字幕组] ${titles[id]} - $ep [1080p].mkv',
+      state: state,
+      progress: progress,
+      size: 1288490188,
+      dlspeed: state == 'downloading' ? 2202009 : 0,
+      tags: ['moduo', 'bgm:$id', 'ep:$ep'],
+      addedOn: 1763100000);
+  static final tasks = [
+    _task(1, 6, 'error', 0.4),
+    _task(1, 7, 'downloading', 0.4),
+    _task(1, 8, 'queuedDL', 0),
+    _task(3, 26, 'downloading', 0.3),
+    _task(4, 148, 'downloading', 0.4),
+  ];
+
+  static MoSubscription _sub(String id, int? subject, String group, String feed, {bool auto = true, String? paused}) => MoSubscription(
+        follow: MoFollow(id: 'f$id', subjectId: subject, title: titles[subject] ?? 'Kumo no Ue no Tegami', createdAt: _day, updatedAt: _day),
+        rule: MoRule(
+            id: id,
+            followId: 'f$id',
+            feedIds: [feed],
+            aliases: const ['x'],
+            groups: [if (group.isNotEmpty) group],
+            feedScoped: true,
+            auto: auto,
+            pausedReason: paused,
+            createdAt: _day,
+            updatedAt: _day),
+      );
+  static final subs = [
+    _sub('w1', 1, '晨星字幕组', 'm'),
+    _sub('w2', 2, '晨星字幕组', 'm'),
+    _sub('w3', 2, '纸鸢字幕社', 'm'),
+    _sub('w4', 3, '晨星字幕组', 'm'),
+    _sub('w5', 3, 'Lumen-Raws', 'm', auto: false, paused: 'otherWork:潮汐图书馆'),
+    _sub('w6', 4, '纸鸢字幕社', 'm'),
+    _sub('w7', 5, 'Lumen-Raws', 'n'),
+    _sub('w8', 6, '晨星字幕组', 'm', auto: false),
+    _sub('w9', 7, 'Lumen-Raws', 'm', auto: false, paused: 'cap'),
+    _sub('w10', null, '', 'p'),
+  ];
+  static List<MoFeedView> get feeds => [
+        for (final (id, origin, items) in [
+          ('m', 'site:mikan', null),
+          ('n', 'site:mikan', _items('Lumen-Raws', '港町事件簿', const [1148, 1149])),
+          ('p', 'user', null),
+        ])
+          MoFeedView(feed: MoFeed(id: id, host: 'rss.example.com', secretKey: 'k', origin: origin, siteKey: '$id:1', createdAt: _day, updatedAt: _day), items: items),
+      ];
+}
+
+class _ShowsTracking extends MoTracking {
+  @override
+  Future<MoTrackRecord> record(int id) async => MoTrackRecord(subjectId: id, watched: {
+        if (_Shows.titles.containsKey(id))
+          for (var i = 1; i <= _Shows._seen[id]!; i++) id * 10000 + i,
+      });
+}
+
 class _Subs extends MoSubscriptions {
-  _Subs(MoFeeds feeds, MoDownloads downloads) : super(feeds: feeds, downloads: downloads);
+  _Subs(MoFeeds feeds, MoDownloads downloads) : super(feeds: feeds, downloads: downloads, tracking: _ShowsTracking());
   final List<MoSubscription> list = [];
   final List<MoItemRecord> recs = [];
   @override
@@ -396,6 +532,8 @@ void main() {
   final skip = out == null;
   final key = GlobalKey();
   MoSeriesIndex? index;
+  MoAutoDownloader? auto;
+  var updates = _Updates();
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -426,6 +564,9 @@ void main() {
       bool missing = false,
       bool alt = false,
       bool noSubs = false,
+      bool shows = false,
+      // false：用例自己已经垫好了追番记录和同步。
+      bool ownTracking = true,
       bool homeLibrary = false,
       bool discoverOn = true,
       MoHomeData? home,
@@ -458,6 +599,14 @@ void main() {
       ..add(4, '晨星字幕组', 's4')
       ..add(3, 'Lumen-Raws', 's3', paused: true);
     }
+    if (shows) {
+      subs.list
+        ..clear()
+        ..addAll(_Shows.subs);
+      feeds.views = _Shows.feeds;
+      d.list = _Shows.tasks;
+      MoSubSources.debugInstance = _Shows.sources;
+    }
     // 已经加过的集（编的记录）：星屑邮局 7–9、潮汐图书馆 3–4、北纬 1–3、纸飞机 5–6。
     for (final (rule, feed, items) in [('r0', 's1', star.take(3)), ('r1', 's2', tide), ('r2', 's4', snow), ('r3', 's3', plane)]) {
       for (final (i, it) in items.indexed) {
@@ -477,6 +626,14 @@ void main() {
     MoDownloads.debugInstance = d;
     MoFeeds.debugInstance = feeds;
     MoSubscriptions.debugInstance = subs;
+    // 番剧页要读看过哪几集：不去开真的库。
+    if (ownTracking) {
+      MoTracking.debugInstance = subs.tracking;
+      sqfliteFfiInit();
+      final synced = (await t.runAsync(() => MoFeedStore.openAt(inMemoryDatabasePath, factory: databaseFactoryFfi)))!;
+      MoBangumiSync.debugInstance = MoBangumiSync(tracking: subs.tracking, store: () async => synced);
+    }
+    MoAutoDownloader.debugInstance = auto = MoAutoDownloader(subs: subs, feeds: feeds, downloads: d, settings: MoAutoSettings(), updates: updates = _Updates());
     // 找番卡片的追番状态（编的）：星屑邮局在看、潮汐图书馆想看、纸飞机航线看过、北纬三十度的雪搁置、群青调律师抛弃。
     MoSeriesIndex.debugInstance = index = MoSeriesIndex(
         load: () async => [
@@ -571,10 +728,15 @@ void main() {
     MoBangumiSync.debugInstance = null;
     index?.dispose();
     index = null;
+    // 有开着的订阅时它有定时器。
+    auto?.dispose();
+    auto = null;
+    MoAutoDownloader.debugInstance = null;
     MoSeriesIndex.debugInstance = null;
     MoDownloads.debugInstance = null;
     MoFeeds.debugInstance = null;
     MoSubscriptions.debugInstance = null;
+    MoSubSources.debugInstance = null;
     MoTracking.debugInstance = null;
     MoDiscover.debugInstance = null;
     MoDiscoverSettings.debugInstance = null;
@@ -591,9 +753,6 @@ void main() {
       await shot(t, '$w-02-任务详情');
       await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await settle(t);
-      state.nav.go(MoRoute.downloads(subscriptionId: subs.list.first.id));
-      await settle(t);
-      await shot(t, '$w-03-一条订阅');
       state.nav.go(const MoRoute.downloads(view: MoDlView.subscriptions));
       await settle(t);
       await shot(t, '$w-04-全部订阅');
@@ -603,6 +762,29 @@ void main() {
       state.nav.go(const MoRoute.downloads(view: MoDlView.records));
       await settle(t);
       await shot(t, '$w-06-记录');
+      await finish(t);
+    }, skip: skip);
+  }
+
+  for (final size in const [Size(1440, 900), Size(1280, 800), Size(960, 600)]) {
+    final w = size.width.toInt();
+    testWidgets('下载 全部订阅 $w', (t) async {
+      final (state, _, _) = await host(t, size: size, shows: true);
+      state.nav.go(const MoRoute.downloads(view: MoDlView.subscriptions));
+      await settle(t);
+      await shot(t, '$w-04b-全部订阅-八部');
+      if (w == 1440) {
+        await t.tap(find.byKey(const ValueKey('mo-auto-master')));
+        await settle(t);
+        await shot(t, '1440-04c-全部订阅-全部暂停');
+        await t.tap(find.byKey(const ValueKey('mo-auto-master')));
+        await settle(t);
+        for (final (stopped, name) in const [(true, '1440-04d-全部订阅-服务没有检查'), (false, '1440-04e-全部订阅-连不上服务')]) {
+          updates.set((stopped: stopped, lasted: const Duration(hours: 3)));
+          await settle(t);
+          await shot(t, name);
+        }
+      }
       await finish(t);
     }, skip: skip);
   }
@@ -649,7 +831,7 @@ void main() {
     await g.moveTo(t.getCenter(find.text('潮汐图书馆 第 4 集')));
     await settle(t);
     await shot(t, '1440-14-悬停任务行');
-    await g.moveTo(t.getCenter(find.byKey(const ValueKey('mo-dl-sub-r1'))));
+    await g.moveTo(t.getCenter(find.byKey(const ValueKey('mo-dl-tab-subs'))));
     await settle(t);
     await shot(t, '1440-15-悬停中栏订阅');
     await g.removePointer();
@@ -738,7 +920,7 @@ void main() {
       MoBangumiAccount.debugInstance = null;
       await store.db.close();
     });
-    final (state, d, _) = await host(t, size: const Size(1440, 900), homeLibrary: true);
+    final (state, d, _) = await host(t, size: const Size(1440, 900), homeLibrary: true, ownTracking: false);
     MoDiscoverVersions.debugInstance = _ShotVersions(d);
     state.nav.go(const MoRoute.home());
     await settle(t);
@@ -868,9 +1050,6 @@ void main() {
       }
       await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await settle(t);
-      state.nav.go(MoRoute.downloads(subscriptionId: subs.list.first.id));
-      await settle(t);
-      await cv(t, 'E-04', '一条订阅', '$w 宽；从番剧页订阅的「星屑邮局」', page: '下载', width: w, test: test);
       if (w == 1440) {
         state.nav.go(const MoRoute.downloads(view: MoDlView.subscriptions));
         await settle(t);

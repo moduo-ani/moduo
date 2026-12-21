@@ -87,6 +87,17 @@ void main() {
       expect(fake.requests.map((r) => r.path), containsAll(['/api/v2/torrents/stop', '/api/v2/torrents/start']));
     });
 
+    test('文件不见了的：直接开始没有用，先重新检查才会下', () async {
+      final h = fake.addTorrent('A');
+      fake.torrents[h]!.addAll({'state': 'missingFiles', 'progress': 0.0});
+      final c = client();
+      await c.start([h]);
+      expect(fake.torrents[h]!['state'], 'missingFiles');
+      await c.recheck([h]);
+      await c.start([h]);
+      expect(fake.torrents[h]!['state'], 'downloading');
+    });
+
     test('种子文件也能加；坏的种子报 rejected', () async {
       final c = client();
       await c.add(torrent: (name: '[Group] Movie.torrent', bytes: [1, 2, 3]));
@@ -251,7 +262,16 @@ void main() {
     expect(moQbitStatusOf('pausedUP', 1), MoQbitStatus.completed);
     expect(moQbitStatusOf('stalledUP', 1), MoQbitStatus.seeding);
     expect(moQbitStatusOf('queuedDL', 0.1), MoQbitStatus.queued);
-    expect(moQbitStatusOf('missingFiles', 0.4), MoQbitStatus.error);
+    // 没下完文件就不见了是出错；以前下完过的不是。
+    expect(moQbitStatusOf('missingFiles', 0), MoQbitStatus.error);
+    expect(moQbitStatusOf('error', 0.4), MoQbitStatus.error);
+    expect(moQbitStatusOf('missingFiles', 0, completed: true), MoQbitStatus.filesGone);
+    // 文件删掉以后下载器把进度报成 0，完成时间还留着；没下完的完成时间是 -1。
+    // 重新下载过的，一共收的比文件大：写现在有多少，不写一共收了多少。
+    expect(MoQbitTorrent.fromJson('a', const {'name': 'a', 'state': 'downloading', 'progress': 0.25, 'size': 800, 'downloaded': 1000}).have, 200);
+    MoQbitTorrent t(int completionOn) => MoQbitTorrent(hash: 'a', name: 'a', state: 'missingFiles', completionOn: completionOn);
+    expect(t(1797638814).status, MoQbitStatus.filesGone);
+    expect(t(-1).status, MoQbitStatus.error);
     expect(moQbitStatusOf('metaDL', 0), MoQbitStatus.downloading);
   });
 }

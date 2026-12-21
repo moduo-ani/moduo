@@ -423,6 +423,7 @@ class _MoCorrectionDialogState extends State<MoCorrectionDialog> {
       width: MoSize.layout.dialogWidthMd,
       title: MoCorrectionText.title,
       showClose: true,
+      bodyScrolls: true,
       body: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 580),
         child: SingleChildScrollView(
@@ -819,6 +820,7 @@ class _MoPendingDialogState extends State<MoPendingDialog> {
       width: MoSize.layout.dialogWidthMd,
       title: MoCorrectionText.listTitle,
       showClose: true,
+      bodyScrolls: true,
       body: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 440),
         child: !loaded

@@ -331,20 +331,54 @@ void main() {
       expect(logs.join('\n'), contains(f.id));
     });
 
-    test('3c-3 的自动拉取：按间隔；失败后按退避', () {
-      final f = MoFeed(
-        id: 'x',
-        host: 'h',
-        secretKey: 'k',
-        lastFetch: DateTime(2026, 11, 14, 12),
-        createdAt: now,
-        updatedAt: now,
-      );
-      expect(feeds.canAutoFetch(f, now: DateTime(2026, 11, 14, 12, 29)), isFalse);
-      expect(feeds.canAutoFetch(f, now: DateTime(2026, 11, 14, 12, 30)), isTrue);
-      final failed = f.copyWith(failures: 3);
-      expect(feeds.canAutoFetch(failed, now: DateTime(2026, 11, 14, 13, 59)), isFalse);
-      expect(feeds.canAutoFetch(failed, now: DateTime(2026, 11, 14, 14)), isTrue);
+    test('对方要求等的（Retry-After）：自动拉取照着等，重新打开也照着等；手动刷新照旧，拉成了就不用等了', () async {
+      final f = await feeds.add(fake.url('/rss').toString());
+      final other = await feeds.add(fake.url('/atom').toString());
+      MoFeed now_(MoFeeds m, MoFeed x) => m.view(x.id)!.feed;
+      expect((feeds.canAutoFetch(now_(feeds, f)), feeds.serverHold(now_(feeds, f))), (true, null));
+      now = now.add(const Duration(minutes: 6));
+      fake
+        ..failWith = 429
+        ..retryAfter = '7200';
+      await feeds.refresh(f.id);
+      final until = now.add(const Duration(hours: 2));
+      expect((feeds.canAutoFetch(now_(feeds, f)), feeds.serverHold(now_(feeds, f))), (false, until));
+      expect(feeds.canAutoFetch(now_(feeds, other)), isFalse, reason: '同一个站的一起等');
+
+      final again = MoFeeds(secrets: secrets, store: () async => store, clock: () => now);
+      await again.load();
+      expect(again.serverHold(now_(again, f))!.isAtSameMomentAs(until), isTrue);
+
+      // 用户自己点的刷新照旧按 5 分钟；对方好了就不用再等。
+      now = now.add(const Duration(minutes: 5));
+      fake.failWith = null;
+      await feeds.refresh(f.id);
+      expect(now_(feeds, f).lastError, isNull);
+      expect((feeds.canAutoFetch(now_(feeds, f)), feeds.canAutoFetch(now_(feeds, other))), (true, true));
+      await again.load();
+      expect(again.serverHold(now_(again, f)), isNull);
+
+      fake
+        ..failWith = 503
+        ..retryAfter = '600';
+      now = now.add(const Duration(minutes: 6));
+      await feeds.refresh(f.id);
+      expect(feeds.canAutoFetch(now_(feeds, f)), isFalse);
+      now = now.add(const Duration(minutes: 10));
+      expect(feeds.canAutoFetch(now_(feeds, f)), isTrue);
+    });
+
+    test('Retry-After：秒数或者时间；写得离谱的最多等一天', () {
+      final at = DateTime.utc(2026, 11, 14, 12);
+      Duration? of(String? s) => MoFeedClient.retryAfterOf(s, now: at);
+      expect(of('120'), const Duration(minutes: 2));
+      expect(of(' 3600 '), const Duration(hours: 1));
+      expect(of('Sat, 14 Nov 2026 14:30:00 GMT'), const Duration(hours: 2, minutes: 30));
+      expect(of('99999999999'), const Duration(days: 1));
+      expect(of('Sat, 14 Nov 2099 14:30:00 GMT'), const Duration(days: 1));
+      for (final s in [null, '', '0', '-5', '一会儿', 'Sat, 14 Nov 2026 11:00:00 GMT']) {
+        expect(of(s), isNull, reason: '$s');
+      }
     });
   });
 }

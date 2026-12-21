@@ -17,11 +17,13 @@ import 'package:nipaplay/moduo/bangumi/mo_bangumi_client.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_repository.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_user.dart';
+import 'package:nipaplay/moduo/discover/mikan/mo_mikan_parser.dart';
 import 'package:nipaplay/moduo/discover/mo_discover.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_posters.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
 import 'package:nipaplay/moduo/download/mo_downloads_settings.dart';
+import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
 import 'package:nipaplay/moduo/library/mo_library_recognition_store.dart';
 import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/platform/mo_secret_store.dart';
@@ -78,8 +80,18 @@ Map<String, Object?> _subject() => {
       'summary': '开在流星坠落点旁边的小邮局，只收寄不出去的信。新来的分拣员发现，每一封信都会在某个夜里自己找到收件人。',
     };
 
+class _Dl extends MoDownloads {
+  _Dl(this.list, {this.online = false}) : super(settings: MoDownloadsSettings(secrets: MoSecretStore.memory()));
+  final bool online;
+  @override
+  MoDownloadsConnection get connection => online ? MoDownloadsConnection.connected : super.connection;
+  final List<MoQbitTorrent> list;
+  @override
+  List<MoQbitTorrent> get torrents => list;
+}
+
 class _Subs extends MoSubscriptions {
-  _Subs(this._list);
+  _Subs(this._list, {super.downloads});
   final List<MoSubscription> _list;
   @override
   bool get loaded => true;
@@ -97,6 +109,21 @@ class _NoVersions extends MoDiscoverVersions {
   _NoVersions() : super(downloads: MoDownloads(settings: MoDownloadsSettings(secrets: MoSecretStore.memory())));
   @override
   Future<MoVersionsResult> versions(MoBgmCatalogItem subject, {bool refresh = false}) async => const MoVersionsResult(MoVersionsState.notOnMikan);
+}
+
+/// 给定几个组的版本表。
+class _Versions extends MoDiscoverVersions {
+  _Versions(this.list, List<MoQbitTorrent> tasks) : super(downloads: _Dl(tasks, online: true), subs: _Subs(const []));
+  final List<MoMikanGroup> list;
+  @override
+  Future<MoSiteVersionsResult> siteVersions(MoBgmCatalogItem subject, MoReleaseSite site, {bool refresh = false}) async =>
+      MoSiteVersionsResult(site, MoSiteVersionsState.off);
+  @override
+  Future<MoVersionsResult> versions(MoBgmCatalogItem subject, {bool refresh = false}) async =>
+      MoVersionsResult(MoVersionsState.ok, mikanId: 9, groups: moBuildVersions(MoMikanBangumi(id: 9, title: 'x', groups: list)), fetchedAt: DateTime.now());
+
+  /// 这个组第一排的规格键（拼方块的键用）。
+  String sigOf(int group) => moBuildVersions(MoMikanBangumi(id: 9, title: 'x', groups: list)).firstWhere((g) => g.id == group).rows.first.sig.key;
 }
 
 const _names = ['寄往昨天的信', '没有地址的包裹', '雨天不投递', '夜班分拣员', '退回的明信片', '邮戳上的星图', '第二个邮筒', '迟到三年的回信', '流星季的加班', '收件人不在', '最后一班邮车', '星屑邮局'];
@@ -175,7 +202,7 @@ void main() {
     await settle(t);
   }
 
-  MoDiscover discover({bool down = false, List<MoSubscription> subs = const []}) => MoDiscover(
+  MoDiscover discover({bool down = false, List<MoSubscription> subs = const [], MoDownloads? downloads}) => MoDiscover(
         repository: () async => MoBangumiRepository(
           MoBangumiClient(
             httpClient: MockClient((r) async {
@@ -190,7 +217,7 @@ void main() {
           MoMemoryBangumiCache(),
         ),
         libraryCounts: () async => const {},
-        subs: _Subs(subs),
+        subs: _Subs(subs, downloads: downloads),
         clock: () => now,
       );
 
@@ -230,6 +257,152 @@ void main() {
       WatchHistoryItem(filePath: r'D:\Anime\x\8.mkv', animeName: 'x', watchProgress: 0.53, lastPosition: 767000, duration: 1440000, lastWatchTime: now),
     ]), size: const Size(1184, 1180));
     await shot(t, '详情-本机有文件');
+  }, skip: skip);
+
+  // ------------------------------------------------------------------ 「剧集」的方块
+  List<MoBgmEpisode> named(int n, {int base = 2000, String Function(int i)? air}) => [
+        for (var i = 1; i <= n; i++)
+          MoBgmEpisode(id: base + i, type: 0, sort: i.toDouble(), ep: i.toDouble(), nameCn: i == 3 ? '迟到十年的回信' : '第 $i 封信', airdate: air?.call(i) ?? '2020-01-01'),
+      ];
+  MoSubjectFile ownFile(int ep, {MoSourceRef source = const MoSourceRef(MoSourceKind.local, r'D:\Anime'), String dir = '星屑邮局', String? name, int size = 1503238553}) {
+    final file = name ?? '[晨星字幕组] 星屑邮局 - ${ep.toString().padLeft(2, '0')} [1080p][简繁外挂].mkv';
+    return MoSubjectFile(
+        source: source,
+        relPath: '$dir/$file',
+        dirPath: dir,
+        name: file,
+        locator: 'D:\\Anime\\$dir\\$file',
+        playablePath: '${source.key}/$dir/$file',
+        size: size,
+        episodeId: 2000 + ep,
+        episodeNumber: ep.toDouble());
+  }
+
+  MoQbitTorrent task(int ep, {String state = 'downloading', double progress = 0.45}) => MoQbitTorrent.fromJson('t$ep', {
+        'name': '[晨星字幕组] 星屑邮局 - ${ep.toString().padLeft(2, '0')} [1080p]',
+        'state': state,
+        'progress': progress,
+        'size': 1 << 30,
+        'tags': 'moduo,bgm:1,ep:$ep',
+      });
+  WatchHistoryItem half(MoSubjectFile f) => WatchHistoryItem(
+      filePath: f.playablePath, animeName: 'x', watchProgress: 0.52, lastPosition: 750000, duration: 1440000, lastWatchTime: now);
+  const nas = MoSourceRef(MoSourceKind.webdav, '1', label: '客厅 NAS', address: 'http://127.0.0.1:9/dav');
+
+  Future<void> tiles(WidgetTester t, String name,
+      {required List<MoBgmEpisode> eps, required List<MoSubjectFile> files, List<MoQbitTorrent> tasks = const [], MoSubjectFile? playing, int watched = 0,
+      bool chapters = false, Size size = const Size(1136, 1100), MoDiscoverVersions? versions, List<MoSubscription> subs = const [], int eps0 = 12, String? pick}) async {
+    MoSeriesPage.debugChaptersOpen = chapters;
+    addTearDown(() => MoSeriesPage.debugChaptersOpen = null);
+    await t.runAsync(() => tracking.setCollection(1, MoCollection.doing));
+    if (watched > 0) await t.runAsync(() => tracking.setEpStatus(1, watched, episodes: eps));
+    await host(
+        t,
+        MoSeriesPage(
+          item: MoBgmCatalogItem(id: 1, name: '星屑ポストオフィス', nameCn: '星屑邮局', eps: eps0),
+          discover: discover(subs: subs, downloads: _Dl(tasks)),
+          posters: MoDiscoverPosters(dir: () async => Directory.systemTemp, enabled: () => false),
+          versions: versions ?? _NoVersions(),
+          tracking: tracking,
+          sync: sync,
+          account: account,
+          filesOf: (_) async => files,
+          historyOf: () async => [if (playing != null) half(playing)],
+          episodesOf: (_) async => eps,
+          clock: () => now,
+        ),
+        size: size);
+    if (versions != null) {
+      await t.tap(find.byKey(const ValueKey('mo-series-tab-sources')));
+      await settle(t);
+      if (pick != null) {
+        await t.tap(find.byKey(ValueKey(pick)));
+        await settle(t);
+      }
+    }
+    await shot(t, name);
+  }
+
+  String weekly(int i) {
+    final d = DateTime(2026, 10, 3 + 7 * (i - 1));
+    return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  }
+
+  for (final chapters in [false, true]) {
+    testWidgets('剧集-放送期间${chapters ? '-章节展开' : ''}', (t) async {
+      final files = [for (var i = 1; i <= 4; i++) ownFile(i)];
+      await tiles(t, '剧集-放送期间${chapters ? '-章节展开' : ''}',
+          eps: named(13, air: weekly),
+          files: files,
+          watched: 2,
+          playing: files[2],
+          chapters: chapters,
+          size: Size(1136, chapters ? 1400 : 1100),
+          tasks: [task(6, state: 'error', progress: 0.1), task(7)]);
+    }, skip: skip);
+  }
+
+  testWidgets('剧集-148集', (t) async {
+    final files = [for (var i = 1; i <= 146; i++) if (i != 58) ownFile(i)];
+    await tiles(t, '剧集-148集', eps: named(148), files: files, watched: 119, playing: files[118], tasks: [task(147)]);
+  }, skip: skip);
+
+  testWidgets('剧集-1150集', (t) async {
+    final files = [for (var i = 1; i <= 1149; i++) if (i != 300) ownFile(i, source: nas, dir: '番剧/星屑邮局')];
+    await tiles(t, '剧集-1150集', eps: named(1150, air: (i) => i < 1150 ? '2010-01-01' : '2026-11-28'), files: files, watched: 1145, playing: files[1144]);
+  }, skip: skip);
+
+  testWidgets('剧集-两个文件', (t) async {
+    final a = ownFile(4);
+    await tiles(t, '剧集-两个文件',
+        eps: named(13, air: weekly),
+        files: [a, ownFile(4, source: nas, dir: '番剧/星屑邮局', name: '[纸鸢字幕社&晨星字幕组] Hoshikuzu Yuubinkyoku ~Nagareboshi no Ochiru Machi de~ - 04 (BDRip 1920x1080 HEVC-10bit FLACx2 ASSx2) [CHS&CHT&JPN].mkv')],
+        watched: 3);
+  }, skip: skip);
+
+  // ------------------------------------------------------------------ 「片源」的方块
+  MoMikanRow release(String group, String ep, String spec, {int size = 552 << 20}) {
+    final title = '[$group] 星屑邮局 / Hoshikuzu Yuubinkyoku - $ep $spec';
+    return MoMikanRow(title: title, infoHash: title.hashCode.toRadixString(16).padLeft(40, '0'), magnet: 'magnet:?', size: size, published: DateTime(2026, 11, 1, 0, 12));
+  }
+
+  List<MoMikanRow> releases(String group, Iterable<int> eps, String spec) => [for (final e in eps) release(group, e.toString().padLeft(2, '0'), spec)];
+  MoQbitTorrent own(MoMikanRow r, int ep, String state, double progress) => MoQbitTorrent.fromJson(
+      r.infoHash, {'name': r.title, 'state': state, 'progress': progress, 'dlspeed': state == 'downloading' ? 1 << 20 : 0, 'size': 1 << 30, 'tags': 'moduo,bgm:1,ep:$ep'});
+
+  testWidgets('片源-放送期间', (t) async {
+    const a = '[1080p][简繁外挂]', b = '[1080p][简体内嵌].mp4';
+    final morning = releases('晨星字幕组', [1, 2, 3, 4, 6, 7, 8], a);
+    final ver = _Versions([
+      MoMikanGroup(id: 1, name: '晨星字幕组', rows: morning),
+      MoMikanGroup(id: 2, name: '纸鸢字幕社', rows: [
+        ...releases('纸鸢字幕社', [1, 2, 3, 4, 5, 6, 7, 8], b),
+        release('纸鸢字幕社', '01-06', '[1080p][简体内嵌][合集]', size: 3 << 30),
+        ...releases('纸鸢字幕社', [1, 2, 3, 4, 5, 6, 7], '[720p][简体内嵌].mp4'),
+      ]),
+      MoMikanGroup(id: 3, name: 'Lumen-Raws', rows: releases('Lumen-Raws', [1, 2, 3, 4, 6, 7], '[1080p][HEVC]')),
+    ], [own(morning[4], 6, 'error', 0.1), own(morning[5], 7, 'downloading', 0.45), own(morning[6], 8, 'queuedDL', 0)]);
+    final files = [for (var i = 1; i <= 4; i++) ownFile(i)];
+    await tiles(t, '片源-放送期间',
+        eps: named(13, air: weekly), files: files, watched: 2, playing: files[2], tasks: ver.downloads.torrents, versions: ver, size: const Size(1136, 1000), eps0: 13,
+        pick: 'mo-ver-tile-2||1080p|${ver.sigOf(2)}-ep:5');
+  }, skip: skip);
+
+  testWidgets('片源-1150集', (t) async {
+    final ver = _Versions([
+      MoMikanGroup(id: 3, name: 'Lumen-Raws', rows: [
+        ...releases('Lumen-Raws', [for (var i = 1085; i <= 1149; i++) i], '[1080p][HEVC]'),
+        release('Lumen-Raws', '1-1000', '[1080p][HEVC][合集]'),
+        release('Lumen-Raws', '1001-1100', '[1080p][HEVC][合集]'),
+      ]),
+      MoMikanGroup(id: 2, name: '纸鸢字幕社', rows: [
+        ...releases('纸鸢字幕社', [for (var i = 1120; i <= 1150; i++) i], '[1080p][简体内嵌].mp4'),
+        ...releases('纸鸢字幕社', [for (var i = 1120; i <= 1148; i++) i], '[720p][简体内嵌].mp4'),
+      ]),
+      MoMikanGroup(id: 1, name: '晨星字幕组', rows: releases('晨星字幕组', [for (var i = 1137; i <= 1150; i++) i], '[1080p][简繁外挂]')),
+    ], const []);
+    final files = [for (var i = 1; i <= 1149; i++) ownFile(i)];
+    await tiles(t, '片源-1150集', eps: named(1150, air: (i) => i < 1150 ? '2010-01-01' : '2026-11-10'), files: files, watched: 1145, playing: files[1145], versions: ver, eps0: 1150);
   }, skip: skip);
 
   testWidgets('详情-只在追-没连账号', (t) async {

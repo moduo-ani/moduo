@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -11,12 +12,15 @@ import 'package:nipaplay/moduo/discover/mikan/mo_mikan_client.dart';
 import 'package:nipaplay/moduo/discover/mo_discover.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions_view.dart';
+import 'package:nipaplay/moduo/discover/mo_source_card.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
 import 'package:nipaplay/moduo/download/mo_downloads_settings.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
 import 'package:nipaplay/moduo/platform/mo_secret_store.dart';
+import 'package:nipaplay/moduo/series/mo_episode_grid.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
+import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 import 'package:nipaplay/utils/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -29,15 +33,16 @@ class _Dl extends MoDownloads {
   final added = <String>[];
   final failOn = <String>{};
   List<MoQbitTorrent> list = const [];
-  Set<double> library = const {};
+  final started = <String>[];
   @override
   MoDownloadsConnection get connection => online ? MoDownloadsConnection.connected : MoDownloadsConnection.unreachable;
   @override
   List<MoQbitTorrent> get torrents => list;
   @override
-  Future<Set<double>> libraryEpisodesOf(int subjectId) async => library;
+  Future<void> start(MoQbitTorrent t) async => started.add(t.hash);
+  void touch() => notifyListeners();
   @override
-  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId) async => (ids: const <int>{}, chapters: null);
+  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId, {bool peers = false}) async => (ids: const <int>{}, chapters: null);
   @override
   Future<String?> add({String? magnet, ({String name, List<int> bytes})? torrentFile, String? savePath, bool sequential = false, MoDownloadGuess? guess}) async {
     if (failOn.any((f) => magnet!.contains(f))) throw StateError('假的失败');
@@ -57,6 +62,9 @@ void main() {
   late List<String> requests;
   late Map<String, String> pages;
   late bool down;
+  late bool expandFails;
+  late DateTime clock;
+  MoMemoryBangumiCache? stored;
 
   MoDiscoverVersions versions({Map<int, int> data = const {537738: 4061, 137722: 641}, bool Function()? enabled}) {
     final client = MockClient((r) async {
@@ -66,14 +74,17 @@ void main() {
         final q = r.url.queryParameters['searchstr']!;
         return http.Response.bytes(utf8.encode(q.contains('芙莉莲') ? _f('search-hits.html') : _f('search-none.html')), 200);
       }
-      if (r.url.path == '/Home/ExpandEpisodeTable') return http.Response.bytes(utf8.encode(_f('expand-4061-382.html')), 200);
+      if (r.url.path == '/Home/ExpandEpisodeTable') {
+        if (expandFails) return http.Response('', 500);
+        return http.Response.bytes(utf8.encode(_f('expand-4061-382.html')), 200);
+      }
       final p = pages[r.url.path];
       if (p == null) return http.Response.bytes(utf8.encode(_f('bangumi-long-3141.html')), 404);
       return http.Response.bytes(utf8.encode(p), 200);
     });
-    final cache = MoMemoryBangumiCache();
+    final cache = stored ?? MoMemoryBangumiCache();
     final mikan = MoMikanClient(
-        client: () => client, host: () => 'mikan.example.test', cache: cache, enabled: enabled, clock: () => now, delay: (_) async {});
+        client: () => client, host: () => 'mikan.example.test', cache: cache, enabled: enabled, clock: () => clock, delay: (_) async {});
     return MoDiscoverVersions(
       client: mikan,
       matcher: MoMikanMatcher(client: mikan, data: () async => MoBangumiData(data), cache: cache, clock: () => now),
@@ -82,8 +93,8 @@ void main() {
     );
   }
 
-  Future<void> pump(WidgetTester tester, MoDiscoverVersions v, MoBgmCatalogItem subject) async {
-    tester.view.physicalSize = const Size(1440, 1600);
+  Future<void> pump(WidgetTester tester, MoDiscoverVersions v, MoBgmCatalogItem subject, {double height = 1600}) async {
+    tester.view.physicalSize = Size(1440, height);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
@@ -104,6 +115,9 @@ void main() {
     dl = _Dl();
     requests = [];
     down = false;
+    expandFails = false;
+    clock = now;
+    stored = null;
     pages = {
       '/Home/Bangumi/4061': _f('bangumi-multi-4061.html'),
       '/Home/Bangumi/3821': _f('bangumi-single-4121.html'),
@@ -116,15 +130,27 @@ void main() {
   /// 4128 那一页的内容，页上的条目链接换成 [toaru] 的（不然会当成对照表指错了）。
   String emptyPage() => _f('bangumi-empty-4128.html').replaceAll('bgm.tv/subject/502499', 'bgm.tv/subject/537738');
 
-  testWidgets('版本表：一个字幕组一张卡片，来源和时间在标题右边；行里有规格标签、更新到哪、「下载」', (tester) async {
+  Finder tile(String row, String key) => find.byKey(ValueKey('mo-ver-tile-$row-$key'));
+
+  /// 一个组的第一排（[MoSourceRow.key]）。
+  String rowOf(WidgetTester tester, int group, [int at = 0]) => '${(tester
+      .widgetList(find.descendant(of: find.byKey(ValueKey('mo-ver-group-$group')), matching: find.byType(MoSourceRowView)))
+      .elementAt(at)
+      .key! as ValueKey)
+      .value}'
+      .substring('mo-ver-row-'.length);
+  String meta(WidgetTester tester) => tester.widget<Text>(find.byKey(const ValueKey('mo-ver-pick-meta'))).data!;
+
+  testWidgets('版本表：一个字幕组一张卡片，来源和时间在标题右边；行里是规格标签和方块，行尾「下载 N 集」', (tester) async {
     await pump(tester, versions(), toaru);
     expect(find.text('字幕组版本'), findsOneWidget);
     expect(find.text('蜜柑计划 · 刚刚更新'), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-ver-group-382')), findsOneWidget);
     expect(find.text('喵萌奶茶屋'), findsOneWidget);
-    expect(find.textContaining(RegExp(r'^更新到第 \d+ 集$|^全 12 集$')), findsWidgets);
-    expect(find.text('下载'), findsWidgets);
-    expect(requests, ['/Home/Bangumi/4061']);
+    expect(find.textContaining(RegExp(r'^下载 \d+ 集$')), findsWidgets);
+    expect(find.textContaining('更新到第'), findsNothing);
+    expect(find.byKey(const ValueKey('mo-ver-pick')), findsNothing, reason: '进来没有选中的');
+    expect(requests.first, '/Home/Bangumi/4061');
   });
 
   testWidgets('找番关着：不留空，写「找番已关闭」和「开启」，不发请求；点了就去查', (tester) async {
@@ -143,126 +169,243 @@ void main() {
     expect(settings.enabled, isTrue);
     expect(find.text('找番已关闭，查不到片源'), findsNothing);
     expect(find.byKey(const ValueKey('mo-ver-group-382')), findsOneWidget);
-    expect(requests, ['/Home/Bangumi/4061']);
+    expect(requests.first, '/Home/Bangumi/4061');
   });
 
-  testWidgets('选集：点「下载」展开；组只列了一部分时先去取这个组的完整列表', (tester) async {
+  testWidgets('蜜柑页上只列了一部分的组：早的几集没列出来时自己取这个组的完整列表，只取这一次', (tester) async {
     await pump(tester, versions(), toaru);
-    final group = find.byKey(const ValueKey('mo-ver-group-382'));
-    final dlButton = find.descendant(of: group, matching: find.text('下载')).first;
-    await tester.tap(dlButton);
+    // 样本里 382、615 两个组只列了后面几集，别的组没有漏。
+    const expanded = [
+      '/Home/ExpandEpisodeTable?bangumiId=4061&subtitleGroupId=382&take=65',
+      '/Home/ExpandEpisodeTable?bangumiId=4061&subtitleGroupId=615&take=65',
+    ];
+    expect(requests.where((r) => r.contains('Expand')), expanded);
+    final row = rowOf(tester, 382);
+    for (var e = 1; e <= 6; e++) {
+      expect(tile(row, 'ep:$e'), findsOneWidget, reason: '第 $e 集');
+    }
+    await tester.tap(tile(row, 'ep:6'));
     await tester.pumpAndSettle();
-    expect(requests.last, '/Home/ExpandEpisodeTable?bangumiId=4061&subtitleGroupId=382&take=65');
-    expect(find.byKey(const ValueKey('mo-ver-eps')), findsOneWidget);
-    // 番剧页上这一行 5 集，完整列表里 6 集。
-    expect(tester.widget<Text>(find.byKey(const ValueKey('mo-ver-eps-summary'))).data, '6 条');
-    expect(find.text('下载选中的'), findsOneWidget, reason: '一条没选时主按钮禁用');
-    await tester.tap(dlButton);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('mo-ver-eps')), findsNothing, reason: '再点收起');
+    expect(requests.where((r) => r.contains('Expand')), expanded);
   });
 
-  testWidgets('出齐了写「全 12 集」；选中未下载的、超过 10 条先确认；加完写「qBittorrent 里已有」，选集不收起', (tester) async {
+  Iterable<String> fullLists() => requests.where((r) => r.contains('Expand'));
+
+  testWidgets('完整列表：露出来的组才取，滚到了再取下一个', (tester) async {
+    // 喵萌在 326 到 588，第二个只列了一部分的组在 890 往下。
+    await pump(tester, versions(), toaru, height: 400);
+    expect(fullLists(), hasLength(1));
+    expect(find.byKey(const ValueKey('mo-ver-group-615')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('mo-ver-group-615')));
+    await tester.pumpAndSettle();
+    expect(fullLists(), hasLength(2));
+  });
+
+  testWidgets('完整列表没取到：都不取了，重画几次也不再试；点「刷新」才再来一次', (tester) async {
+    expandFails = true;
+    final v = versions();
+    await pump(tester, v, toaru);
+    expect(fullLists(), hasLength(1));
+    // 还没取到时，比最早那条还早的集写「没找到」。
+    expect(find.byTooltip('喵萌奶茶屋没找到第 1 集'), findsWidgets);
+    expect(find.byTooltip('喵萌奶茶屋还没有第 1 集'), findsNothing);
+    for (var i = 0; i < 5; i++) {
+      // 出错以后客户端自己会冷却一阵：走过去，看的是这一页还要不要再取。
+      clock = clock.add(const Duration(hours: 1));
+      await pump(tester, v, toaru);
+      dl.touch();
+      await tester.pump(const Duration(seconds: 2));
+    }
+    expect(fullLists(), hasLength(1));
+    expandFails = false;
+    await tester.tap(find.byKey(const ValueKey('mo-ver-refresh')));
+    await tester.pumpAndSettle();
+    expect(fullLists(), hasLength(3), reason: '两个组都取到了');
+  });
+
+  testWidgets('完整列表存 7 天，新的一集从番剧页来；点「刷新」时满 1 天的才重取', (tester) async {
+    stored = MoMemoryBangumiCache();
+    Future<void> open(Duration later, {bool refresh = false}) async {
+      requests.clear();
+      clock = now.add(later);
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, versions(), toaru);
+      if (refresh) {
+        requests.clear();
+        await tester.tap(find.byKey(const ValueKey('mo-ver-refresh')));
+        await tester.pumpAndSettle();
+      }
+    }
+
+    await open(Duration.zero);
+    expect(fullLists(), hasLength(2));
+    await open(const Duration(days: 6));
+    expect(requests, ['/Home/Bangumi/4061'], reason: '番剧页过了 30 分钟，重取；完整列表还用存着的');
+    await open(const Duration(hours: 20), refresh: true);
+    expect(requests, ['/Home/Bangumi/4061']);
+    await open(const Duration(days: 2), refresh: true);
+    expect(fullLists(), hasLength(2));
+    await open(const Duration(days: 10));
+    expect(fullLists(), hasLength(2));
+  });
+
+  testWidgets('点一块：下面一条写完整标题、第几集、大小、时间，「下载」只下这一条；再点一次收起；点别的一排就换过去', (tester) async {
+    await pump(tester, versions(), toaru);
+    final row = rowOf(tester, 382);
+    await tester.tap(tile(row, 'ep:5'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('mo-ver-pick-title')), findsOneWidget);
+    expect(meta(tester), startsWith('第 5 集 · '));
+    await tester.tap(find.byKey(const ValueKey('mo-ver-pick-dl')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(dl.added, hasLength(1));
+    expect(dl.added.single, startsWith('https://mikan.example.test/Download/'));
+    expect(find.text('已添加 1 个任务'), findsOneWidget);
+    expect(meta(tester), endsWith('排队中'), reason: '加完马上写出来，不等下载器的列表');
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+
+    final other = rowOf(tester, 370);
+    await tester.tap(tile(other, 'ep:4'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('mo-ver-pick')), findsOneWidget, reason: '一次只有一条');
+    expect(find.descendant(of: find.byKey(ValueKey('mo-ver-row-$other')), matching: find.byKey(const ValueKey('mo-ver-pick'))), findsOneWidget);
+    // 隔开一会儿再点（测试里的点按默认都是 0 时刻，会当成双击）。
+    final at = tester.getCenter(tile(other, 'ep:4'));
+    final g = await tester.createGesture(pointer: 77);
+    await g.downWithCustomEvent(at, PointerDownEvent(pointer: 77, position: at, timeStamp: const Duration(seconds: 5)));
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('mo-ver-pick')), findsNothing);
+  });
+
+  testWidgets('行尾「下载 12 集」：不用先选，超过 10 条先确认', (tester) async {
     const old = MoBgmCatalogItem(id: 137722, name: 'x', nameCn: '老番', eps: 12);
     await pump(tester, versions(), old);
-    final group = find.byKey(const ValueKey('mo-ver-group-23'));
-    expect(find.descendant(of: group, matching: find.text('全 12 集')), findsOneWidget);
-    await tester.tap(find.descendant(of: group, matching: find.text('下载')).first);
+    final row = rowOf(tester, 23);
+    final all = find.byKey(ValueKey('mo-ver-dl-$row'));
+    await tester.ensureVisible(all);
     await tester.pumpAndSettle();
-    expect(tester.widget<Text>(find.byKey(const ValueKey('mo-ver-eps-summary'))).data, '12 条');
-    await tester.tap(find.byKey(const ValueKey('mo-ver-pick-new')));
-    await tester.pump();
-    const picked = 12;
-    expect(find.text('下载选中的 $picked 条'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('mo-ver-download')));
+    expect(find.descendant(of: all, matching: find.text('下载 12 集')), findsOneWidget);
+    await tester.tap(all);
     await tester.pumpAndSettle();
-    expect(find.text('下载 $picked 条？'), findsOneWidget);
+    expect(find.text('下载 12 条？'), findsOneWidget);
     expect(find.textContaining('，保存到默认位置'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('mo-confirm-ok')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(dl.added, hasLength(picked));
+    expect(dl.added, hasLength(12));
     expect(dl.added.every((u) => u.startsWith('https://mikan.example.test/Download/')), isTrue);
-    expect(find.text('下载里已有'), findsWidgets);
-    expect(find.text('已添加 $picked 个任务'), findsOneWidget);
-    expect(find.byKey(const ValueKey('mo-ver-eps')), findsOneWidget, reason: '选集不收起');
+    expect(find.text('已添加 12 个任务'), findsOneWidget);
+    expect(all, findsNothing, reason: '没有可下的就没有这个键');
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
   });
 
-  testWidgets('10 条以内直接加，不弹确认；qBittorrent 没连上时上面一行换成黄点', (tester) async {
+  testWidgets('Ctrl 点几块、Shift 点一段：「已选 3 集」「下载 3 集」；10 条以内直接加；普通点一下回到只选一块', (tester) async {
     await pump(tester, versions(), toaru);
-    final firstRow = find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-ver-dl-')).first;
-    await tester.tap(firstRow);
-    await tester.pumpAndSettle();
-    final eps = find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-ver-ep-'));
-    final keys = [for (final e in eps.evaluate().take(2)) '${(e.widget.key as ValueKey).value}'.substring('mo-ver-ep-'.length)];
-    await tester.tap(eps.at(0));
-    await tester.tap(eps.at(1));
+    final row = rowOf(tester, 382);
+    await tester.tap(tile(row, 'ep:2'));
     await tester.pump();
-    expect(find.text('下载选中的 2 条'), findsOneWidget);
-    expect(find.textContaining('已选 2 条'), findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey('mo-ver-download')));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.tap(tile(row, 'ep:4'));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(meta(tester), startsWith('已选 3 集 · '));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.tap(tile(row, 'ep:3'));
+    await tester.tap(tile(row, 'ep:6'));
+    await tester.tap(tile(row, 'ep:1'));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(meta(tester), startsWith('已选 4 集 · '));
+    expect(find.descendant(of: find.byKey(const ValueKey('mo-ver-pick-dl')), matching: find.text('下载 4 集')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('mo-ver-pick-dl')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('下载 2 条？'), findsNothing);
-    expect(dl.added, hasLength(2));
-    expect(find.byKey(ValueKey('mo-ver-st-${keys[0]}')), findsOneWidget);
-    expect(tester.widget<Text>(find.byKey(ValueKey('mo-ver-st-${keys[0]}'))).data, '下载里已有');
+    expect(dl.added, hasLength(4));
     await tester.pump(const Duration(seconds: 10));
+    await tester.tap(tile(row, 'ep:5'));
     await tester.pumpAndSettle();
+    expect(meta(tester), startsWith('第 5 集'));
+  });
 
+  testWidgets('下载器没在运行：两处「下载」都点不了，灰字换成那一句和「重试」；方块照样能选', (tester) async {
     dl.online = false;
-    await tester.tap(eps.at(2));
-    await tester.pump();
-    expect(find.byKey(const ValueKey('mo-ver-qbit-off')), findsOneWidget);
-    // 真连不上：「连不上 qBittorrent，无法添加」加「重试」（没在运行、没找到程序另有两种写法）。
+    await pump(tester, versions(), toaru);
+    final row = rowOf(tester, 382);
+    expect(tester.widget<MoButton>(find.byKey(ValueKey('mo-ver-dl-$row'))).onTap, isNull);
+    await tester.tap(tile(row, 'ep:5'));
+    await tester.pumpAndSettle();
     expect(find.text('下载器没有回应，无法添加'), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-ver-qbit-retry')), findsOneWidget);
-    expect(find.text('去下载页'), findsNothing);
-    expect(find.text('下载选中的 1 条'), findsOneWidget, reason: '勾选照常能用');
+    expect(tester.widget<MoButton>(find.byKey(const ValueKey('mo-ver-pick-dl'))).onTap, isNull);
+    dl.online = true;
+    dl.touch();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('mo-ver-qbit-off')), findsNothing);
+    expect(tester.widget<MoButton>(find.byKey(const ValueKey('mo-ver-pick-dl'))).onTap, isNotNull);
   });
 
-  testWidgets('添加失败：那几行黄字「添加失败」，还能再勾', (tester) async {
+  testWidgets('添加失败：提示几个没加上，那一块还是空框，能再点', (tester) async {
     await pump(tester, versions(), toaru);
-    final firstRow = find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-ver-dl-')).first;
-    await tester.tap(firstRow);
-    await tester.pumpAndSettle();
+    final row = rowOf(tester, 382);
     dl.failOn.add('https://');
-    final ep = find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-ver-ep-')).first;
-    final hash = '${(ep.evaluate().first.widget.key as ValueKey).value}'.substring('mo-ver-ep-'.length);
-    await tester.tap(ep);
+    await tester.tap(tile(row, 'ep:5'));
     await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('mo-ver-download')));
+    await tester.tap(find.byKey(const ValueKey('mo-ver-pick-dl')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(tester.widget<Text>(find.byKey(ValueKey('mo-ver-st-$hash'))).data, '添加失败');
     expect(find.text('1 个任务添加失败'), findsOneWidget);
-    expect(find.text('下载选中的 1 条'), findsOneWidget, reason: '加失败的还勾着，能再试');
+    expect(tester.widget<MoButton>(find.byKey(const ValueKey('mo-ver-pick-dl'))).onTap, isNotNull);
     await tester.pump(const Duration(days: 1, seconds: 5));
     await tester.pumpAndSettle();
   });
 
-  testWidgets('本机状态：媒体库已有；qBittorrent 里有同一个种子的那一行不能勾', (tester) async {
+  testWidgets('就是这一条在下：写「下载中 45%」，键是「查看」；文件没了的重新下，不再加一遍', (tester) async {
+    final v = versions();
+    await pump(tester, v, toaru);
+    final row = rowOf(tester, 382);
+    String hashOf(String ep) =>
+        tester.widgetList<MoSourceRowView>(find.byType(MoSourceRowView)).firstWhere((r) => r.row.key == row).row.tiles.firstWhere((t) => t.key == ep).release!.row.infoHash;
+    final h5 = hashOf('ep:5'), h6 = hashOf('ep:6');
+    dl.list = [
+      MoQbitTorrent.fromJson(h5, const {'name': 'x', 'tags': '', 'state': 'downloading', 'progress': 0.456}),
+      MoQbitTorrent.fromJson(h6, const {'name': 'x', 'tags': '', 'state': 'missingFiles', 'progress': 0, 'completion_on': 1700000000}),
+    ];
+    dl.touch();
+    await tester.pump();
+    await tester.tap(tile(row, 'ep:5'));
+    await tester.pump();
+    expect(meta(tester), endsWith('下载中 45%'));
+    expect(find.byKey(const ValueKey('mo-ver-pick-view')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mo-ver-pick-dl')), findsNothing);
+    await tester.tap(tile(row, 'ep:6'));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('mo-ver-pick-dl')));
+    await tester.pump();
+    expect(dl.started, [h6]);
+    expect(dl.added, isEmpty);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('方向键：没发的跳过去，下键到下一排的同一列；读屏和悬停写「第 5 集 可下」', (tester) async {
     await pump(tester, versions(), toaru);
-    final firstRow = find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-ver-dl-')).first;
-    await tester.tap(firstRow);
+    final first = rowOf(tester, 382);
+    await tester.tap(tile(first, 'ep:2'));
     await tester.pumpAndSettle();
-    final eps = find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-ver-ep-'));
-    final hashes = [for (final e in eps.evaluate().take(2)) '${(e.widget.key as ValueKey).value}'.substring('mo-ver-ep-'.length)];
-    // 收起再展开，重新读本机状态。
-    dl.list = [MoQbitTorrent.fromJson(hashes[1], const {'name': 'x', 'tags': ''})];
-    await tester.tap(firstRow);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pumpAndSettle();
-    await tester.tap(firstRow);
+    expect(meta(tester), startsWith('第 3 集'));
+    expect(tester.widget<MoEpTileButton>(tile(first, 'ep:3')).hint, '第 3 集 可下');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
-    expect(tester.widget<Text>(find.byKey(ValueKey('mo-ver-st-${hashes[1]}'))).data, '下载里已有');
-    await tester.tap(find.byKey(ValueKey('mo-ver-ep-${hashes[1]}')));
-    await tester.pump();
-    expect(find.text('下载选中的'), findsOneWidget, reason: '同一个种子不能勾');
-    await tester.tap(find.byKey(const ValueKey('mo-ver-pick-new')));
-    await tester.pump();
-    expect(find.text('下载选中的 1 条'), findsNothing);
+    final picked = find.ancestor(of: find.byKey(const ValueKey('mo-ver-pick')), matching: find.byType(MoSourceRowView));
+    expect(tester.widget<MoSourceRowView>(picked).row.key, isNot(first));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    expect(tester.widget<MoSourceRowView>(picked).row.key, first);
   });
 
   testWidgets('蜜柑上没有：给「搜索蜜柑计划」和「粘贴 RSS」；搜索对话框选一部「用这部」，记住对应，出「重新指定」', (tester) async {

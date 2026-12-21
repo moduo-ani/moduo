@@ -158,7 +158,8 @@ class MoLibraryPage extends StatefulWidget {
 
   /// 截图测试用（外框里建的这一页换不了参数）：换掉右栏的番剧详情页。
   @visibleForTesting
-  static Widget Function(BuildContext context, MoSeriesEntry? entry, int subjectId, VoidCallback? onShowFiles)? debugSeriesBuilder;
+  static Widget Function(BuildContext context, MoSeriesEntry? entry, int subjectId, void Function(String folder, {String? file}) onOpenFolder)?
+      debugSeriesBuilder;
 
   /// 截图测试用：文件夹页读一个目录里的视频的地方、指定番剧用的改正（截图集要画出「指定番剧」对话框）。
   @visibleForTesting
@@ -1041,6 +1042,7 @@ class MoLibraryPageState extends State<MoLibraryPage> {
       return MoFolderPage(
         key: ValueKey('mo-lib-folder-page-$key'),
         folderKey: key,
+        selectFile: r.file,
         index: _folders,
         seriesIndex: _index,
         clock: widget.clock,
@@ -1073,16 +1075,15 @@ class MoLibraryPageState extends State<MoLibraryPage> {
     if (id != null) {
       _noteOpened(id);
       final entry = _index.entryOf(id);
-      final showFiles = _folders.foldersOfSubject(id).isEmpty
-          ? null
-          : () {
-              _save((p) => p.setBool(filesKey, true));
-              _openFolder(_folders.foldersOfSubject(id).first.key);
-            };
+      void openFolder(String folder, {String? file}) {
+        _save((p) => p.setBool(filesKey, true));
+        _go(MoLibraryRoute(folders: true, folder: folder, file: file));
+      }
+
       final custom = widget.seriesBuilder;
       if (custom != null) return custom(context, entry, id);
       final debug = MoLibraryPage.debugSeriesBuilder;
-      if (debug != null) return debug(context, entry, id, showFiles);
+      if (debug != null) return debug(context, entry, id, openFolder);
       return MoSeriesPage(
         key: ValueKey('mo-lib-series-$id'),
         // 不在中栏列表里的番：先用点进来时带着的番名和海报（路由的 item），资料取到再换。
@@ -1091,12 +1092,11 @@ class MoLibraryPageState extends State<MoLibraryPage> {
             : (r.item ?? MoBgmCatalogItem(id: id, name: '', nameCn: '')),
         discover: widget.discover ?? MoDiscover.instance,
         posters: widget.posters ?? MoDiscoverPosters.instance,
-        onOpenSubscription: (sub) => MoNav.maybeOf(context)?.go(MoRoute.downloads(subscriptionId: sub)),
         onOpenDownloads: () => MoNav.maybeOf(context)?.go(const MoRoute.downloads()),
         sync: widget.sync,
         account: widget.account,
         clock: widget.clock,
-        onShowFiles: showFiles,
+        onOpenFolder: openFolder,
       );
     }
     // 概览和它「更多」进的整栏页面；最近入库页库是空的时候有自己的空状态。

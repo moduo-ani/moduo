@@ -4,6 +4,7 @@ import 'package:nipaplay/moduo/discover/sites/mo_release_site.dart';
 import 'package:nipaplay/moduo/discover/sites/mo_site_releases.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
+import 'package:nipaplay/moduo/media/mo_release_name.dart' show MoReleaseName;
 
 import 'package:nipaplay/moduo/subscribe/mo_feed_parser.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feeds.dart';
@@ -128,7 +129,11 @@ class MoRule {
   /// 自动下载。
   final bool auto;
   final DateTime? autoSince;
+
+  /// 累计上限，一部番一份：同一部番的几条订阅上写的是同一个数（见 `MoSubscriptions.limitOf`）。
   final int totalCap;
+
+  /// 这一条自动添加了几个任务；和上限比的是同一部番的几条加起来的。
   final int addedCount;
   final String? pausedReason;
   final DateTime createdAt;
@@ -442,6 +447,9 @@ enum MoSkipReason {
   /// 媒体库里已经有这一集。
   inLibrary,
 
+  /// 追番记录里这一集看过了。
+  watched,
+
   /// qBittorrent 里已经有这个种子。
   inQbit,
 
@@ -457,7 +465,7 @@ enum MoSkipReason {
   /// 没有磁链也没有种子地址。
   noLink,
 
-  /// 同一个字幕组的这一集有几个版本，按版本偏好还分不出：这一集不下，等用户挑。
+  /// 以前同一集有几个版本、分不出时停下来等用户挑；现在下先出的，只有以前的记录里还有。
   needsPick,
 
   /// 自动下载：到的这条不合版本偏好，等合偏好的版本来（[MoRuleCheck.waitUntil]）。
@@ -469,16 +477,13 @@ enum MoSkipReason {
 
 /// 试运行里的一条：会加，或者跳过和原因。
 class MoRuleCheck {
-  const MoRuleCheck({required this.entry, this.skip, this.detail, this.versions = const [], this.waitUntil, this.firstOut});
+  const MoRuleCheck({required this.entry, this.skip, this.detail, this.waitUntil, this.firstOut});
   final MoFeedEntry entry;
   final MoSkipReason? skip;
 
   /// 不合规则时具体是哪一项（`group` / `resolution` / `subtitle` / `codec` / `bitDepth` / `script` /
   /// `pack` / `mustContain:词` / `mustNot:词` / `batch` / `noEpisode`）。
   final String? detail;
-
-  /// 「需要你挑」时这一集有哪几个版本（同一个字幕组里，发布时间从早到晚）。
-  final List<MoVersionSig> versions;
 
   /// 「在等偏好版本」时等到什么时候。
   final DateTime? waitUntil;
@@ -494,13 +499,13 @@ class MoRuleCheck {
   bool get isBatch => skip == MoSkipReason.notMatching && detail == 'batch';
 }
 
-/// 媒体库里这部番已有的集（比章节）。
+/// 媒体库里这部番已有的集（比章节），和追番记录里看过的集。
 ///
 /// 订阅源里的集号先用条目的章节缓存换成章节（等于 `ep` 的那一章，没有再找等于 `sort` 的），再和库里
 /// 文件对上的章节（`files.episode_id`）比；这样「第二季接着编号的 - 25」和「从 1 编号的 - 01」能对上。
 /// 没有章节缓存、库里文件没有章节、或者集号对不上任何一章时，退回原来的数字比较。显示照旧写文件里的数。
 class MoLibraryEpisodes {
-  const MoLibraryEpisodes({this.numbers = const {}, this.episodeIds = const {}, this.chapters});
+  const MoLibraryEpisodes({this.numbers = const {}, this.episodeIds = const {}, this.chapters, this.watchedIds = const {}, this.peers});
 
   /// 库里文件名里的集号。
   final Set<double> numbers;
@@ -509,9 +514,23 @@ class MoLibraryEpisodes {
   final Set<int> episodeIds;
   final List<MoBgmEpisode>? chapters;
 
+  /// 看过的章节 id。
+  final Set<int> watchedIds;
+
+  /// 另一台摩多上有的。和这台的分开比：一边的文件没对上章节时，不影响另一边。
+  final MoLibraryEpisodes? peers;
+
   static const empty = MoLibraryEpisodes();
 
-  bool has(double n) {
+  /// 这一集看过没有。没有章节缓存、集号对不上任何一章时当没看过：第二季接着编号的番不能拿数字直接比。
+  bool watched(double n) {
+    final ch = chapters;
+    return ch != null && watchedIds.isNotEmpty && watchedIds.contains(moChapterOf(ch, n));
+  }
+
+  bool has(double n) => _has(n) || (peers?.has(n) ?? false);
+
+  bool _has(double n) {
     final ch = chapters;
     if (ch != null && episodeIds.isNotEmpty) {
       final id = moChapterOf(ch, n);
@@ -547,11 +566,36 @@ MoSiteRelease moSiteReleaseOfEntry(MoFeedEntry e) =>
 /// 作品名归一（比对别名用）。
 String moNormalizeWork(String s) => s.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
 
+/// 订阅源里属于这条规则那部番的条目（不看字幕组和规格）。
+///
+/// 按订阅源认的：订阅源里的条目都算（订阅源本身就是这部番 × 这个字幕组，标题里的作品名常常不一致）。
+/// 按番剧认的（别的资源站）：和番剧页版本表同一套筛选。
+List<MoFeedEntry> moRelevantEntries(MoRule rule, List<MoFeedEntry> entries, List<MoBgmEpisode>? chapters) {
+  if (rule.feedScoped) return [...entries];
+  if (rule.subjectScoped) {
+    final subject = moSubjectNamesOfRule(rule, chapters);
+    return [for (final e in entries) if (subject.matches(moSiteReleaseOfEntry(e))) e];
+  }
+  final aliases = {for (final a in rule.aliases) moNormalizeWork(a)};
+  return [for (final e in entries) if (e.titleKeys.any(aliases.contains)) e];
+}
+
+/// 条目是不是规则要的字幕组发的；规则没选组时都算。
+bool moRuleGroupMatches(MoRule rule, MoReleaseName r) {
+  if (rule.groups.isEmpty) return true;
+  if (rule.subjectScoped) {
+    // 组名从标题认：`[喵萌奶茶屋&LoliHouse]` 和规则里的「喵萌奶茶屋&LoliHouse」一样（繁简、大小写、标点不算）。
+    final mine = moSiteNorm(r.groups.join('&'));
+    return mine.isNotEmpty && rule.groups.any((w) => moSiteNorm(w) == mine);
+  }
+  return rule.feedScoped || r.groups.any((g) => rule.groups.any((w) => moNormalizeWork(w) == moNormalizeWork(g)));
+}
+
 /// 用规则检查订阅源里的条目（试运行）。只看作品名在 [MoRule.aliases] 里的条目，别的作品不列。
 ///
 /// 顺序：不合规则 → 没有链接 → qBittorrent 里已有这个种子 → 摩多加过这一条 → 媒体库已有这一集
-/// → 同一集已有别的版本（qBittorrent 里同条目同一集、摩多加过同一集，或这一批里更早发布的）。
-/// 同一集只留最早发布的那一条（先到先下）；后来的写「同一集已有别的版本」，是 v2 的写「v2」。都还没下、
+/// → 同一集已有别的版本（qBittorrent 里同条目同一集、摩多加过同一集，或这一批里更早发布的）→ 这一集看过了。
+/// 同一集只留一条：有合版本偏好的就在里面挑，再挑最早发布的（先到先下）；别的写「同一集已有别的版本」，是 v2 的写「v2」。都还没下、
 /// 同一个版本又出了修正版的，直接要修正版号最高的那条。
 /// 集号用文件里的数。结果按集号从大到小、同一集按发布时间从新到旧排。
 List<MoRuleCheck> moEvaluateRule(
@@ -567,18 +611,7 @@ List<MoRuleCheck> moEvaluateRule(
   DateTime? autoNow,
   Duration preferWait = const Duration(hours: 2),
 }) {
-  final aliases = {for (final a in rule.aliases) moNormalizeWork(a)};
-  // 按订阅源认的规则：订阅源里的条目都算（订阅源本身就是这部番 × 这个字幕组，标题里的作品名常常不一致）。
-  // 按番剧认的（别的资源站）：和番剧页版本表同一套筛选。
-  final subject = rule.subjectScoped ? moSubjectNamesOfRule(rule, library?.chapters) : null;
-  final relevant = rule.feedScoped
-      ? [...entries]
-      : subject != null
-          ? [for (final e in entries) if (subject.matches(moSiteReleaseOfEntry(e))) e]
-          : [
-              for (final e in entries)
-                if (e.titleKeys.any(aliases.contains)) e,
-            ];
+  final relevant = moRelevantEntries(rule, entries, library?.chapters);
   bool inLibrary(double ep) => library?.has(ep) ?? libraryEpisodes.contains(ep);
   final out = <MoRuleCheck>[];
   final candidates = <MoFeedEntry>[];
@@ -634,44 +667,24 @@ List<MoRuleCheck> moEvaluateRule(
       }
       continue;
     }
-    // 同一个字幕组里有合版本偏好的，就只在合偏好的里挑；一个都没有才看全部（偏好只在同一集
-    // 有几个版本时用来挑）。按偏好还分不出：这个组的这一集不下，等用户挑；换下一个分得出的组先到先下
-    // （旧项目的「有歧义就停」）。
+    if (library?.watched(ep) ?? false) {
+      out.addAll([for (final e in list) MoRuleCheck(entry: e, skip: MoSkipReason.watched)]);
+      continue;
+    }
+    // 先出的那个字幕组里有合版本偏好的，就只在合偏好的里挑；一个都没有才看全部（偏好只在同一集
+    // 有几个版本时用来挑）。还有几个的，要先出的那个。
     final prefs = rule.versionPrefs;
     bool preferred(MoFeedEntry e) => prefs.isEmpty || prefs.conflict(MoVersionSig.of(e.release)) == null;
-    final byGroup = <String, List<MoFeedEntry>>{};
-    for (final e in list) {
-      (byGroup[_groupKey(e)] ??= []).add(e);
-    }
-    final ambiguous = <String, List<MoVersionSig>>{};
-    MoFeedEntry? chosen;
-    DateTime? firstOut;
-    for (final MapEntry(key: g, value: all) in byGroup.entries) {
-      final good = [for (final e in all) if (preferred(e)) e];
-      final items = good.isNotEmpty ? good : all;
-      final sigs = <String, MoVersionSig>{};
-      for (final e in items) {
-        final s = MoVersionSig.of(e.release);
-        sigs.putIfAbsent(s.key, () => s);
-      }
-      final list = sigs.values.toList();
-      final split = [
-        for (var i = 0; i < list.length; i++)
-          for (var j = i + 1; j < list.length; j++)
-            if (list[i].conflicts(list[j])) true,
-      ].isNotEmpty;
-      if (split) {
-        ambiguous[g] = list;
-        continue;
-      }
-      chosen = _latestRevision(items);
-      firstOut = items.first.item.published;
-      break;
-    }
+    final group = _groupKey(list.first);
+    final all = [for (final e in list) if (_groupKey(e) == group) e];
+    final good = [for (final e in all) if (preferred(e)) e];
+    final items = good.isNotEmpty ? good : all;
+    final chosen = _latestRevision(items);
+    final firstOut = items.first.item.published;
     // 自动下载：挑中的不合偏好（这一集还没有合偏好的版本），从这一集第一条发布起先等一段时间；合偏好的
     // 一到就下，不等。手动和试运行不等（[autoNow] 为 null）。
     DateTime? waitUntil;
-    if (autoNow != null && chosen != null && !preferred(chosen)) {
+    if (autoNow != null && !preferred(chosen)) {
       DateTime? first;
       for (final e in list) {
         final p = e.item.published;
@@ -682,13 +695,10 @@ List<MoRuleCheck> moEvaluateRule(
     }
     for (final e in list) {
       final isV2 = (e.release.version ?? 1) >= 2;
-      final versions = ambiguous[_groupKey(e)];
       if (identical(e, chosen) && waitUntil != null) {
         out.add(MoRuleCheck(entry: e, skip: MoSkipReason.waitingPreferred, waitUntil: waitUntil, firstOut: firstOut));
       } else if (identical(e, chosen)) {
         out.add(MoRuleCheck(entry: e, firstOut: firstOut));
-      } else if (chosen == null && versions != null) {
-        out.add(MoRuleCheck(entry: e, skip: MoSkipReason.needsPick, versions: versions));
       } else {
         out.add(MoRuleCheck(entry: e, skip: isV2 ? MoSkipReason.v2 : MoSkipReason.otherVersion));
       }
@@ -721,15 +731,7 @@ MoFeedEntry _latestRevision(List<MoFeedEntry> items) {
 String? _mismatch(MoRule rule, MoFeedEntry e) {
   final r = e.release;
   final title = e.item.title.toLowerCase();
-  if (rule.subjectScoped) {
-    // 组名从标题认：`[喵萌奶茶屋&LoliHouse]` 和规则里的「喵萌奶茶屋&LoliHouse」一样（繁简、大小写、标点不算）。
-    final mine = moSiteNorm(r.groups.join('&'));
-    if (rule.groups.isNotEmpty && (mine.isEmpty || !rule.groups.any((w) => moSiteNorm(w) == mine))) return 'group';
-  } else if (!rule.feedScoped &&
-      rule.groups.isNotEmpty &&
-      !r.groups.any((g) => rule.groups.any((w) => moNormalizeWork(w) == moNormalizeWork(g)))) {
-    return 'group';
-  }
+  if (!moRuleGroupMatches(rule, r)) return 'group';
   if (rule.resolutions.isNotEmpty &&
       (r.resolution == null || !rule.resolutions.any((w) => w.toLowerCase() == r.resolution!.toLowerCase()))) {
     return 'resolution';

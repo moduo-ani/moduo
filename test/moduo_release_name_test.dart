@@ -250,6 +250,12 @@ const _cases = <_Case>[
   _Case('[Group] Show - 1080 [1080p].mkv', title: 'Show', episode: null),
   _Case('[DBD-Raws][Show][01][1080P][BDRip][HEVC-10bit][FLAC].mkv',
       groups: ['DBD-Raws'], title: 'Show', episode: 1.0, source: 'BD'),
+  // 分类写在作品名前面的。
+  _Case('[GM-Team][国漫][星屑邮局 第2季][Stardust Post Office 2nd Season][2026][05][HEVC][GB][4K].mp4',
+      groups: ['GM-Team'], title: '星屑邮局 第2季', episode: 5.0, resolution: '2160p', videoCodec: 'HEVC'),
+  _Case('[晨星字幕组][國漫][星屑郵局][12 END][1080p].mp4', groups: ['晨星字幕组'], title: '星屑郵局', episode: 12.0),
+  _Case('[晨星字幕组][国漫之光][03][1080p].mp4', title: '国漫之光', episode: 3.0),
+  _Case('[晨星字幕组] 国漫 - 03 [1080p].mp4', title: '国漫', episode: 3.0),
   _Case('[Group] Show - 01 [1920x1080].mkv', title: 'Show', episode: 1.0, resolution: '1080p'),
   _Case('[Group] Show - 01 [4K].mkv', title: 'Show', episode: 1.0, resolution: '2160p'),
   _Case('[Group] Show [S01E05][1080p].mkv', title: 'Show', season: 1, episode: 5.0),

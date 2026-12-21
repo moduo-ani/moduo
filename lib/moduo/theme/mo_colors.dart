@@ -49,6 +49,10 @@ class MoColors extends ThemeExtension<MoColors> {
     required this.skeletonHighlight,
     required this.windowCloseHover,
     required this.windowCloseHoverFg,
+    required this.episodeHave,
+    required this.episodeSeen,
+    required this.episodeLoading,
+    required this.episodeGone,
   });
 
   // surface
@@ -102,6 +106,18 @@ class MoColors extends ThemeExtension<MoColors> {
   // window
   final Color windowCloseHover;
   final Color windowCloseHoverFg;
+  // episode（单集方块的填充，只有方块和「章节」那张表能用）
+  /// 有文件，没看的部分。
+  final Color episodeHave;
+
+  /// 有文件，看过的部分。
+  final Color episodeSeen;
+
+  /// 下好的部分。
+  final Color episodeLoading;
+
+  /// 没有文件，看过的部分。
+  final Color episodeGone;
 
   /// `color.dark`
   static const MoColors dark = MoColors(
@@ -144,6 +160,10 @@ class MoColors extends ThemeExtension<MoColors> {
     skeletonHighlight: Color.fromRGBO(255, 255, 255, 0.11),
     windowCloseHover: Color(0xFFC42B1C),
     windowCloseHoverFg: Color(0xFFFFFFFF),
+    episodeHave: Color(0xFF253D33),
+    episodeSeen: Color(0xFF2A7A4E),
+    episodeLoading: Color(0xFF176F78),
+    episodeGone: Color.fromRGBO(255, 255, 255, 0.14),
   );
 
   /// `color.light`
@@ -187,6 +207,10 @@ class MoColors extends ThemeExtension<MoColors> {
     skeletonHighlight: Color.fromRGBO(16, 24, 26, 0.10),
     windowCloseHover: Color(0xFFC42B1C),
     windowCloseHoverFg: Color(0xFFFFFFFF),
+    episodeHave: Color(0xFFE1F3E9),
+    episodeSeen: Color(0xFF46AC74),
+    episodeLoading: Color(0xFF8ED9D6),
+    episodeGone: Color.fromRGBO(16, 24, 26, 0.12),
   );
 
   static MoColors of(Brightness brightness) =>
@@ -233,6 +257,10 @@ class MoColors extends ThemeExtension<MoColors> {
         'skeleton.highlight': skeletonHighlight,
         'window.closeHover': windowCloseHover,
         'window.closeHoverFg': windowCloseHoverFg,
+        'episode.have': episodeHave,
+        'episode.seen': episodeSeen,
+        'episode.loading': episodeLoading,
+        'episode.gone': episodeGone,
       };
 
   @override
@@ -276,6 +304,10 @@ class MoColors extends ThemeExtension<MoColors> {
     Color? skeletonHighlight,
     Color? windowCloseHover,
     Color? windowCloseHoverFg,
+    Color? episodeHave,
+    Color? episodeSeen,
+    Color? episodeLoading,
+    Color? episodeGone,
   }) {
     return MoColors(
       surfaceFrame: surfaceFrame ?? this.surfaceFrame,
@@ -317,6 +349,10 @@ class MoColors extends ThemeExtension<MoColors> {
       skeletonHighlight: skeletonHighlight ?? this.skeletonHighlight,
       windowCloseHover: windowCloseHover ?? this.windowCloseHover,
       windowCloseHoverFg: windowCloseHoverFg ?? this.windowCloseHoverFg,
+      episodeHave: episodeHave ?? this.episodeHave,
+      episodeSeen: episodeSeen ?? this.episodeSeen,
+      episodeLoading: episodeLoading ?? this.episodeLoading,
+      episodeGone: episodeGone ?? this.episodeGone,
     );
   }
 
@@ -364,6 +400,10 @@ class MoColors extends ThemeExtension<MoColors> {
       skeletonHighlight: l(skeletonHighlight, other.skeletonHighlight),
       windowCloseHover: l(windowCloseHover, other.windowCloseHover),
       windowCloseHoverFg: l(windowCloseHoverFg, other.windowCloseHoverFg),
+      episodeHave: l(episodeHave, other.episodeHave),
+      episodeSeen: l(episodeSeen, other.episodeSeen),
+      episodeLoading: l(episodeLoading, other.episodeLoading),
+      episodeGone: l(episodeGone, other.episodeGone),
     );
   }
 }

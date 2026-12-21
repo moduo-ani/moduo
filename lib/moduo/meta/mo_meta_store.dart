@@ -7,6 +7,7 @@ import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 import 'package:nipaplay/utils/storage_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:nipaplay/moduo/platform/mo_sqlite.dart';
+import 'package:nipaplay/moduo/series/mo_episode_state.dart' show MoChapterEnds;
 import 'package:sqflite/sqflite.dart';
 
 /// 番剧资料存本机：`moduo_meta.db`。
@@ -337,6 +338,32 @@ class MoMetaStore {
       checkedAt: DateTime.fromMillisecondsSinceEpoch(s['checked_at']! as int),
       changeVersion: s['change_version'] as int?,
     );
+  }
+
+  /// 每部番存着的本篇有几集、最后一集哪天放送（没写日期时是空串）；没存章节的不在里面。
+  Future<Map<int, MoChapterEnds>> chapterEnds(Iterable<int> ids) async {
+    final list = ids.toSet().toList();
+    final out = <int, MoChapterEnds>{};
+    for (var i = 0; i < list.length; i += 500) {
+      final chunk = list.sublist(i, i + 500 > list.length ? list.length : i + 500);
+      final where = 'WHERE type = 0 AND subject_id IN (${List.filled(chunk.length, '?').join(',')}) GROUP BY subject_id';
+      const day = "CASE WHEN airdate GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' THEN airdate END";
+      final days = {
+        for (final r in await db.rawQuery('SELECT subject_id, MAX($day) AS d FROM episodes $where', chunk))
+          r['subject_id']! as int: DateTime.tryParse((r['d'] as String?) ?? ''),
+      };
+      // 只有一个 MAX 时，SQLite 的 airdate 取的是最大的那一行。
+      for (final r in await db.rawQuery(
+          'SELECT subject_id, COUNT(*) AS n, MAX(COALESCE(ep, sort)) AS last, airdate FROM episodes $where', chunk)) {
+        final id = r['subject_id']! as int;
+        out[id] = (
+          count: (r['n']! as num).toInt(),
+          lastDated: days[id],
+          lastHasDate: DateTime.tryParse((r['airdate'] as String?) ?? '') != null,
+        );
+      }
+    }
+    return out;
   }
 
   static MoBgmEpisode _episode(Map<String, Object?> r) => MoBgmEpisode(

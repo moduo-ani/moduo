@@ -146,6 +146,7 @@ class MoSubjectFile {
     this.size = 0,
     this.episodeId,
     this.episodeNumber,
+    this.nameEpisode,
   });
   final MoSourceRef source;
   final String relPath;
@@ -158,6 +159,12 @@ class MoSubjectFile {
 
   /// 条目内的集数（对上了集的才有）。
   final double? episodeNumber;
+
+  /// 文件名里的集号，正片才有。
+  final double? nameEpisode;
+
+  /// 没对上章节时是第几集：章节里还没有的新一集、条目没有章节的番用它。
+  double? get looseNumber => episodeNumber ?? nameEpisode;
 }
 
 /// 作品组里文件的签名：文件集合没变就不重新识别（不重复查询）。
@@ -777,14 +784,22 @@ extension MoLibraryRecognitionStore on MoLibraryStore {
   }
 
   /// 认成这部番的全部文件（只读本地）。
-  Future<List<MoSubjectFile>> filesOfSubject(int subjectId) async {
-    final rows = await database.query('files',
-        columns: ['source_kind', 'source_id', 'rel_path', 'dir_path', 'name', 'locator', 'size', 'episode_id', 'episode_number'],
-        where: 'subject_id = ? AND $moPresentSql',
-        whereArgs: [subjectId]);
-    return [
-      for (final r in rows)
-        if (MoSourceKind.tryParse(r['source_kind']! as String) case final kind?)
+  Future<List<MoSubjectFile>> filesOfSubject(int subjectId) async => (await filesOfSubjects({subjectId}))[subjectId] ?? const [];
+
+  /// 同 [filesOfSubject]，几部番一次读出来（下载页按所有订阅的番一次取）。
+  Future<Map<int, List<MoSubjectFile>>> filesOfSubjects(Set<int> subjectIds) async {
+    final out = <int, List<MoSubjectFile>>{};
+    final ids = subjectIds.toList();
+    for (var i = 0; i < ids.length; i += 500) {
+      final chunk = ids.sublist(i, i + 500 > ids.length ? ids.length : i + 500);
+      final rows = await database.query('files',
+          columns: ['subject_id', 'source_kind', 'source_id', 'rel_path', 'dir_path', 'name', 'locator', 'size', 'episode_id', 'episode_number', 'parsed'],
+          where: 'subject_id IN (${List.filled(chunk.length, '?').join(',')}) AND $moPresentSql',
+          whereArgs: chunk);
+      for (final r in rows) {
+        final kind = MoSourceKind.tryParse(r['source_kind']! as String);
+        if (kind == null) continue;
+        (out[r['subject_id']! as int] ??= []).add(
           MoSubjectFile(
             source: MoSourceRef(kind, r['source_id']! as String),
             relPath: r['rel_path']! as String,
@@ -795,8 +810,18 @@ extension MoLibraryRecognitionStore on MoLibraryStore {
             size: (r['size'] as int?) ?? 0,
             episodeId: r['episode_id'] as int?,
             episodeNumber: (r['episode_number'] as num?)?.toDouble(),
+            // 对上了章节的不用再看文件名（几千个文件时省掉解析）。
+            nameEpisode: r['episode_id'] != null ? null : _nameEpisode(r['parsed'] as String?),
           ),
-    ];
+        );
+      }
+    }
+    return out;
+  }
+
+  static double? _nameEpisode(String? parsedJson) {
+    final f = moRecFileOf('', parsedJson);
+    return f.kind == 'episode' ? f.episode : null;
   }
 
   // ------------------------------------------------------------------
@@ -882,10 +907,11 @@ extension MoLibraryRecognitionStore on MoLibraryStore {
     return out;
   }
 
-  /// 媒体库里认成这个条目的文件，文件名里的集号（文件里的数）。订阅试运行判断
-  /// 「库里已有这一集」用，不联网。另一台摩多上的不算：订阅要下到这台电脑上。
-  Future<Set<double>> fileEpisodesOfSubject(int subjectId) async {
-    final rows = await database.query('files', columns: ['parsed'], where: 'subject_id = ? AND $moPresentSql AND $moOwnedHereSql', whereArgs: [subjectId]);
+  /// 媒体库里认成这个条目的文件，文件名里的集号（文件里的数），不联网。[peers]：看另一台摩多上的（订阅判断
+  /// 「要不要下」用：那台有就能播，暂时连不上也算）；默认看这台电脑自己的来源。
+  Future<Set<double>> fileEpisodesOfSubject(int subjectId, {bool peers = false}) async {
+    final rows = await database.query('files',
+        columns: ['parsed'], where: 'subject_id = ? AND $moPresentSql AND ${peers ? moOnPeerSql : moOwnedHereSql}', whereArgs: [subjectId]);
     final out = <double>{};
     for (final r in rows) {
       try {
@@ -905,11 +931,13 @@ extension MoLibraryRecognitionStore on MoLibraryStore {
     return {for (final r in rows) (r['subject_id']! as num).toInt(): ((r['n'] as num?) ?? 0).toInt()};
   }
 
-  /// 媒体库里认成这个条目的文件对上的 Bangumi 章节 id（识别时对集写的 `episode_id`）。订阅判断
-  /// 「库里已有这一集」比章节用，不联网。另一台摩多上的不算。
-  Future<Set<int>> fileEpisodeIdsOfSubject(int subjectId) async {
+  /// 媒体库里认成这个条目的文件对上的 Bangumi 章节 id（识别时对集写的 `episode_id`）。判断「库里已有这一集」
+  /// 比章节用，不联网。[peers] 同 [fileEpisodesOfSubject]。
+  Future<Set<int>> fileEpisodeIdsOfSubject(int subjectId, {bool peers = false}) async {
     final rows = await database.query('files',
-        columns: ['episode_id'], where: 'subject_id = ? AND episode_id IS NOT NULL AND $moPresentSql AND $moOwnedHereSql', whereArgs: [subjectId]);
+        columns: ['episode_id'],
+        where: 'subject_id = ? AND episode_id IS NOT NULL AND $moPresentSql AND ${peers ? moOnPeerSql : moOwnedHereSql}',
+        whereArgs: [subjectId]);
     return {for (final r in rows) r['episode_id']! as int};
   }
 

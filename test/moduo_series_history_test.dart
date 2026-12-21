@@ -3,7 +3,7 @@ import 'package:nipaplay/models/watch_history_model.dart';
 import 'package:nipaplay/moduo/library/mo_library_recognition_store.dart';
 import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/media/mo_media_display_name.dart';
-import 'package:nipaplay/moduo/series/mo_series_page.dart';
+import 'package:nipaplay/moduo/series/mo_series_history.dart';
 import 'package:nipaplay/moduo/shell/mo_mini_player.dart';
 
 MoSubjectFile _file(String path) => MoSubjectFile(

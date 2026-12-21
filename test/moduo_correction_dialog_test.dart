@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -11,6 +12,8 @@ import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/library/mo_recognizer.dart';
 import 'package:nipaplay/moduo/settings/mo_correction_dialog.dart';
 import 'package:nipaplay/utils/app_theme.dart';
+
+import 'moduo_dialog_fit.dart';
 
 const _subject = MoBgmSubject(id: 568244, name: '薬屋のひとりごと 第3期', nameCn: '药屋少女的呢喃 第三季', date: '2026-10-02', platform: 'TV', eps: 12);
 
@@ -267,5 +270,15 @@ void main() {
     await _pump(tester, MoPendingDialog(correction: c));
     expect(find.text('待确认'), findsNothing);
     expect(find.text('未识别'), findsOneWidget);
+  });
+
+  testWidgets('窗口矮：内容再多，下面一排键也点得中', variant: moFitVariant, (tester) async {
+    final c = _FakeCorrection();
+    await moCheckDialogFits(tester, (context) => unawaited(moShowCorrectionDialog(context, _target(), correction: c)), prepare: () async {
+      await _choose(tester, find.byKey(const ValueKey('mo-correction-mode')), '自定义');
+    });
+    c.pendingItems = [for (var i = 0; i < 20; i++) _target(dir: '连载中/第 $i 部')];
+    c.unmatchedItems = [for (var i = 0; i < 20; i++) _target(dir: '已完结/第 $i 部', state: MoRecState.unmatched)];
+    await moCheckDialogFits(tester, (context) => unawaited(moShowPendingDialog(context, correction: c)), cancel: MoCorrectionText.close);
   });
 }

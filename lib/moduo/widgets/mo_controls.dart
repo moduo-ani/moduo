@@ -24,10 +24,14 @@ class MoButton extends StatelessWidget {
     this.autofocus = false,
     this.trailingIcon,
     this.expand = false,
+    this.dot,
   });
 
   final String label;
   final VoidCallback? onTap;
+
+  /// 字前面的状态点，代替图标。
+  final Color? dot;
   final MoButtonKind kind;
 
   /// 占满给它的宽度，图标和字居中（下载页中栏的「添加下载」）。
@@ -117,6 +121,10 @@ class MoButton extends StatelessWidget {
                 children: [
                   if (icon != null) ...[
                     Icon(icon, size: MoSize.icon.sm, color: foreground),
+                    const SizedBox(width: MoSpace.s3),
+                  ],
+                  if (dot != null) ...[
+                    Container(width: 6, height: 6, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
                     const SizedBox(width: MoSpace.s3),
                   ],
                   Text(
@@ -455,6 +463,7 @@ class MoFilterChip extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.count,
+    this.note,
     this.trailingIcon,
     this.marked = false,
     this.width,
@@ -484,15 +493,19 @@ class MoFilterChip extends StatelessWidget {
   final VoidCallback? onTap;
   final int? count;
 
+  /// 跟在名字后面的小字，位置和样子同 [count]（「1–100 99%」的百分比）。
+  final String? note;
+
   @override
   Widget build(BuildContext context) {
     final c = context.mo;
     final disabled = onTap == null && !selected;
+    final small = note ?? (count == null ? null : '$count');
     return MoPressable(
       onTap: onTap,
       selected: selected,
       tooltip: tooltip,
-      semanticLabel: semanticLabel ?? (count == null ? label : '$label $count'),
+      semanticLabel: semanticLabel ?? (small == null ? label : '$label $small'),
       focusRadius: MoRadius.md,
       // 给了 [semanticLabel] 时只念它，片里的字不再拼进去。
       builder: (context, state) => ExcludeSemantics(
@@ -513,9 +526,9 @@ class MoFilterChip extends StatelessWidget {
               Text(label,
                   style: MoText.bodySm.copyWith(
                       color: selected ? (marked ? c.accentTextOnInverse : c.textInverse) : (marked ? c.accentText : c.textSecondary))),
-              if (count != null) ...[
+              if (small != null) ...[
                 const SizedBox(width: MoSpace.s3),
-                Text('$count',
+                Text(small,
                     style: MoText.num(MoText.caption).copyWith(color: selected ? c.textInverse.withValues(alpha: 0.7) : c.textTertiary)),
               ],
               if (trailingIcon != null) ...[

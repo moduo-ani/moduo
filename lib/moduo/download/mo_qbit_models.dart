@@ -21,13 +21,16 @@ enum MoQbitStatus {
   /// 下完停着。
   completed,
 
-  /// 出错、文件不见了。
+  /// 没下完，下载器报错（磁盘满了、写不进去、下到一半的文件不见了）。
   error,
+
+  /// 以前下完过，现在文件不见了（看完删掉、挪走）：不算出错。
+  filesGone,
 }
 
 /// qBittorrent 的原始状态名 → 摩多的状态。5.0 把 `pausedDL/UP` 改成了
-/// `stoppedDL/UP`，两种都认。
-MoQbitStatus moQbitStatusOf(String state, double progress) {
+/// `stoppedDL/UP`，两种都认。[completed]：以前下完过（[MoQbitTorrent.everCompleted]）。
+MoQbitStatus moQbitStatusOf(String state, double progress, {bool completed = false}) {
   switch (state) {
     case 'downloading':
     case 'forcedDL':
@@ -56,7 +59,7 @@ MoQbitStatus moQbitStatusOf(String state, double progress) {
       return MoQbitStatus.completed;
     case 'error':
     case 'missingFiles':
-      return MoQbitStatus.error;
+      return completed ? MoQbitStatus.filesGone : MoQbitStatus.error;
     default:
       return progress >= 1 ? MoQbitStatus.completed : MoQbitStatus.downloading;
   }
@@ -70,7 +73,6 @@ class MoQbitTorrent {
     required this.state,
     this.progress = 0,
     this.size = 0,
-    this.downloaded = 0,
     this.uploaded = 0,
     this.dlspeed = 0,
     this.upspeed = 0,
@@ -96,7 +98,6 @@ class MoQbitTorrent {
   final String state;
   final double progress;
   final int size;
-  final int downloaded;
 
   /// 已上传的字节（做种的贡献，保证做种原则里要给用户看）。
   final int uploaded;
@@ -135,8 +136,14 @@ class MoQbitTorrent {
   /// 还在找元数据（磁链刚加上）。
   bool get waitingMetadata => state == 'metaDL' || state == 'forcedMetaDL';
 
-  MoQbitStatus get status => moQbitStatusOf(state, progress);
+  MoQbitStatus get status => moQbitStatusOf(state, progress, completed: everCompleted);
   bool get finished => progress >= 1;
+
+  /// 已经有多少字节。下载器另外给的 `downloaded` 是从头到现在一共收了多少，重新下载过的会比文件还大。
+  int get have => (progress * size).round();
+
+  /// 下完过：看完成时间，不看现在的百分比。文件被删掉以后下载器把进度报成 0，完成时间还留着；没下完的是 -1。
+  bool get everCompleted => completionOn > 0 || finished;
   bool get etaKnown => eta > 0 && eta < 8640000;
 
   /// 摩多加的任务都带这个标签。
@@ -175,7 +182,6 @@ class MoQbitTorrent {
         state: (j['state'] as String?) ?? 'unknown',
         progress: _d(j['progress']),
         size: _i(j['size']),
-        downloaded: _i(j['downloaded']),
         uploaded: _i(j['uploaded']),
         dlspeed: _i(j['dlspeed']),
         upspeed: _i(j['upspeed']),

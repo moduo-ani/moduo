@@ -163,7 +163,12 @@ class MoFeedStore {
 
   /// v6：`follows` 扩成「我和这部番的关系」（追番状态、看到第几集、评分，每个字段带
   /// 更新时间和来源），加逐集观看状态 `episode_marks`、按同步对象分行的 `sync_state`、`kv`。
-  static const version = 6;
+  /// v7：站点订阅源上次拉到的条目 `feed_cache`。
+  /// v8：累计上限一部番一份。
+  static const version = 8;
+
+  /// `kv` 里记着累计上限已经从一条订阅一份合成一部番一份。
+  static const _capsMerged = 'caps_merged';
 
   static MoFeedStore? _instance;
   static Future<MoFeedStore>? _opening;
@@ -415,6 +420,27 @@ class MoFeedStore {
       await db.execute(
           "UPDATE follows SET collection = 3, collection_at = updated_at, collection_origin = 'migrated' WHERE deleted = 0 AND collection = 0");
     }
+    // 站点订阅源上次拉到的条目，一个订阅源一行（`items` 那张表是下载记录，不是这个）。丢了再拉一次就有。
+    if (oldVersion < 7 && newVersion >= 7) {
+      await db.execute('CREATE TABLE IF NOT EXISTS feed_cache(feed_id TEXT PRIMARY KEY, items TEXT NOT NULL, saved_at INTEGER NOT NULL)');
+    }
+    // 累计上限从一条订阅一份改成一部番一份：一部番订了几条的，上限加起来，每条上写同一个数；已添加的照旧各记各的，用的时候
+    // 加起来。到了自己那条的上限停下、合起来还没到的，从现在起接着下。
+    //
+    // 只做一次：旧版打开这个库会把版本号写回去，再升上来时上限已经是加好的了。
+    if (oldVersion < 8 && newVersion >= 8 && (await db.query('kv', where: 'key = ?', whereArgs: [_capsMerged])).isEmpty) {
+      await db.insert('kv', {'key': _capsMerged, 'value': '1'});
+      final shows = await db.rawQuery('SELECT f.subject_id AS subject, SUM(r.total_cap) AS cap, SUM(r.added_count) AS added FROM rules r '
+          'JOIN follows f ON f.id = r.follow_id WHERE r.deleted = 0 AND f.deleted = 0 AND f.subject_id IS NOT NULL '
+          'GROUP BY f.subject_id HAVING COUNT(*) > 1');
+      for (final s in shows) {
+        const mine = 'deleted = 0 AND follow_id IN (SELECT id FROM follows WHERE deleted = 0 AND subject_id = ?)';
+        await db.update('rules', {'total_cap': s['cap']}, where: mine, whereArgs: [s['subject']]);
+        if ((s['added']! as int) >= (s['cap']! as int)) continue;
+        await db.update('rules', {'auto': 1, 'auto_since': DateTime.now().millisecondsSinceEpoch, 'paused_reason': null},
+            where: "$mine AND auto = 0 AND paused_reason = 'cap'", whereArgs: [s['subject']]);
+      }
+    }
   }
 
   /// 写一条追番的基本字段（id、条目、名字、时间、删除标记）。已有的行只改这几列，不碰追番状态那些列
@@ -432,5 +458,21 @@ class MoFeedStore {
     return [for (final r in rows) MoFeed.fromRow(r)];
   }
 
-  Future<void> put(MoFeed f) => db.insert('feeds', f.toRow(), conflictAlgorithm: ConflictAlgorithm.replace);
+  /// 写一个订阅源；[items] 是这次拉到的条目（JSON），给了就一起换掉。两样一起写：只记下 ETag、条目没存成的话，下次对方说
+  /// 「没变」，新条目就看不到了。标成删除时存着的条目一起删。
+  Future<void> put(MoFeed f, {String? items}) => db.transaction((txn) async {
+        await txn.insert('feeds', f.toRow(), conflictAlgorithm: ConflictAlgorithm.replace);
+        if (f.deleted) {
+          await txn.delete('feed_cache', where: 'feed_id = ?', whereArgs: [f.id]);
+        } else if (items != null) {
+          await txn.insert('feed_cache', {'feed_id': f.id, 'items': items, 'saved_at': f.updatedAt.millisecondsSinceEpoch},
+              conflictAlgorithm: ConflictAlgorithm.replace);
+        }
+      });
+
+  /// 存着的条目：订阅源 id → JSON。先清掉订阅源已经不在的。
+  Future<Map<String, String>> cachedItems() async {
+    await db.delete('feed_cache', where: 'feed_id NOT IN (SELECT id FROM feeds WHERE deleted = 0)');
+    return {for (final r in await db.query('feed_cache')) r['feed_id']! as String: r['items']! as String};
+  }
 }

@@ -371,6 +371,45 @@ void main() {
       expect(c.coolingUntil, isNull);
     });
 
+    test('用户亲手重试：自己定的冷却不拦，离上一次失败至少 3 秒；再失败冷却不变长；自动的照旧等', () async {
+      final waits = <Duration>[];
+      final c = MoSiteClient(MoReleaseSite.acgrip, client: () => MockClient((r) async => reply(r)), host: () => 'acg.example.test', clock: () => now, delay: (d) async { waits.add(d); now = now.add(d); });
+      final good = reply;
+      reply = (_) => http.Response('busy', 503);
+      await expectLater(c.search('x'), throwsA(isA<MoSiteUnavailable>()));
+      expect(c.coolingUntil, now.add(const Duration(seconds: 30)));
+      var n = c.requestsSent;
+      await expectLater(c.search('x'), throwsA(isA<MoSiteUnavailable>()));
+      expect(c.requestsSent, n, reason: '没说是亲手点的，冷却里不发');
+
+      waits.clear();
+      c.retryByUser();
+      await expectLater(c.search('x'), throwsA(isA<MoSiteUnavailable>()));
+      expect(c.requestsSent, n + 1);
+      expect(waits, [const Duration(seconds: 3)], reason: '刚失败完就点，隔 3 秒再发');
+      expect(c.coolingUntil, now.add(const Duration(seconds: 30)), reason: '亲手点的失败了，冷却不翻倍');
+
+      now = now.add(const Duration(seconds: 10));
+      waits.clear();
+      reply = good;
+      c.retryByUser();
+      await c.search('x');
+      expect(waits, isEmpty, reason: '已经隔够了，马上发');
+      expect(c.coolingUntil, isNull);
+      c.retryByUser();
+      expect(c.coolingUntil, isNull, reason: '没在冷却，什么都不变');
+    });
+
+    test('对方说了等多久（503 带 Retry-After）：亲手重试也要等', () async {
+      final c = client(MoReleaseSite.dmhy);
+      reply = (_) => http.Response('', 503, headers: {'retry-after': '120'});
+      await expectLater(c.search('x'), throwsA(isA<MoSiteUnavailable>()));
+      c.retryByUser();
+      expect(c.coolingUntil, now.add(const Duration(seconds: 120)));
+      await expectLater(c.search('x'), throwsA(isA<MoSiteUnavailable>()));
+      expect(sent, hasLength(1));
+    });
+
     test('429 照 Retry-After 冷却', () async {
       final c = client(MoReleaseSite.dmhy);
       reply = (_) => http.Response('', 429, headers: {'retry-after': '120'});
@@ -427,6 +466,12 @@ void main() {
       await expectLater(gate.run(feed('site:dmhy'), () async => throw const MoFeedException(MoFeedErrorKind.timeout)),
           throwsA(isA<MoFeedException>()));
       expect(gate.blockedUntil(feed('site:dmhy')), isNotNull);
+      // 对方说了等多久：这个站别的请求也等那么久。
+      now = now.add(const Duration(hours: 1));
+      await expectLater(
+          gate.run(feed('site:dmhy'), () async => throw const MoFeedException(MoFeedErrorKind.http, status: 429, retryAfter: Duration(minutes: 20))),
+          throwsA(isA<MoFeedException>()));
+      expect(gate.blockedUntil(feed('site:dmhy')), now.add(const Duration(minutes: 20)));
     });
   });
 }

@@ -3,7 +3,7 @@ import 'package:nipaplay/moduo/media/mo_work_info.dart';
 
 /// 解析结果的版本。解析规则改了就加一，库里旧版本的行会按存着的名字重新解析
 /// （`MoLibraryStore.reparseStale`，不读来源）。
-const int moLibraryParserVersion = 3;
+const int moLibraryParserVersion = 4;
 
 /// 媒体库里一个文件解析出的字段（写进 `files` 表）。
 @immutable

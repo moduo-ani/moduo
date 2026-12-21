@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
@@ -10,6 +11,7 @@ import 'package:nipaplay/moduo/platform/mo_secret_store.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feed_client.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feed_parser.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feed_store.dart';
+import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
 /// 预览里的一条：订阅源条目加解析结果。
@@ -136,12 +138,12 @@ abstract class MoFeedSiteGate {
   Future<T> run<T>(MoFeed feed, Future<T> Function() fetch);
 }
 
-/// 一个订阅源在界面上的样子：数据库里那一行，加上这次运行里拉到的条目（只在内存）。
+/// 一个订阅源在界面上的样子：数据库里那一行，加上最近一次拉到的条目。
 class MoFeedView {
   const MoFeedView({required this.feed, this.items, this.fetching = false});
   final MoFeed feed;
 
-  /// 这次运行里最近一次成功拉到的条目；还没拉过时 null。拉取出错时留着上次的。
+  /// 最近一次成功拉到的条目；拉取出错时留着上次的。站点订阅源的重新打开摩多后还在，粘贴的要这次运行里拉过才有；没有时 null。
   final List<MoFeedItem>? items;
   final bool fetching;
 
@@ -171,6 +173,7 @@ class MoFeeds extends ChangeNotifier {
 
   final MoSecretStore? _secrets;
   final Future<MoFeedStore> Function() _store;
+  Future<MoFeedStore> store() => _store();
   final MoFeedClient client;
   final MoFeedParser parser;
   final DateTime Function() _clock;
@@ -218,6 +221,35 @@ class MoFeeds extends ChangeNotifier {
 
   final Map<String, List<MoFeedItem>> _items = {};
   final Set<String> _fetching = {};
+
+  /// 这次打开摩多以后去拉过的（不管成没成）。
+  final Set<String> _tried = {};
+  bool triedThisRun(String id) => _tried.contains(id);
+
+  /// 站点订阅源的条目存一份在本机，重新打开摩多时先用它，不用联网。每个订阅源只留最新的这么多条，拉到新的整份换掉；
+  /// 订阅源删了就一起删（取消订阅时，没有别的订阅在用的站点订阅源会跟着删）。
+  static const keptItems = 200;
+
+  static String? _encode(MoFeed feed, List<MoFeedItem> items) {
+    if (!feed.isSite) return null; // 粘贴的不存：条目里的地址可能带私人密钥。
+    var kept = items;
+    if (items.length > keptItems) {
+      final never = DateTime.fromMillisecondsSinceEpoch(0);
+      kept = ([...items]..sort((a, b) => (b.published ?? never).compareTo(a.published ?? never))).sublist(0, keptItems);
+    }
+    return jsonEncode([for (final i in kept) i.toJson()]);
+  }
+
+  /// 在后台 isolate 里解开。读不出来的当没有，下次拉到就换掉了。
+  static Future<Map<String, List<MoFeedItem>>> _decode(Map<String, String> stored) => Isolate.run(() {
+        final out = <String, List<MoFeedItem>>{};
+        for (final e in stored.entries) {
+          try {
+            out[e.key] = [for (final j in jsonDecode(e.value) as List) MoFeedItem.fromJson((j as Map).cast<String, Object?>())];
+          } catch (_) {}
+        }
+        return out;
+      });
   List<MoFeed> _feeds = const [];
   bool _loaded = false;
 
@@ -248,8 +280,53 @@ class MoFeeds extends ChangeNotifier {
       ..clear()
       ..addEntries([for (final f in await store.feeds(includeDeleted: true)) if (f.deleted) MapEntry(f.id, f)]);
     _feeds = await store.feeds();
+    _holds
+      ..clear()
+      ..addEntries([
+        for (final r in await store.db.query('kv', where: 'key LIKE ?', whereArgs: ['$_holdPrefix%']))
+          if (int.tryParse(r['value']! as String) case final ms?)
+            MapEntry((r['key']! as String).substring(_holdPrefix.length), DateTime.fromMillisecondsSinceEpoch(ms)),
+      ]);
+    final sites = {for (final f in _feeds) if (f.isSite) f.id};
+    final stored = await store.cachedItems()
+      ..removeWhere((id, _) => _items.containsKey(id) || !sites.contains(id));
+    if (stored.isNotEmpty) {
+      for (final e in (await _decode(stored)).entries) {
+        _items.putIfAbsent(e.key, () => e.value);
+      }
+    }
     _loaded = true;
     notifyListeners();
+  }
+
+  /// 对方要求等到什么时候（`Retry-After`）。同一个站的订阅源一起等；存进库里，重新打开摩多也照着等。只管自动拉，用户
+  /// 自己点的刷新不受影响。
+  final Map<String, DateTime> _holds = {};
+  static const _holdPrefix = 'feeds.hold:';
+  static String _holdKeyOf(MoFeed feed) => feed.isSite ? feed.origin : feed.host;
+
+  DateTime? serverHold(MoFeed feed) {
+    final until = _holds[_holdKeyOf(feed)], now = _clock();
+    // 最多等一天（见 [MoFeedClient.retryAfterOf]）；更久的是电脑的时间改过，不算。
+    if (until == null || !now.isBefore(until) || until.isAfter(now.add(const Duration(days: 1)))) return null;
+    return until;
+  }
+
+  Future<void> _noteHold(MoFeed feed, Duration? wait) async {
+    final key = _holdKeyOf(feed);
+    if (wait == null && !_holds.containsKey(key)) return;
+    final until = wait == null ? null : _clock().add(wait);
+    until == null ? _holds.remove(key) : _holds[key] = until;
+    try {
+      final db = (await _store()).db;
+      if (until == null) {
+        await db.delete('kv', where: 'key = ?', whereArgs: ['$_holdPrefix$key']);
+      } else {
+        await db.insert('kv', {'key': '$_holdPrefix$key', 'value': '${until.millisecondsSinceEpoch}'}, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    } catch (e) {
+      debugPrint('[MoFeeds] 对方要求的等待时间没记成：${e.runtimeType}');
+    }
   }
 
   /// 添加：先拉一次、确认是 RSS / Atom，成功了才保存（和下载器的「测试通过才保存」一样）。
@@ -286,6 +363,7 @@ class MoFeeds extends ChangeNotifier {
     await secrets.write(feed.secretKey, text);
     await (await _store()).put(feed);
     _items[id] = parsed.items;
+    _tried.add(id);
     _feeds = [..._feeds, feed];
     notifyListeners();
     return feed;
@@ -339,6 +417,7 @@ class MoFeeds extends ChangeNotifier {
       );
     } on MoFeedException catch (e) {
       debugPrint('[MoFeeds] 站点订阅源第一次拉取失败：${e.kind.name}${e.status == null ? '' : ' ${e.status}'}');
+      if (e.retryAfter != null) await _noteHold(draft, e.retryAfter);
       feed = MoFeed(
         id: id,
         host: target.host,
@@ -354,8 +433,9 @@ class MoFeeds extends ChangeNotifier {
       );
     }
     await secrets.write(feed.secretKey, uri.toString());
-    await (await _store()).put(feed);
+    await (await _store()).put(feed, items: items == null ? null : _encode(feed, items));
     if (items != null) _items[id] = items;
+    _tried.add(id);
     _feeds = [..._feeds, feed];
     notifyListeners();
     return feed;
@@ -384,7 +464,7 @@ class MoFeeds extends ChangeNotifier {
   }
 
   /// 手动刷新。出错时留着上次拉到的条目，记下失败原因和次数（自动下载的退避用）。没到最短间隔时
-  /// 什么都不做（这次运行里还没有条目时不受限制，不然重开以后要等）。已经在拉的等那一次。
+  /// 什么都不做（手上还没有条目时不受限制，不然重开以后要等）。已经在拉的等那一次。
   Future<void> refresh(String id) => _refreshing[id] ??= _refresh(id).whenComplete(() {
         _refreshing.remove(id);
       });
@@ -402,12 +482,14 @@ class MoFeeds extends ChangeNotifier {
     final stored = url == null ? null : MoFeedClient.parseUrl(url);
     final uri = stored == null || gate == null ? stored : await gate.resolve(feed, stored);
     _fetching.add(id);
+    _tried.add(id);
     notifyListeners();
     final now = _clock();
     MoFeed next;
+    String? saving;
     try {
       if (uri == null) throw const MoFeedException(MoFeedErrorKind.badUrl);
-      // 这次运行里还没有条目时不带条件请求，不然 304 了什么都看不到。
+      // 手上还没有条目时不带条件请求，不然 304 了什么都看不到。
       final have = _items.containsKey(id);
       Future<MoFeedFetch> go() => client.fetch(uri, etag: have ? feed.etag : null, lastModified: have ? feed.lastModified : null);
       final fetch = gate == null ? await go() : await gate.run(feed, go);
@@ -416,6 +498,7 @@ class MoFeeds extends ChangeNotifier {
       if (!fetch.notModified) {
         final parsed = await _parse(fetch.body);
         _items[id] = parsed.items;
+        saving = _encode(feed, parsed.items);
         count = parsed.items.length;
         if ((parsed.title ?? '').isNotEmpty) label = parsed.title!;
       }
@@ -430,7 +513,9 @@ class MoFeeds extends ChangeNotifier {
         itemCount: count,
         updatedAt: now,
       );
+      await _noteHold(feed, null);
     } on MoFeedException catch (e) {
+      if (e.retryAfter != null) await _noteHold(feed, e.retryAfter);
       debugPrint('[MoFeeds] 刷新订阅源 $id 失败：${e.kind.name}${e.status == null ? '' : ' ${e.status}'}');
       next = feed.copyWith(
         lastFetch: now,
@@ -442,7 +527,7 @@ class MoFeeds extends ChangeNotifier {
       _fetching.remove(id);
     }
     try {
-      await (await _store()).put(next);
+      await (await _store()).put(next, items: saving);
     } catch (e) {
       // 写订阅库失败（比如外部进程占着库超过 busy_timeout）：记日志；界面照样收起「拉取中」，下次刷新照常
       debugPrint('[MoFeeds] 订阅源 $id 的刷新结果没记成：${e.runtimeType}');
@@ -451,7 +536,7 @@ class MoFeeds extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 删除：数据库里打删除标记（同步用），凭据存储里的地址删掉，内存里的条目丢掉。
+  /// 删除：数据库里打删除标记（同步用），凭据存储里的地址删掉，条目丢掉。
   Future<void> remove(String id) async {
     final feed = _feeds.where((f) => f.id == id).firstOrNull;
     if (feed == null) return;
@@ -464,15 +549,8 @@ class MoFeeds extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 自动下载的定时拉取能不能拉这个订阅源（间隔和退避）。手动刷新不用。
-  bool canAutoFetch(MoFeed feed, {DateTime? now}) {
-    final t = now ?? _clock();
-    if (_blocked(feed, t) != null) return false;
-    final last = feed.lastFetch;
-    if (last == null) return true;
-    final wait = feed.failures > 0 ? MoFeedClient.backoff(feed.failures) : Duration(minutes: feed.intervalMinutes);
-    return !t.isBefore(last.add(wait));
-  }
+  /// 自动拉取现在能不能找这个站：站点在冷却、对方要求等的时候不能。隔多久拉一次另外看（`MoFeedSchedule`）。
+  bool canAutoFetch(MoFeed feed) => _blocked(feed, _clock()) == null && serverHold(feed) == null;
 
   /// 在后台 isolate 里解析（有的站一次给 500 条、两兆多）。
   Future<MoParsedFeed> _parse(String body) async {

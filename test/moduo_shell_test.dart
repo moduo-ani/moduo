@@ -158,7 +158,7 @@ void main() {
       expect(nav.canGoBack, isFalse);
       nav.go(const MoRoute.subject(a));
       nav.go(const MoRoute.subject(b));
-      nav.go(const MoRoute.downloads(subscriptionId: 's1'));
+      nav.go(const MoRoute.downloads(view: MoDlView.records));
       expect(applied, hasLength(3));
       nav.back();
       expect(nav.current, const MoRoute.subject(b));
@@ -408,6 +408,25 @@ void main() {
       expect((enters, leaves), (1, 1));
     });
 
+    testWidgets('从首页搜出来的番剧页开始放，返回还在这部番；浏览番剧里也一样', (tester) async {
+      await _setWindowSize(tester, const Size(1280, 800));
+      final controller = TabController(length: _pages.length, vsync: tester, initialIndex: _indexOf(AppPageIds.home));
+      addTearDown(controller.dispose);
+      await _pump(tester, controller, hasVideo: true);
+      final nav = _state(tester).nav;
+      const show = MoRoute.subject(MoBgmCatalogItem(id: 1, name: 'a', nameCn: '甲'), back: '搜索');
+      for (final from in <MoRoute>[show, const MoRoute.browse(), show]) {
+        nav.go(from);
+        await tester.pumpAndSettle();
+        controller.index = _indexOf(AppPageIds.video);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('mo-player-back')));
+        await tester.pumpAndSettle();
+        expect(nav.current, from);
+        expect(_state(tester).currentEntry, AppPageIds.discover);
+      }
+    });
+
     testWidgets('没有视频时别处切到视频页：视频页留在画布里（不是点圆进的空播放层）；圆形小窗是没有视频的样子', (tester) async {
       await _setWindowSize(tester, const Size(1280, 800));
       final controller = TabController(length: _pages.length, vsync: tester);
@@ -487,7 +506,7 @@ void main() {
       await _pump(tester, controller);
       final nav = MoNav.of(tester.element(find.text('page:${AppPageIds.home}')));
       expect(nav, same(_state(tester).nav));
-      nav.go(const MoRoute.downloads(subscriptionId: 'sub-1'));
+      nav.go(const MoRoute.downloads(view: MoDlView.records));
       await tester.pumpAndSettle();
       expect(controller.index, _indexOf(AppPageIds.torrent));
       nav.go(const MoRoute.downloads(addFeed: true));
@@ -495,7 +514,7 @@ void main() {
       expect(nav.current, const MoRoute.downloads(view: MoDlView.feeds), reason: '「添加订阅源」对话框不算一步历史，下载页换到订阅源');
       nav.back();
       await tester.pumpAndSettle();
-      expect(nav.current, const MoRoute.downloads(subscriptionId: 'sub-1'));
+      expect(nav.current, const MoRoute.downloads(view: MoDlView.records));
       nav.back();
       await tester.pumpAndSettle();
       expect(controller.index, _indexOf(AppPageIds.home));

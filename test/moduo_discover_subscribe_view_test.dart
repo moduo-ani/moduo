@@ -21,6 +21,7 @@ import 'package:nipaplay/moduo/subscribe/mo_feeds.dart';
 import 'package:nipaplay/moduo/subscribe/mo_release_version.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
+import 'package:nipaplay/moduo/subscribe/mo_subscriptions_view.dart' show MoCheckBox;
 import 'package:nipaplay/utils/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -34,9 +35,9 @@ class _Dl extends MoDownloads {
   @override
   List<MoQbitTorrent> get torrents => const [];
   @override
-  Future<Set<double>> libraryEpisodesOf(int subjectId) async => const {};
+  Future<Set<double>> libraryEpisodesOf(int subjectId, {bool peers = false}) async => const {};
   @override
-  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId) async => (ids: const <int>{}, chapters: null);
+  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId, {bool peers = false}) async => (ids: const <int>{}, chapters: null);
   @override
   Future<String> defaultSavePath() async => '/downloads/';
   @override
@@ -147,12 +148,9 @@ void main() {
   late _Feeds feeds;
   late _Subs subs;
   late MoDiscoverVersions v;
-  final opened = <String>[];
-
   // 要在测试体里建（假时间的 zone 里），不然蜜柑客户端的队列排在真 zone 里，界面测试里不会跑。
   void build() {
     SharedPreferences.setMockInitialValues({});
-    opened.clear();
     dl = _Dl();
     feeds = _Feeds();
     subs = _Subs(feeds, dl);
@@ -183,7 +181,7 @@ void main() {
         body: SingleChildScrollView(
           child: Padding(
             padding: const EdgeInsets.all(32),
-            child: MoDiscoverVersionsSection(subject: subject, versions: v, clock: () => now, onOpenSubscription: opened.add),
+            child: MoDiscoverVersionsSection(subject: subject, versions: v, clock: () => now, onOpenDownloads: () {}),
           ),
         ),
       ),
@@ -193,7 +191,7 @@ void main() {
 
   Finder subButtons() => find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-ver-sub-'));
 
-  testWidgets('每个版本行有「订阅」，合集行没有；点了弹确认框，番剧、字幕组、规格先填好，自动下载默认开', (tester) async {
+  testWidgets('每个版本行有「订阅」，合集行没有；点了打开订阅框，勾着那一行的组、规格先填好，自动下载默认开', (tester) async {
     build();
     MoAutoDownloader.instance.settings.enabled = false;
     await pump(tester);
@@ -202,29 +200,31 @@ void main() {
     await tester.tap(find.descendant(of: group, matching: subButtons()).first);
     await tester.pumpAndSettle();
     expect(find.text('订阅 某暗部的少女共栖'), findsOneWidget);
-    expect(find.byKey(const ValueKey('mo-sub-site')), findsOneWidget);
-    expect(find.descendant(of: find.byKey(const ValueKey('mo-sub-site')), matching: find.text('喵萌奶茶屋')), findsOneWidget);
-    expect(find.text('蜜柑计划 · 更新到第 6 集'), findsOneWidget);
-    // 没有「更换」、字幕组多选、订阅源勾选。
+    final row = find.byKey(const ValueKey('mo-sub-group-mikan:4061:382'));
+    expect(find.descendant(of: row, matching: find.text('喵萌奶茶屋')), findsOneWidget);
+    expect(find.descendant(of: row, matching: find.text('蜜柑计划 · 更新到第 6 集')), findsOneWidget);
+    bool ticked(Finder row) => tester.widget<MoCheckBox>(find.descendant(of: row, matching: find.byType(MoCheckBox))).value;
+    expect(ticked(row), isTrue);
+    expect(ticked(find.byKey(const ValueKey('mo-sub-group-mikan:4061:370'))), isFalse);
+    // 没有「更换」和订阅源勾选。
     expect(find.text('更换'), findsNothing);
-    expect(find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-sub-group-')), findsNothing);
-    expect(find.byKey(const ValueKey('mo-sub-note')), findsNothing, reason: '这部番还没有别的订阅');
     // 默认开着，说明带数字；总开关关着时出黄点。
     expect(find.text('自动下载之后的新集'), findsOneWidget);
-    expect(find.text('每 30 分钟检查，每轮最多 2 条，累计最多 30 条'), findsOneWidget);
+    expect(find.text('每轮最多 2 条，累计最多 30 条'), findsOneWidget);
     expect(find.text('自动下载已全部暂停，在「下载 → 订阅」恢复后生效'), findsOneWidget);
-    // 去掉勾：说明照写，没有黄点；再勾上。
+    // 去掉勾：说明照写，不说全部暂停；再勾上。
     await tester.tap(find.byKey(const ValueKey('mo-sub-auto')));
     await tester.pump();
-    expect(find.text('每 30 分钟检查，每轮最多 2 条，累计最多 30 条'), findsOneWidget);
+    expect(find.text('每轮最多 2 条，累计最多 30 条'), findsOneWidget);
     expect(find.text('自动下载已全部暂停，在「下载 → 订阅」恢复后生效'), findsNothing);
     await tester.tap(find.byKey(const ValueKey('mo-sub-auto')));
     await tester.pump();
-    // 「更多条件」：只有标题包含、排除。
+    // 「更多条件」：标题包含、排除、累计上限，没有订阅源。
     await tester.tap(find.byKey(const ValueKey('mo-sub-more-toggle')));
     await tester.pump();
     expect(find.byKey(const ValueKey('mo-sub-must')), findsOneWidget);
-    expect(find.byKey(const ValueKey('mo-sub-cap')), findsNothing);
+    expect(find.byKey(const ValueKey('mo-sub-cap')), findsOneWidget);
+    expect(find.text('订阅源'), findsNothing);
     await tester.enterText(find.byKey(const ValueKey('mo-sub-mustnot')), '合集');
     // 已出的几集照这个组的发布算，默认勾着；点了「订阅」才下。
     await tester.pump();
@@ -250,20 +250,37 @@ void main() {
     expect(find.byKey(const ValueKey('mo-ver-subscribed-382')), findsOneWidget);
     expect(find.descendant(of: group, matching: subButtons()), findsNothing);
     expect(find.descendant(of: find.byKey(const ValueKey('mo-ver-group-370')), matching: subButtons()), findsOneWidget);
+    // 没订的组只在第一排有「订阅」；点「已订阅」打开订阅框。
+    expect(find.descendant(of: find.byKey(const ValueKey('mo-ver-group-370')), matching: subButtons()), findsOneWidget);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('mo-ver-subscribed-382')));
-    expect(opened, [sub.id]);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('mo-sub-unsubscribe')), findsOneWidget);
+    expect(ticked(row), isTrue);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    // 另一个组的「订阅」：同一个框，多勾上它。
+    await tester.tap(find.descendant(of: find.byKey(const ValueKey('mo-ver-group-370')), matching: subButtons()));
+    await tester.pumpAndSettle();
+    expect((ticked(row), ticked(find.byKey(const ValueKey('mo-sub-group-mikan:4061:370')))), (true, true));
+    await tester.tap(find.byKey(const ValueKey('mo-sub-save')));
+    await tester.pumpAndSettle();
+    expect([for (final s in subs.list) s.rule.groups.single], hasLength(2));
+    expect(subs.list.last.rule.resolutions, ['1080p'], reason: '规格照已经定了的');
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
   });
 
-  testWidgets('这部番已有订阅（粘贴 RSS 订的）：框里最下面写「已有 1 条订阅，同一集只下载一份」，版本表里不另外标', (tester) async {
+  testWidgets('这部番已有粘贴 RSS 订的一条：「片源」里认不出是同一个组，照样能订；框里那一条也在', (tester) async {
     build();
     await subs.create(title: '某暗部的少女共栖', subjectId: 537738, feedIds: const ['pasted'], aliases: const ['x'], groups: const ['喵萌奶茶屋']);
     await pump(tester);
     expect(find.byKey(const ValueKey('mo-ver-subscribed-382')), findsNothing);
     await tester.tap(find.descendant(of: find.byKey(const ValueKey('mo-ver-group-370')), matching: subButtons()).first);
     await tester.pumpAndSettle();
-    expect(find.text('这部番已有 1 条订阅，同一集只下载一份'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mo-sub-group-feed:r0:喵萌奶茶屋')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mo-sub-group-mikan:4061:382')), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(subs.list, hasLength(1));

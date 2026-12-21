@@ -24,10 +24,12 @@ sealed class MoRoute {
       bool remote,
       bool folders,
       String? folder,
+      String? file,
       MoLibView? view,
       MoBgmCatalogItem? item,
       MoPeopleRef? people}) = MoLibraryRoute;
-  const factory MoRoute.downloads({MoDlView view, String? subscriptionId, bool addFeed}) = MoDownloadsRoute;
+  const factory MoRoute.downloads(
+      {MoDlView view, bool addFeed, int? subjectId, String subjectName, String? task}) = MoDownloadsRoute;
   const factory MoRoute.settings({String? pageId}) = MoSettingsRoute;
   const factory MoRoute.account() = MoAccountRoute;
   const factory MoRoute.page(String pageId) = MoPageRoute;
@@ -183,7 +185,16 @@ class MoSubjectRoute extends MoRoute {
 
 class MoLibraryRoute extends MoRoute {
   const MoLibraryRoute(
-      {this.subjectId, this.unrecognized = false, this.remote = false, this.folders = false, this.folder, this.view, this.item, this.group, this.people});
+      {this.subjectId,
+      this.unrecognized = false,
+      this.remote = false,
+      this.folders = false,
+      this.folder,
+      this.file,
+      this.view,
+      this.item,
+      this.group,
+      this.people});
 
   /// 右栏是人物页或角色页（从右栏的番剧页点进来的）；中栏一行都不高亮。
   final MoPeopleRef? people;
@@ -202,6 +213,9 @@ class MoLibraryRoute extends MoRoute {
 
   /// 文件夹看法里打开的作品文件夹（`moFolderKey`：`kind|id|groupDir`）。
   final String? folder;
+
+  /// 打开 [folder] 以后选中的那个文件（相对来源的路径），滚到看得见；番剧页的「来源目录」用。
+  final String? file;
 
   /// 中栏是文件夹看法：[folders]、打开了文件夹，或者「未识别的文件」（文件夹看法加「只看有未识别文件的」）。
   bool get folderView => folders || folder != null || unrecognized;
@@ -227,14 +241,15 @@ class MoLibraryRoute extends MoRoute {
       other.remote == remote &&
       other.folders == folders &&
       other.folder == folder &&
+      other.file == file &&
       other.view == view &&
       other.group == group &&
       other.people == people;
   @override
-  int get hashCode => Object.hash(entry, subjectId, unrecognized, remote, folders, folder, view, group, people);
+  int get hashCode => Object.hash(entry, subjectId, unrecognized, remote, folders, folder, file, view, group, people);
   @override
   String toString() =>
-      'MoRoute.library(subjectId: $subjectId, unrecognized: $unrecognized, remote: $remote, folders: $folders, folder: $folder${view == null ? '' : ', view: ${view!.name}'}${group == null ? '' : ', group: $group'}${people == null ? '' : ', people: $people'})';
+      'MoRoute.library(subjectId: $subjectId, unrecognized: $unrecognized, remote: $remote, folders: $folders, folder: $folder${file == null ? '' : ', file'}${view == null ? '' : ', view: ${view!.name}'}${group == null ? '' : ', group: $group'}${people == null ? '' : ', people: $people'})';
 }
 
 /// 番剧详情页的页签：剧集、片源、角色（有角色资料才有）；窗口窄时有关联的番多一个「关联」。
@@ -247,25 +262,40 @@ enum MoLibView { airing, recent }
 enum MoDlView { all, downloading, seeding, error, subscriptions, feeds, records }
 
 class MoDownloadsRoute extends MoRoute {
-  const MoDownloadsRoute({this.view = MoDlView.all, this.subscriptionId, this.addFeed = false});
+  const MoDownloadsRoute(
+      {this.view = MoDlView.all, this.addFeed = false, this.subjectId, this.subjectName = '', this.task, this.undecided = false});
 
-  /// 右栏显示的那一项；有 [subscriptionId] 时是那条订阅。
+  /// 右栏显示的那一项。
   final MoDlView view;
-
-  /// 打开的那条订阅；空串是「全部订阅」。
-  final String? subscriptionId;
 
   /// 打开「添加订阅源」（番剧页版本表的「没有找到想要的版本」）。
   final bool addFeed;
+
+  /// 任务只列这部番的（番剧页的「下载任务」「查看」）。
+  final int? subjectId;
+
+  /// [subjectId] 那部番的番名，写在筛选片上；不参与比较。
+  final String subjectName;
+
+  /// 打开这个任务的详情，滚到看得见。
+  final String? task;
+
+  /// 还没读出有没有订阅，先停在「全部订阅」；读完一条都没有时换到「全部任务」。不参与比较。
+  final bool undecided;
   @override
   String get entry => AppPageIds.torrent;
   @override
   bool operator ==(Object other) =>
-      other is MoDownloadsRoute && other.view == view && other.subscriptionId == subscriptionId && other.addFeed == addFeed;
+      other is MoDownloadsRoute &&
+      other.view == view &&
+      other.addFeed == addFeed &&
+      other.subjectId == subjectId &&
+      other.task == task;
   @override
-  int get hashCode => Object.hash(entry, view, subscriptionId, addFeed);
+  int get hashCode => Object.hash(entry, view, addFeed, subjectId, task);
   @override
-  String toString() => 'MoRoute.downloads(view: ${view.name}, subscriptionId: $subscriptionId, addFeed: $addFeed)';
+  String toString() =>
+      'MoRoute.downloads(view: ${view.name}, addFeed: $addFeed${subjectId == null ? '' : ', subjectId: $subjectId'}${task == null ? '' : ', task: $task'})';
 }
 
 class MoSettingsRoute extends MoRoute {
@@ -390,7 +420,7 @@ class MoNav extends ChangeNotifier {
   }
 }
 
-/// 把外框的 [MoNav] 传给页面：`MoNav.of(context).go(MoRoute.downloads(subscriptionId: …))`。
+/// 把外框的 [MoNav] 传给页面：`MoNav.of(context).go(MoRoute.downloads(view: …))`。
 class MoNavScope extends InheritedNotifier<MoNav> {
   const MoNavScope({super.key, required MoNav nav, required super.child}) : super(notifier: nav);
 }

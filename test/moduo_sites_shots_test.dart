@@ -70,9 +70,9 @@ class _Dl extends MoDownloads {
   @override
   List<MoQbitTorrent> get torrents => const [];
   @override
-  Future<Set<double>> libraryEpisodesOf(int subjectId) async => const {};
+  Future<Set<double>> libraryEpisodesOf(int subjectId, {bool peers = false}) async => const {};
   @override
-  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId) async => (ids: const <int>{}, chapters: null);
+  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId, {bool peers = false}) async => (ids: const <int>{}, chapters: null);
 }
 
 class _Subs extends MoSubscriptions {

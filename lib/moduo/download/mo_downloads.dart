@@ -154,6 +154,10 @@ class MoDownloads extends ChangeNotifier {
   static const activeLocalInterval = Duration(seconds: 10);
   static const retryInterval = Duration(seconds: 10);
 
+  /// 刚加的、刚点了重新下载的还没在下载器里看到时，隔这么久再问；过了 [awaitGiveUp] 不等了（没加成、哈希对不上）。
+  static const awaitInterval = Duration(seconds: 1);
+  static const awaitGiveUp = Duration(minutes: 2);
+
   /// 设置 → 连接开着时（看「连入状态」）多久同步一次、多久读一次下载器的日志。
   static const watchInterval = Duration(seconds: 5);
   static const logInterval = Duration(seconds: 30);
@@ -505,7 +509,36 @@ class MoDownloads extends ChangeNotifier {
     }
   }
 
-  bool get _needsBackground => _sync.torrents.any((t) => t.addedByModuo && !t.finished);
+  /// 还有谁开着要看进度的页面（番剧页上有正在下的集）：和下载页开着时一样勤地问。[who] 离开时传 false。
+  void watch(Object who, bool on) {
+    if (on ? !_watchers.add(who) : !_watchers.remove(who)) return;
+    if (_visible || _client == null) return;
+    if (on && _watchers.length == 1) unawaited(_refreshNow());
+    _schedule();
+  }
+
+  final Set<Object> _watchers = {};
+  bool get _shown => _visible || _watchers.isNotEmpty;
+
+  /// 交给下载器了、还没看到它动起来的任务 → 什么时候交的。下载器答应了以后过一会儿才登记上，只马上问一次常常没有，
+  /// 又没有别的在下的话，就一直不知道有这个任务：番剧页不变，下完也不入库。
+  final Map<String, DateTime> _awaiting = {};
+
+  void _await(String hash) => _awaiting[hash.toLowerCase()] = _clock();
+
+  void _settleAwaiting() {
+    if (_awaiting.isEmpty) return;
+    for (final t in _sync.torrents) {
+      if (t.status != MoQbitStatus.filesGone) _awaiting.remove(t.hash.toLowerCase());
+    }
+    final now = _clock();
+    _awaiting.removeWhere((_, at) => now.difference(at) >= awaitGiveUp);
+  }
+
+  bool get _needsBackground => _sync.torrents.any((t) => t.addedByModuo && !_done(t) && t.status != MoQbitStatus.filesGone);
+
+  /// 真的下完了。检查文件的时候，下载器报的进度是检查到哪了，不是下了多少：快查完时也是 100%，文件可能一块都没有。
+  static bool _done(MoQbitTorrent t) => t.finished && t.status != MoQbitStatus.checking;
 
   /// 后台查的间隔：下载器在本机时快一些（[activeLocalInterval]），远程的照旧 60 秒。
   Duration get _backgroundEvery => isLocal ? activeLocalInterval : backgroundInterval;
@@ -515,13 +548,14 @@ class MoDownloads extends ChangeNotifier {
     _timer = null;
     if (_client == null || _disposed) return;
     final Duration? every = switch (_connection) {
-      MoDownloadsConnection.connected => _visible
+      MoDownloadsConnection.connected when _awaiting.isNotEmpty => awaitInterval,
+      MoDownloadsConnection.connected => _shown
           ? visibleInterval
           : _watchingInbound
               ? watchInterval
               : (_needsBackground ? _backgroundEvery : null),
       MoDownloadsConnection.unreachable || MoDownloadsConnection.connecting =>
-        _visible || _watchingInbound ? retryInterval : (_needsBackground ? backgroundInterval : null),
+        _shown || _watchingInbound ? retryInterval : (_needsBackground ? backgroundInterval : null),
       // 密码不对、被封：不自动再试，等用户改设置。
       _ => null,
     };
@@ -539,12 +573,13 @@ class MoDownloads extends ChangeNotifier {
   Duration? get debugNextInterval {
     if (_timer == null) return null;
     return switch (_connection) {
-      MoDownloadsConnection.connected => _visible
+      MoDownloadsConnection.connected when _awaiting.isNotEmpty => awaitInterval,
+      MoDownloadsConnection.connected => _shown
           ? visibleInterval
           : _watchingInbound
               ? watchInterval
               : _backgroundEvery,
-      _ => _visible || _watchingInbound ? retryInterval : backgroundInterval,
+      _ => _shown || _watchingInbound ? retryInterval : backgroundInterval,
     };
   }
 
@@ -568,6 +603,7 @@ class MoDownloads extends ChangeNotifier {
       // 接着上次的编号要、却给了全量：下载器重启过，日志的编号也从头来了。
       if (known > 0 && data['full_update'] == true) _resetPortLog();
       final changed = _sync.apply(data);
+      _settleAwaiting();
       if (_connection != MoDownloadsConnection.connected) _setConnection(MoDownloadsConnection.connected);
       if (changed) {
         if (_sync.torrents.any((t) => t.subjectId != null)) {
@@ -638,14 +674,37 @@ class MoDownloads extends ChangeNotifier {
       _firewalledSince = null;
     }
     final live = <String>{};
+    var changed = false;
     for (final t in _sync.torrents) {
       if (moTorrentStalled(t)) {
         _stalledSince.putIfAbsent(t.hash, () => now);
         live.add(t.hash);
       }
+      if (t.status == MoQbitStatus.downloading && t.dlspeed > 0) {
+        if (_speedAt[t.hash] == null) changed = true;
+        _speedAt[t.hash] = now;
+      }
     }
     _stalledSince.removeWhere((h, _) => !live.contains(h));
+    final before = _speedAt.length;
+    final running = {for (final t in _sync.torrents) if (t.status == MoQbitStatus.downloading) t.hash};
+    _speedAt.removeWhere((h, at) => !running.contains(h) || now.difference(at) > speedHold);
+    if (changed || _speedAt.length != before) notifyListeners();
   }
+
+  /// 没有速度多久才算停了：速度时有时无的，界面上不跟着一闪一闪。
+  static const speedHold = Duration(seconds: 5);
+
+  final Map<String, DateTime> _speedAt = {};
+
+  /// 这个任务是不是真的在下：有速度，或者刚停下不到 [speedHold]。连不上下载器时都不算。
+  bool moving(MoQbitTorrent t) => _connection == MoDownloadsConnection.connected && _speedAt.containsKey(t.hash);
+
+  /// 刚下完、正在入库：这时库里还查不到它。
+  bool arriving(MoQbitTorrent t) =>
+      t.completionOn > 0 &&
+      _clock().difference(DateTime.fromMillisecondsSinceEpoch(t.completionOn * 1000)).inSeconds.abs() < 60 &&
+      switch (importOf(t).state) { MoImportState.working || MoImportState.imported => true, _ => false };
 
   /// 任务从什么时候起不动；在动时 null。
   DateTime? stalledSince(MoQbitTorrent t) => _stalledSince[t.hash];
@@ -776,8 +835,8 @@ class MoDownloads extends ChangeNotifier {
     // 来源目录可能刚加过或移除过（只读一张小表）。
     await _loadRootMappings();
     for (final t in _sync.torrents) {
-      if (!t.finished) continue;
-      final key = '${t.hash}|${t.completionOn}';
+      if (!_done(t) || t.status == MoQbitStatus.filesGone) continue;
+      final key = _handledKey(t);
       final known = _imports[t.hash];
       if (handled.contains(key)) {
         // 以前入过库的，界面上显示「已入库」，不再扫。
@@ -822,7 +881,21 @@ class MoDownloads extends ChangeNotifier {
   }
 
   Future<void> stop(MoQbitTorrent t) => _act((c) => c.stop([t.hash]));
-  Future<void> start(MoQbitTorrent t) => _act((c) => c.start([t.hash]));
+
+  /// 继续。文件不见了的先查再开始：查完把缺的重新下。两个一起发，本来停着的任务只查不开始时，查完又停下。
+  Future<void> start(MoQbitTorrent t) => _act((c) async {
+        if (t.state == 'missingFiles') {
+          await c.recheck([t.hash]);
+          // 重新下完以后完成时间还是原来那个，不忘掉的话当成入过库了，下回来的文件要等扫描才看得到。
+          _imports.remove(t.hash);
+          (_handled ??= await settings.handled()).remove(_handledKey(t));
+          await settings.unmarkHandled(_handledKey(t));
+        }
+        await c.start([t.hash]);
+        if (t.state == 'missingFiles') _await(t.hash);
+      });
+
+  static String _handledKey(MoQbitTorrent t) => '${t.hash}|${t.completionOn}';
 
   /// 删除任务；[deleteFiles] 为 true 时连 qBittorrent 那台机器上的文件一起删
   /// （界面上必须先确认）。
@@ -937,6 +1010,7 @@ class MoDownloads extends ChangeNotifier {
           tags: addTags,
           sequential: sequential,
         );
+        if (addedHash != null) _await(addedHash);
         if (supplementHash != null) _supplementPending[supplementHash] = _clock();
       });
     return addedHash;
@@ -1017,21 +1091,21 @@ class MoDownloads extends ChangeNotifier {
     }
   }
 
-  /// 媒体库里这个条目已有的集（文件里的数）；查不到时空集。只查本地。
-  Future<Set<double>> libraryEpisodesOf(int subjectId) async {
+  /// 媒体库里这个条目已有的集（文件里的数）；查不到时空集。只查本地。[peers]：看另一台摩多上有的。
+  Future<Set<double>> libraryEpisodesOf(int subjectId, {bool peers = false}) async {
     try {
-      return await (await _storeOf()).fileEpisodesOfSubject(subjectId);
+      return await (await _storeOf()).fileEpisodesOfSubject(subjectId, peers: peers);
     } catch (_) {
       return const {};
     }
   }
 
   /// 媒体库里这个条目已有的章节和这个条目的章节缓存（「库里已有这一集」比章节用）。
-  /// 只查本地，查不到时都是空的。
-  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId) async {
+  /// 只查本地，查不到时都是空的。[peers] 同 [libraryEpisodesOf]。
+  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId, {bool peers = false}) async {
     try {
       final store = await _storeOf();
-      return (ids: await store.fileEpisodeIdsOfSubject(subjectId), chapters: await store.cachedEpisodes(subjectId));
+      return (ids: await store.fileEpisodeIdsOfSubject(subjectId, peers: peers), chapters: await store.cachedEpisodes(subjectId));
     } catch (_) {
       return (ids: const <int>{}, chapters: null);
     }

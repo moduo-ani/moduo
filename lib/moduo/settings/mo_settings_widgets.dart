@@ -953,7 +953,15 @@ class MoDialogFrame extends StatelessWidget {
     this.autofocus = true,
     this.showClose = false,
     this.titleOneLine = false,
+    this.subtitle,
+    this.bodyScrolls = false,
   });
+
+  /// [body] 自己会滚（里面有一段照给的高度收放）：只给它剩下的高度。别的正文放不下时由外框来滚。
+  final bool bodyScrolls;
+
+  /// 标题下面紧跟着的一行小字。
+  final String? subtitle;
 
   /// 标题只写一行，写不下时末尾省略。
   final bool titleOneLine;
@@ -1029,8 +1037,14 @@ class MoDialogFrame extends StatelessWidget {
                         onTap: () => Navigator.of(context).maybePop(),
                       ),
                   ]),
+                  if (subtitle case final s?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: MoSpace.s1),
+                      child: Text(s, key: const ValueKey('mo-dialog-subtitle'), style: MoText.num(MoText.bodySm).copyWith(color: c.textSecondary)),
+                    ),
                   const SizedBox(height: MoSpace.s5),
-                  body,
+                  // 窗口矮了让正文滚，标题和下面一排键一直在框里：画到框外的键点不中，点上去等于点空白处，框会关掉。
+                  Flexible(child: bodyScrolls ? body : _MoDialogBody(child: body)),
                   const SizedBox(height: MoSpace.s8),
                   Row(mainAxisAlignment: MainAxisAlignment.end, children: buttons),
                 ],
@@ -1038,6 +1052,52 @@ class MoDialogFrame extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 对话框的正文：放得下时照原样，放不下时滚。
+class _MoDialogBody extends StatefulWidget {
+  const _MoDialogBody({required this.child});
+  final Widget child;
+
+  @override
+  State<_MoDialogBody> createState() => _MoDialogBodyState();
+}
+
+class _MoDialogBodyState extends State<_MoDialogBody> {
+  final _scroll = ScrollController();
+  bool _scrolls = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _check() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scroll.hasClients) return;
+      final scrolls = _scroll.position.maxScrollExtent > 0;
+      if (scrolls != _scrolls) setState(() => _scrolls = scrolls);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _check();
+    return NotificationListener<ScrollMetricsNotification>(
+      onNotification: (n) {
+        _check();
+        return false;
+      },
+      child: SingleChildScrollView(
+        controller: _scroll,
+        primary: false,
+        // 放得下时不裁：输入框、按钮的焦点框画在自己的边外面。
+        clipBehavior: _scrolls ? Clip.hardEdge : Clip.none,
+        child: widget.child,
       ),
     );
   }

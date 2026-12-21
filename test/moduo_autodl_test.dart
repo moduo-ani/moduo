@@ -51,6 +51,14 @@ void main() {
       expect(MoLibraryEpisodes(numbers: {99.0}, episodeIds: const {1001}, chapters: season2).has(99), isTrue);
     });
 
+    test('另一台摩多上有的也算；一边的文件没对上章节，不影响另一边', () {
+      const peer = {1002};
+      final own = MoLibraryEpisodes(numbers: {5.0}, chapters: season2, peers: MoLibraryEpisodes(numbers: {14.0}, episodeIds: peer, chapters: season2));
+      expect([own.has(5), own.has(2), own.has(14), own.has(3)], [true, true, true, false]);
+      final other = MoLibraryEpisodes(numbers: {14.0}, episodeIds: peer, chapters: season2, peers: MoLibraryEpisodes(numbers: {5.0}, chapters: season2));
+      expect([other.has(5), other.has(2), other.has(3)], [true, true, false]);
+    });
+
     test('先认条目内集数，没有再认连续集数；SP 不算', () {
       expect(moChapterOf(season2, 5), 1005);
       expect(moChapterOf(season2, 17), 1005);
@@ -62,6 +70,45 @@ void main() {
       final checks = moEvaluateRule(_rule(), [_e('[G] Show - 01 [1080p].mkv'), _e('[G] Show - 02 [1080p].mkv')], library: lib);
       expect(checks.firstWhere((c) => c.entry.episode == 1).skip, MoSkipReason.inLibrary);
       expect(checks.firstWhere((c) => c.entry.episode == 2).willAdd, isTrue);
+    });
+  });
+
+  group('看过的集不下', () {
+    // 第二季：条目内 1–12 集，连续集数 13–24。
+    final season2 = [
+      for (var i = 1; i <= 12; i++) MoBgmEpisode(id: 1000 + i, type: 0, sort: 12.0 + i, ep: i.toDouble()),
+      const MoBgmEpisode(id: 2001, type: 1, sort: 1, ep: 1),
+    ];
+    Map<double, MoSkipReason?> skips(List<String> titles, MoLibraryEpisodes library, {Set<double> added = const {}}) => {
+          for (final c in moEvaluateRule(_rule(), [for (final t in titles) _e(t)], library: library, addedEpisodes: added)) c.entry.episode!: c.skip,
+        };
+
+    test('第二季两种编号都对上同一章', () {
+      final lib = MoLibraryEpisodes(chapters: season2, watchedIds: const {1001, 1002});
+      expect(skips(['[G] Show - 01 [1080p]', '[G] Show - 02 [1080p]', '[G] Show - 03 [1080p]'], lib), {1: MoSkipReason.watched, 2: MoSkipReason.watched, 3: null});
+      expect(skips(['[G] Show - 13 [1080p]', '[G] Show - 14 [1080p]', '[G] Show - 15 [1080p]'], lib), {13: MoSkipReason.watched, 14: MoSkipReason.watched, 15: null});
+    });
+
+    test('换算不出来的当没看过：没有章节、集号对不上、番外', () {
+      expect(const MoLibraryEpisodes(watchedIds: {1001}).watched(1), isFalse);
+      final lib = MoLibraryEpisodes(chapters: season2, watchedIds: const {1001, 2001});
+      expect([lib.watched(99), lib.watched(1.5), lib.watched(2)], [false, false, false]);
+      expect(MoLibraryEpisodes(chapters: season2, watchedIds: const {2001}).watched(1), isFalse, reason: '看过的是番外 1');
+    });
+
+    test('两种编号分不清时当没看过：第二季有 24 集，「- 20」可能是第 20 集，也可能是接着编号的第 8 集', () {
+      final long = [for (var i = 1; i <= 24; i++) MoBgmEpisode(id: 3000 + i, type: 0, sort: 12.0 + i, ep: i.toDouble())];
+      final lib = MoLibraryEpisodes(chapters: long, watchedIds: {for (var i = 1; i <= 10; i++) 3000 + i});
+      expect(lib.watched(20), isFalse);
+      expect(lib.watched(8), isTrue);
+      expect(lib.watched(30), isFalse, reason: '接着编号的第 18 集');
+    });
+
+    test('库里有的、下过的照原来的写；修正版、几个版本分不出的，看过了都不用管', () {
+      final lib = MoLibraryEpisodes(numbers: {13.0}, episodeIds: const {1001}, chapters: season2, watchedIds: const {1001, 1002, 1003, 1004});
+      expect(
+          skips(['[G] Show - 01 [1080p]', '[G] Show - 02 [1080p]', '[G] Show - 03v2 [1080p]', '[G] Show - 04 [1080p][CHS]', '[G] Show - 04 [1080p][CHT]'], lib, added: {2}),
+          {1: MoSkipReason.inLibrary, 2: MoSkipReason.otherVersion, 3: MoSkipReason.watched, 4: MoSkipReason.watched});
     });
   });
 
@@ -113,13 +160,13 @@ void main() {
       expect(one(both, 'cht').willAdd, isTrue);
     });
 
-    test('没有偏好：简体先到就下；繁体后到写「这一集已经有别的版本」；两个同时在、都还没下时要你挑', () {
+    test('没有偏好：简体先到就下；繁体后到写「这一集已经有别的版本」；两个同时在、都还没下时要先出的那个', () {
       final r = rule();
       expect(moEvaluateRule(r, [chs()], autoNow: t0.add(const Duration(minutes: 1))).single.willAdd, isTrue);
       final later = moEvaluateRule(r, [chs(), cht()], autoNow: t0.add(const Duration(hours: 3)), addedEpisodes: {5});
       expect(one(later, 'cht').skip, MoSkipReason.otherVersion);
       final both = moEvaluateRule(r, [chs(), cht()], autoNow: t0.add(const Duration(hours: 3)));
-      expect(both.every((c) => c.skip == MoSkipReason.needsPick), isTrue);
+      expect((one(both, 'chs').willAdd, one(both, 'cht').skip), (true, MoSkipReason.otherVersion));
     });
   });
 

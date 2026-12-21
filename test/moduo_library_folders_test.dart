@@ -12,6 +12,7 @@ import 'package:nipaplay/moduo/bangumi/mo_bangumi_account.dart';
 import 'package:nipaplay/moduo/library/mo_folder_columns.dart';
 import 'package:nipaplay/moduo/library/mo_folder_index.dart';
 import 'package:nipaplay/moduo/library/mo_library_db.dart';
+import 'package:nipaplay/moduo/library/mo_folder_views.dart' show MoSelectable;
 import 'package:nipaplay/moduo/library/mo_library_folder_pages.dart';
 import 'package:nipaplay/moduo/library/mo_library_folders.dart';
 import 'package:nipaplay/moduo/library/mo_library_page.dart';
@@ -585,6 +586,26 @@ void main() {
           size: const Size(1000, 700));
       expect(find.text('1.6 GB'), findsNothing);
       expect(find.text('大小'), findsNothing);
+    });
+
+    testWidgets('从番剧页来：进来就选中那个文件，滚到看得见；别的文件点了照常换', (tester) async {
+      final files = [
+        for (var i = 1; i <= 60; i++) file(dir, '[晨星字幕组] Hoshikuzu Post Office - ${i.toString().padLeft(2, '0')} [1080p].mkv', subject: 1, title: '星屑邮局', ep: i.toDouble()),
+      ];
+      final want = files[50].relPath;
+      await pumpPage(
+          tester,
+          MoFolderPage(
+              folderKey: moFolderKey(_nas, dir), selectFile: want, index: star(), onOpenSeries: (_) {}, onOpenFolder: (_) {}, files: (s, g) async => files, clock: () => now),
+          size: const Size(1200, 700));
+      await tester.pumpAndSettle();
+      final row = find.byKey(ValueKey('mo-folder-file-$want'));
+      expect(tester.widget<MoSelectable>(row).selected, isTrue);
+      final r = tester.getRect(row);
+      expect((r.top >= 0, r.bottom <= 700), (true, true));
+      await tester.tap(find.byKey(ValueKey('mo-folder-file-${files[49].relPath}')), warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect((tester.widget<MoSelectable>(row).selected, tester.widget<MoSelectable>(find.byKey(ValueKey('mo-folder-file-${files[49].relPath}'))).selected), (false, true));
     });
 
     testWidgets('播放进度（详细信息）：看到一半名字下面一条细条，看完名字后面一个对勾，没看过什么都没有', (tester) async {

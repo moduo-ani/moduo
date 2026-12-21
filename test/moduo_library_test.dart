@@ -135,6 +135,20 @@ void main() {
       expect(names(const MoSeriesFilter(kinds: {MoSeriesKind.tv})).toSet(), {'TV', '只在追', '老番'});
       expect(names(const MoSeriesFilter(onlyLocal: true)), isNot(contains('只在追')));
       expect(names(const MoSeriesFilter(onlyAiring: true)), isNot(contains('老番')));
+      // 本机存着章节的和番剧页写的一个算法：填了总集数的最后一集放送就算放完，没填的满 30 天；没存章节的照旧按开播日期估。
+      bool airing({int eps = 12, int count = 12, String? last}) => MoSeriesEntry(
+            subjectId: 1,
+            name: '',
+            date: '2026-07-05',
+            eps: eps,
+            chapters: (count: count, lastDated: last == null ? null : DateTime.parse(last), lastHasDate: last != null),
+          ).airingAt(DateTime(2026, 9, 25));
+      expect(airing(last: '2026-09-20'), isFalse);
+      expect(airing(last: '2026-09-27'), isTrue);
+      expect(airing(eps: 24, last: '2026-09-20'), isTrue);
+      expect(airing(eps: 0, last: '2026-09-20'), isTrue);
+      expect(airing(eps: 0, last: '2026-08-20'), isFalse);
+      expect(airing(count: 0), isTrue);
       expect(const MoSeriesFilter(onlyLocal: true).isDefault, isFalse);
     });
 

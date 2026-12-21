@@ -5,6 +5,8 @@ import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
 import 'package:nipaplay/moduo/library/mo_new_episode_dots.dart';
+import 'package:nipaplay/moduo/series/mo_episode_state.dart' show MoEpNumbers, MoReleasedEpisodes, moBatchRange;
+import 'package:nipaplay/moduo/subscribe/mo_feed_parser.dart' show MoFeedItem;
 import 'package:nipaplay/moduo/subscribe/mo_feed_store.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feeds.dart';
 import 'package:nipaplay/moduo/subscribe/mo_release_version.dart';
@@ -59,6 +61,22 @@ class MoSubscriptions extends ChangeNotifier {
 
   MoSubscription? byId(String id) => subscriptions.where((s) => s.id == id).firstOrNull;
 
+  /// 和 [sub] 同一部番的几条订阅，先订的在前，包括它自己；没认出是哪部番的只有它自己。
+  List<MoSubscription> sameShow(MoSubscription sub) {
+    final id = sub.follow.subjectId;
+    final all = [for (final s in subscriptions) if (s.id == sub.id || (id != null && s.follow.subjectId == id)) s];
+    return all.isEmpty ? [sub] : all;
+  }
+
+  /// 这部番自动添加了几个任务、累计最多几个：几条订阅合起来数。
+  ({int added, int cap}) limitOf(MoSubscription sub) {
+    final all = sameShow(sub);
+    return (
+      added: all.fold(0, (n, s) => n + s.rule.addedCount),
+      cap: all.fold(0, (n, s) => s.rule.totalCap > n ? s.rule.totalCap : n),
+    );
+  }
+
   /// 这部作品（按解析出的作品名）已经有订阅了吗：预览卡片头上「订阅这部」变成「已订阅」用。
   MoSubscription? forWork(String work) {
     final w = moNormalizeWork(work);
@@ -79,7 +97,7 @@ class MoSubscriptions extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 建订阅：同一个 Bangumi 条目已经在追就复用那条追番，再加一条规则。
+  /// 建订阅：同一个 Bangumi 条目已经在追就复用那条追番，再加一条规则。这部番已经有订阅时，累计上限跟着它们的，不看 [totalCap]。
   Future<MoSubscription> create({
     required String title,
     int? subjectId,
@@ -108,6 +126,7 @@ class MoSubscriptions extends ChangeNotifier {
     follow ??= MoFollow(id: const Uuid().v4(), subjectId: subjectId, title: title, createdAt: now, updatedAt: now);
     // 只写基本字段：已有的追番（可能已经标了状态、看到第几集）不能被整行换掉。
     await MoFeedStore.putFollowRow(db, follow.toRow());
+    final same = subjectId == null ? null : _subs.where((s) => s.follow.subjectId == subjectId).firstOrNull;
     final rule = MoRule(
       id: const Uuid().v4(),
       followId: follow.id,
@@ -120,7 +139,7 @@ class MoSubscriptions extends ChangeNotifier {
       mustContain: mustContain,
       mustNot: mustNot,
       savePath: savePath.trim(),
-      totalCap: totalCap,
+      totalCap: same == null ? totalCap : limitOf(same).cap,
       strictVersions: strictVersions,
       feedScoped: feedScoped,
       subjectScoped: subjectScoped,
@@ -152,17 +171,30 @@ class MoSubscriptions extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 改绑的条目（用户在详情里换了是哪部作品）。
+  /// 改绑的条目（用户在详情里换了是哪部作品）。换成了已经有订阅的一部：两边的累计上限加起来。
   Future<void> updateFollow(MoFollow follow) async {
+    final mine = _subs.where((s) => s.follow.id == follow.id).firstOrNull;
+    final there = follow.subjectId == null || mine?.follow.subjectId == follow.subjectId
+        ? null
+        : _subs.where((s) => s.follow.id != follow.id && s.follow.subjectId == follow.subjectId).firstOrNull;
+    final cap = mine == null || there == null ? null : limitOf(mine).cap + limitOf(there).cap;
     final next = follow.copyWith(updatedAt: _clock());
     await MoFeedStore.putFollowRow((await _store()).db, next.toRow());
     _subs = [for (final s in _subs) s.follow.id == follow.id ? MoSubscription(follow: next, rule: s.rule) : s];
+    if (cap != null) await setCap(there!, cap);
     notifyListeners();
+  }
+
+  /// 改一部番的累计上限。
+  Future<void> setCap(MoSubscription sub, int cap) async {
+    for (final s in sameShow(sub)) {
+      if (s.rule.totalCap != cap) await updateRule(s.rule.copyWith(totalCap: cap));
+    }
   }
 
   /// 删订阅：规则打删除标记；这条追番没有别的规则、也没有追番记录（状态、看到第几集、评分、逐集）
   /// 时才打删除标记（同步用，删了的行留着）。有记录的留着：取消订阅不等于不追了。
-  /// 已经加的下载任务和文件都不动。
+  /// 已经加的下载任务和文件都不动。这部番还有别的订阅时，这一条自动添加过几个记到它们上面，照旧算在累计上限里。
   Future<void> remove(String id) async {
     final sub = byId(id);
     if (sub == null) return;
@@ -170,6 +202,10 @@ class MoSubscriptions extends ChangeNotifier {
     final now = _clock();
     await db.insert('rules', sub.rule.copyWith(deleted: true, updatedAt: now).toRow(),
         conflictAlgorithm: ConflictAlgorithm.replace);
+    final rest = [for (final s in sameShow(sub)) if (s.id != id) s];
+    if (rest.isNotEmpty && sub.rule.addedCount > 0) {
+      await updateRule(rest.first.rule.copyWith(addedCount: rest.first.rule.addedCount + sub.rule.addedCount));
+    }
     final others = _subs.where((s) => s.follow.id == sub.follow.id && s.id != id);
     if (others.isEmpty && !await tracking.hasRecord(sub.follow.id)) {
       await MoFeedStore.putFollowRow(db, sub.follow.copyWith(deleted: true, updatedAt: now).toRow());
@@ -184,7 +220,7 @@ class MoSubscriptions extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 这条规则的订阅源里现在拉到的条目（只在内存里，按去重键合并）。
+  /// 这条规则的订阅源最近一次拉到的条目（按去重键合并）。
   List<({MoFeedEntry entry, String feedId})> entriesForRule(MoRule rule) {
     final seen = <String>{};
     final out = <({MoFeedEntry entry, String feedId})>[];
@@ -201,7 +237,29 @@ class MoSubscriptions extends ChangeNotifier {
 
   List<({MoFeedEntry entry, String feedId})> entriesOf(MoSubscription sub) => entriesForRule(sub.rule);
 
-  /// 判断「库里已有、qBittorrent 里已有、摩多加过」要用的东西（只查本地）。
+  /// 这条订阅的字幕组发过哪几集，按最近一次取到的算，不看规格；合集展开成里面的每一集。一次都没取到过时 null。
+  ///
+  /// 页面每次重画都要问，条目没变就用上次算好的。
+  MoReleasedEpisodes? releasedOf(MoSubscription sub, List<MoBgmEpisode>? chapters) {
+    final views = [for (final v in feeds.feeds) if (sub.rule.feedIds.contains(v.feed.id) && v.items != null) v];
+    if (views.isEmpty) return null;
+    final items = [for (final v in views) v.items!];
+    final old = _released[sub.id];
+    if (old != null &&
+        identical(old.rule, sub.rule) &&
+        identical(old.chapters, chapters) &&
+        old.items.length == items.length &&
+        [for (var i = 0; i < items.length; i++) identical(old.items[i], items[i])].every((x) => x)) {
+      return old.value;
+    }
+    final value = moReleasedEpisodes(sub.rule, [for (final e in entriesForRule(sub.rule)) e.entry], chapters);
+    _released[sub.id] = (rule: sub.rule, chapters: chapters, items: items, value: value);
+    return value;
+  }
+
+  final Map<String, ({MoRule rule, List<MoBgmEpisode>? chapters, List<List<MoFeedItem>> items, MoReleasedEpisodes value})> _released = {};
+
+  /// 判断「库里已有、看过、qBittorrent 里已有、摩多加过」要用的东西（只查本地）。另一台摩多上有的集算已有。
   Future<MoEvalContext> contextFor({int? subjectId, String? ruleId}) async {
     final torrents = downloads.torrents;
     final qbitEpisodes = <double>{};
@@ -214,8 +272,7 @@ class MoSubscriptions extends ChangeNotifier {
     // 交给了 qBittorrent 但里面没有的，不算加过（可以再下）。
     final states = {for (final r in added) r.keyHash: addedStateOf(r)};
     final counted = [for (final r in added) if (states[r.keyHash] != MoAddedState.missing) r];
-    final numbers = subjectId == null ? const <double>{} : await downloads.libraryEpisodesOf(subjectId);
-    final chapters = subjectId == null ? null : await downloads.libraryChaptersOf(subjectId);
+    final library = subjectId == null ? MoLibraryEpisodes.empty : await _libraryOf(subjectId);
     // 同一部番去重：同一个条目（没有条目时同一条追番）的别的订阅加过的集。交给了 qBittorrent
     // 但里面没有的不算。
     final otherEpisodes = <double, String>{};
@@ -236,12 +293,25 @@ class MoSubscriptions extends ChangeNotifier {
     return MoEvalContext(
       qbitHashes: {for (final t in torrents) t.hash.toLowerCase()},
       qbitEpisodes: qbitEpisodes,
-      libraryEpisodes: numbers,
-      library: MoLibraryEpisodes(numbers: numbers, episodeIds: chapters?.ids ?? const {}, chapters: chapters?.chapters),
+      libraryEpisodes: library.numbers,
+      library: library,
       addedEpisodes: {for (final r in counted) if (r.episode != null) r.episode!},
       addedKeys: {for (final r in counted) r.keyHash},
       addedStates: states,
       otherEpisodes: otherEpisodes,
+    );
+  }
+
+  Future<MoLibraryEpisodes> _libraryOf(int subjectId) async {
+    final own = await downloads.libraryChaptersOf(subjectId);
+    final peers = await downloads.libraryChaptersOf(subjectId, peers: true);
+    final chapters = own.chapters;
+    return MoLibraryEpisodes(
+      numbers: await downloads.libraryEpisodesOf(subjectId),
+      episodeIds: own.ids,
+      chapters: chapters,
+      watchedIds: chapters == null ? const {} : await tracking.watchedChapters(subjectId, chapters),
+      peers: MoLibraryEpisodes(numbers: await downloads.libraryEpisodesOf(subjectId, peers: true), episodeIds: peers.ids, chapters: chapters),
     );
   }
 
@@ -263,48 +333,8 @@ class MoSubscriptions extends ChangeNotifier {
       );
 
   /// 试运行：哪些会加、哪些会跳过和原因。**只给人看，不加任何任务，也不写记录**。
-  Future<List<MoRuleCheck>> dryRun(MoSubscription sub) async => (await evaluate(sub)).checks;
-
-  /// 试运行，加上摩多加过的每一条现在怎么样（订阅详情要写「没加进去」「3 天没动」「下过了」）。
-  ///
-  /// [autoNow]：这条订阅在自动下载时传现在的时间，「在等偏好版本」的写出来（只算打开自动下载之后发的；
-  /// 之前发的照旧是「还没下」，因为自动下载不会去下它们）。
-  Future<({List<MoRuleCheck> checks, Map<String, MoAddedState> states})> evaluate(MoSubscription sub,
-      {DateTime? autoNow, Duration preferWait = const Duration(hours: 2)}) async {
-    final ctx = await contextFor(subjectId: sub.follow.subjectId, ruleId: sub.id);
-    if (autoNow == null) return (checks: check(sub.rule, ctx), states: ctx.addedStates);
-    final since = sub.rule.autoSince;
-    final checks = [
-      for (final c in moEvaluateRule(
-        sub.rule,
-        [for (final e in entriesForRule(sub.rule)) e.entry],
-        qbitHashes: ctx.qbitHashes,
-        qbitEpisodes: ctx.qbitEpisodes,
-        libraryEpisodes: ctx.libraryEpisodes,
-        library: ctx.library,
-        addedEpisodes: ctx.addedEpisodes,
-        addedKeys: ctx.addedKeys,
-        otherEpisodes: ctx.otherEpisodes,
-        autoNow: autoNow,
-        preferWait: preferWait,
-      ))
-        if (c.skip == MoSkipReason.waitingPreferred &&
-            (since == null || c.outAt == null || c.outAt!.isBefore(since)))
-          MoRuleCheck(entry: c.entry)
-        else
-          c,
-    ];
-    return (checks: checks, states: ctx.addedStates);
-  }
-
-  /// 「以后都要 …」：把这个版本的编码、简繁、字幕封装写进规则（只改规则，不下载）。返回改之前的偏好（撤销用）。
-  Future<MoVersionPrefs> preferVersion(MoSubscription sub, MoVersionSig sig) async {
-    final before = sub.rule.versionPrefs;
-    await updateRule(sub.rule.copyWith(versionPrefs: MoVersionPrefs.fromSig(sig)));
-    return before;
-  }
-
-  Future<void> setVersionPrefs(MoSubscription sub, MoVersionPrefs prefs) => updateRule(sub.rule.copyWith(versionPrefs: prefs));
+  Future<List<MoRuleCheck>> dryRun(MoSubscription sub) async =>
+      check(sub.rule, await contextFor(subjectId: sub.follow.subjectId, ruleId: sub.id));
 
   /// 手动勾选下载：每条一个任务，走下载页的添加（分类、`bgm:` `ep:` 标签、规则的保存位置），
   /// 不带分享率、做种时间、限速参数。加成功的写一条记录（`added`、`manual`）。返回加成功的条数。
@@ -458,6 +488,29 @@ class MoSubscriptions extends ChangeNotifier {
         .query('items', where: where.join(' AND '), whereArgs: args, orderBy: 'acted_at DESC', limit: limit);
     return [for (final r in rows) MoItemRecord.fromRow(r)];
   }
+}
+
+/// [entries] 里这条规则的字幕组发过哪几集（见 [MoSubscriptions.releasedOf]）。
+MoReleasedEpisodes moReleasedEpisodes(MoRule rule, List<MoFeedEntry> entries, List<MoBgmEpisode>? chapters) {
+  final first = <double, DateTime?>{};
+  void add(double n, DateTime? at) {
+    final old = first[n];
+    if (!first.containsKey(n) || (at != null && (old == null || at.isBefore(old)))) first[n] = at;
+  }
+
+  for (final e in moRelevantEntries(rule, entries, chapters)) {
+    if (!moRuleGroupMatches(rule, e.release)) continue;
+    if (e.isBatch) {
+      final range = moBatchRange(e.release, e.item.title);
+      if (range == null || range.to - range.from > MoEpNumbers.limit) continue;
+      for (var n = range.from; n <= range.to; n++) {
+        add(n, e.item.published);
+      }
+    } else if (e.release.episode case final n?) {
+      add(n, e.item.published);
+    }
+  }
+  return MoReleasedEpisodes(first);
 }
 
 /// 判断用的本地信息（见 [MoSubscriptions.contextFor]）。

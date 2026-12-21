@@ -1554,6 +1554,7 @@ class MoDeveloperPage extends StatelessWidget {
       builder: (dialogContext) => MoDialogFrame(
         width: MoSize.layout.dialogWidthMd,
         title: '构建信息',
+        bodyScrolls: true,
         body: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 420),
           child: SingleChildScrollView(child: _MoBuildInfo(sections: sections)),

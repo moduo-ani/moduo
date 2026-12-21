@@ -121,8 +121,9 @@ abstract final class MoMikanSettings {
 /// 蜜柑计划的客户端。
 ///
 /// - 全部走 [MoNet]（代理照设置）；地址是 [MoMikanSettings.host]，只用 https；
-/// - 串行，两次请求至少隔 [minInterval]；超时 20 秒；回来的内容超过 8 MB 不要；
-/// - 网络错误、超时、429、5xx 之后冷却（30 秒起翻倍，最长 30 分钟，429 照 `Retry-After`），冷却里不发；
+/// - 串行，两次请求至少隔 [minInterval]；超时 60 秒（站点慢的时候一页要二三十秒）；回来的内容超过 8 MB 不要；
+/// - 网络错误、超时、429、5xx 之后冷却（30 秒起翻倍，最长 30 分钟，429 照 `Retry-After`），冷却里不发；用户亲手重试时
+///   见 [retryByUser]；
 /// - 缓存在 `bgm_cache`：番剧页和「显示更多」30 分钟，搜索 6 小时；取不到时用过期的缓存；
 /// - 找番的联网开关关着时不发请求（抛 [MoBangumiDisabled]）。
 class MoMikanClient {
@@ -133,7 +134,7 @@ class MoMikanClient {
     bool Function()? enabled,
     String userAgent = 'Moduo/0 (desktop; open-source anime player)',
     this.minInterval = const Duration(seconds: 1),
-    this.timeout = const Duration(seconds: 20),
+    this.timeout = const Duration(seconds: 60),
     DateTime Function()? clock,
     Future<void> Function(Duration)? delay,
   })  : _clientOf = client,
@@ -155,6 +156,11 @@ class MoMikanClient {
   final Future<void> Function(Duration) _delay;
 
   static const pageTtl = Duration(minutes: 30);
+
+  /// 一个字幕组的完整列表：只用来补早的集，早的集不会变；新的一集从番剧页来。手动刷新时满 [expandRefreshAfter] 的才重取。
+  static const expandTtl = Duration(days: 7);
+  static const expandRefreshAfter = Duration(days: 1);
+  static const expandTake = 65;
   static const searchTtl = Duration(hours: 6);
   static const maxBytes = 8 * 1024 * 1024;
 
@@ -169,11 +175,45 @@ class MoMikanClient {
   DateTime? _coolingUntil;
   bool _lastConnectivity = false;
 
+  /// 这次冷却是对方要求的（429、`Retry-After`）：用户亲手重试也要等。
+  bool _askedToWait = false;
+  DateTime? _failedAt;
+
+  /// 用户亲手重试的那一次最早什么时候发。
+  DateTime? _notBefore;
+
+  /// 用户亲手重试，离上一次失败至少隔这么久。
+  static const retryGap = Duration(seconds: 3);
+
   /// 测试用：真正发出去的请求数。
   @visibleForTesting
   int requestsSent = 0;
 
   DateTime? get coolingUntil => _coolingUntil;
+
+  /// 等够两次请求之间的间隔。
+  Future<void> _pace() async {
+    final now = _clock();
+    final last = _lastSent, notBefore = _notBefore;
+    _notBefore = null;
+    var wait = last == null ? Duration.zero : minInterval - now.difference(last);
+    if (notBefore != null) {
+      final more = notBefore.difference(now);
+      if (more > wait) wait = more < retryGap ? more : retryGap;
+    }
+    if (wait > Duration.zero) await _delay(wait);
+    _lastSent = _clock();
+  }
+
+  /// 用户亲手点了「重试」「刷新」「搜索」：自己定的冷却不再拦，离上一次失败至少隔 [retryGap] 再发；对方要求的（429、
+  /// `Retry-After`）照旧等。这一次再失败，冷却不因此变长。
+  void retryByUser() {
+    final until = _coolingUntil;
+    if (until == null || _askedToWait || !_clock().isBefore(until)) return;
+    _coolingUntil = null;
+    _notBefore = _failedAt?.add(retryGap);
+    if (_failures > 0) _failures--;
+  }
 
   Future<String> _get(String pathAndQuery) {
     final c = Completer<String>();
@@ -193,12 +233,7 @@ class MoMikanClient {
     if (cooling != null && _clock().isBefore(cooling)) {
       throw MoMikanUnavailable('冷却中', connectivity: _lastConnectivity);
     }
-    final last = _lastSent;
-    if (last != null) {
-      final wait = minInterval - _clock().difference(last);
-      if (wait > Duration.zero) await _delay(wait);
-    }
-    _lastSent = _clock();
+    await _pace();
     final uri = Uri.parse('$_base$pathAndQuery');
     // 测试时不连真站（MoTestNetGuard）。
     if (MoTestNetGuard.blocks(uri.host)) {
@@ -215,12 +250,11 @@ class MoMikanClient {
       // 超时管整个请求：以前只包了读响应体，对方迟迟不回响应头时要等到底层自己放弃。
       r = await client.send(req).then(http.Response.fromStream).timeout(timeout);
     } on TimeoutException {
-      _fail(connectivity: true);
+      _fail('超时，${timeout.inSeconds} 秒没有取完', connectivity: true);
       throw const MoMikanUnavailable('超时', connectivity: true);
     } catch (e) {
       final conn = moIsConnectivityError(e);
-      _fail(connectivity: conn);
-      debugPrint('[MoMikanClient] 网络错误 ${e.runtimeType}: $e');
+      _fail('网络错误 ${e.runtimeType}: $e', connectivity: conn);
       // 界面上只写「网络错误」（类名和原话只进日志，界面上写中文）
       throw MoMikanUnavailable('网络错误', connectivity: conn);
     }
@@ -229,7 +263,10 @@ class MoMikanClient {
       throw const MoMikanNotFound();
     }
     if (r.statusCode == 429 || r.statusCode >= 500) {
-      _fail(connectivity: false, retryAfter: int.tryParse(r.headers['retry-after'] ?? ''));
+      _fail('HTTP ${r.statusCode}',
+          connectivity: false,
+          retryAfter: MoFeedClient.retryAfterOf(r.headers['retry-after'], now: _clock())?.inSeconds,
+          tooMany: r.statusCode == 429);
       throw MoMikanUnavailable('HTTP ${r.statusCode}', status: r.statusCode);
     }
     if (r.statusCode < 200 || r.statusCode >= 300) {
@@ -249,9 +286,12 @@ class MoMikanClient {
     _coolingUntil = null;
   }
 
-  void _fail({required bool connectivity, int? retryAfter}) {
+  /// [why] 只进日志。
+  void _fail(String why, {required bool connectivity, int? retryAfter, bool tooMany = false}) {
     _failures++;
     _lastConnectivity = connectivity;
+    _failedAt = _clock();
+    _askedToWait = tooMany || (retryAfter != null && retryAfter > 0);
     var wait = const Duration(seconds: 30) * math.pow(2, math.min(_failures - 1, 10)).toInt();
     if (wait > const Duration(minutes: 30)) wait = const Duration(minutes: 30);
     if (retryAfter != null && retryAfter > 0) {
@@ -259,6 +299,7 @@ class MoMikanClient {
       wait = asked > const Duration(minutes: 30) ? const Duration(minutes: 30) : asked;
     }
     _coolingUntil = _clock().add(wait);
+    debugPrint('[MoMikan] 没取到：$why；${wait.inSeconds} 秒内不再自动请求');
   }
 
   Future<({T value, DateTime fetchedAt, Object? error})> _cached<T>(String kind, String key, Duration ttl,
@@ -292,12 +333,12 @@ class MoMikanClient {
       _cached<MoMikanBangumi>('mikan_page', '$id', pageTtl, () async => MoMikanParser.bangumiPage(id, await _get('/Home/Bangumi/$id')),
           (v) => v.toJson(), (j) => MoMikanBangumi.fromJson((j! as Map).cast<String, Object?>()), refresh: refresh);
 
-  /// 一个字幕组的全部发布（「显示更多」，30 分钟缓存）。
-  Future<List<MoMikanRow>> expand(int bangumiId, int groupId) async => (await _cached<List<MoMikanRow>>(
+  /// 一个字幕组的全部发布（「显示更多」，最多 [expandTake] 条），存着的不到 [maxAge] 就用存着的。
+  Future<List<MoMikanRow>> expand(int bangumiId, int groupId, {Duration maxAge = expandTtl}) async => (await _cached<List<MoMikanRow>>(
         'mikan_expand',
         '$bangumiId|$groupId',
-        pageTtl,
-        () async => MoMikanParser.expandTable(await _get('/Home/ExpandEpisodeTable?bangumiId=$bangumiId&subtitleGroupId=$groupId&take=65')),
+        maxAge,
+        () async => MoMikanParser.expandTable(await _get('/Home/ExpandEpisodeTable?bangumiId=$bangumiId&subtitleGroupId=$groupId&take=$expandTake')),
         (v) => [for (final r in v) r.toJson()],
         (j) => [for (final r in (j! as List)) MoMikanRow.fromJson((r as Map).cast<String, Object?>())],
       ))
@@ -332,12 +373,7 @@ class MoMikanClient {
         if (cooling != null && _clock().isBefore(cooling)) {
           throw MoMikanUnavailable('冷却中', connectivity: _lastConnectivity);
         }
-        final last = _lastSent;
-        if (last != null) {
-          final wait = minInterval - _clock().difference(last);
-          if (wait > Duration.zero) await _delay(wait);
-        }
-        _lastSent = _clock();
+        await _pace();
         final h = Uri.parse(_base).host;
         if (MoTestNetGuard.blocks(h)) {
           debugPrint('[MoMikan] 测试环境不连真站：$h');
@@ -354,7 +390,8 @@ class MoMikanClient {
   }
 
   void markOk() => _ok();
-  void markFailed({required bool connectivity, int? retryAfter}) => _fail(connectivity: connectivity, retryAfter: retryAfter);
+  void markFailed(String why, {required bool connectivity, int? retryAfter, bool tooMany = false}) =>
+      _fail(why, connectivity: connectivity, retryAfter: retryAfter, tooMany: tooMany);
 }
 
 /// 蜜柑站点订阅源的拉取闸门：走 [MoMikanClient] 的串行队列、间隔和冷却，地址里的主机换成设置里的；
@@ -396,9 +433,9 @@ class MoMikanFeedGate implements MoFeedSiteGate {
     } on MoFeedException catch (e) {
       switch (e.kind) {
         case MoFeedErrorKind.unreachable || MoFeedErrorKind.timeout || MoFeedErrorKind.hostNotFound || MoFeedErrorKind.proxy:
-          c.markFailed(connectivity: true);
+          c.markFailed('订阅源 ${e.kind.name}', connectivity: true);
         case MoFeedErrorKind.http when e.status == 429 || (e.status ?? 0) >= 500:
-          c.markFailed(connectivity: false);
+          c.markFailed('订阅源 HTTP ${e.status}', connectivity: false, retryAfter: e.retryAfter?.inSeconds, tooMany: e.status == 429);
         default:
           c.markOk();
       }

@@ -1,5 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+
+/// 摩多：现在开着几个 [showInViewDialog] 的弹窗。先出的提示条照它让开，见 `BlurSnackBar.show`。
+final ValueNotifier<int> moInViewDialogs = ValueNotifier<int>(0);
 
 /// Shows a Material dialog without letting Flutter Windowing promote it to a
 /// separate native window on Windows.
@@ -54,7 +59,7 @@ Future<T?> showInViewDialog<T>({
   final resolvedBarrierLabel = barrierLabel ??
       MaterialLocalizations.of(context).modalBarrierDismissLabel;
 
-  return navigator.push<T>(
+  final done = navigator.push<T>(
     RawDialogRoute<T>(
       settings: routeSettings,
       requestFocus: requestFocus,
@@ -65,6 +70,9 @@ Future<T?> showInViewDialog<T>({
       barrierColor: resolvedBarrierColor,
       barrierLabel: resolvedBarrierLabel,
       pageBuilder: (dialogContext, animation, secondaryAnimation) {
+        // 摩多：大小和四边的留白照整个窗口现在的，不照打开它的那个页面的：页面底下给播放小球让出了一块，弹窗盖在
+        // 整个窗口上，不用让；开着时改窗口大小，弹窗也跟着排。
+        final window = MediaQuery.of(dialogContext);
         Widget dialog = themes.wrap(Builder(builder: builder));
         if (useSafeArea) {
           dialog = SafeArea(child: dialog);
@@ -74,7 +82,12 @@ Future<T?> showInViewDialog<T>({
           child: Theme(
             data: themeData,
             child: MediaQuery(
-              data: mediaQueryData,
+              data: mediaQueryData.copyWith(
+                size: window.size,
+                padding: window.padding,
+                viewPadding: window.viewPadding,
+                viewInsets: window.viewInsets,
+              ),
               child: dialog,
             ),
           ),
@@ -82,4 +95,7 @@ Future<T?> showInViewDialog<T>({
       },
     ),
   );
+  moInViewDialogs.value++;
+  unawaited(done.whenComplete(() => moInViewDialogs.value--));
+  return done;
 }

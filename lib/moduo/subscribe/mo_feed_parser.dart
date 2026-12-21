@@ -5,8 +5,8 @@ import 'package:xml/xml.dart';
 
 /// 订阅源里的一条。
 ///
-/// [magnet]、[torrentUrl] 可能带用户在资源站的私人密钥：只在内存里，加任务那一下交给
-/// qBittorrent，不写数据库、不写日志。
+/// [magnet]、[torrentUrl] 可能带用户在资源站的私人密钥：粘贴的订阅源的只在内存里，加任务那一下交给
+/// qBittorrent，不写数据库。公开站点的订阅源（从番剧页建的）才存一份在本机。都不写日志。
 class MoFeedItem {
   const MoFeedItem({
     required this.title,
@@ -42,6 +42,30 @@ class MoFeedItem {
 
   /// 交给 qBittorrent 的地址：磁链优先，其次种子地址。都没有时这一条不能下。
   String? get downloadUrl => magnet ?? torrentUrl;
+
+  Map<String, Object?> toJson() => {
+        'title': title,
+        if (guid != null) 'guid': guid,
+        if (link != null) 'link': link,
+        if (magnet != null) 'magnet': magnet,
+        if (torrentUrl != null) 'torrent': torrentUrl,
+        if (infoHash != null) 'hash': infoHash,
+        if (size != null) 'size': size,
+        if (published != null) 'at': published!.toIso8601String(),
+        if (category != null) 'category': category,
+      };
+
+  static MoFeedItem fromJson(Map<String, Object?> j) => MoFeedItem(
+        title: j['title']! as String,
+        guid: j['guid'] as String?,
+        link: j['link'] as String?,
+        magnet: j['magnet'] as String?,
+        torrentUrl: j['torrent'] as String?,
+        infoHash: j['hash'] as String?,
+        size: j['size'] as int?,
+        published: DateTime.tryParse(j['at'] as String? ?? ''),
+        category: j['category'] as String?,
+      );
 
   /// 去重键的 SHA-1（infohash → guid → 种子地址 → 链接 → 标题）。只存哈希，不存原文
   /// （原文可能带密钥）。

@@ -361,6 +361,8 @@ final List<_Spec> _bracketOnlySpecs = <_Spec>[
   _Spec(_ci('$_b0(?:Batch|Complete)$_b1'), _SpecField.batch),
   _Spec(_ci('$_b0(?:Raws?|Dub|Sub|Subbed|Dubbed|Fixed)$_b1'),
       _SpecField.noise),
+  // 分类：`[GM-Team][国漫][作品名]`。整个括号就是它才算，作品名里有这两个字的不动。
+  _Spec(RegExp(r'^\s*(?:国漫|國漫|国创|國創|日漫|美漫|国产(?:动画|动漫)|國產(?:動畫|動漫)|动画|動畫|动漫|動漫)\s*$'), _SpecField.noise),
 ];
 
 /// 类型标记：(正则, 类型)。数字和版本号在 [_kindTail] 里统一处理。

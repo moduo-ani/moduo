@@ -48,7 +48,7 @@ void main() {
       final path = await v5();
       final store = await MoFeedStore.openAt(path, factory: databaseFactoryFfi);
       expect(File('$path.v5.bak').existsSync(), isTrue);
-      expect(await store.db.getVersion(), 6);
+      expect(await store.db.getVersion(), MoFeedStore.version);
       final live = {for (final r in await store.db.query('follows', where: 'deleted = 0')) r['id']: r};
       expect(live.keys.toSet(), {'f1', 'f3'}, reason: 'f2 和 f1 是同一部，并到早建的 f1');
       expect(live['f1']!['collection'], 3);
@@ -58,13 +58,15 @@ void main() {
       expect((await store.db.query('rules', where: "id = 'r1'")).single['follow_id'], 'f1');
       expect((await store.db.query('rules', where: "id = 'r1'")).single['feed_scoped'], 1);
       expect((await store.db.query('feeds')).single['site_key'], 'mikan:3141:583');
-      for (final t in ['episode_marks', 'sync_state', 'kv']) {
+      for (final t in ['episode_marks', 'sync_state']) {
         expect(await store.db.query(t), isEmpty, reason: t);
       }
+      // 只有「累计上限已经合过」那一笔。
+      expect([for (final r in await store.db.query('kv')) r['key']], ['caps_merged'], reason: 'kv');
       await store.db.close();
       // 再开一次：不再备份、不出错。
       final again = await MoFeedStore.openAt(path, factory: databaseFactoryFfi);
-      expect(await again.db.getVersion(), 6);
+      expect(await again.db.getVersion(), MoFeedStore.version);
       await again.db.close();
     });
 
@@ -83,6 +85,42 @@ void main() {
       expect(await check.getVersion(), 5);
       expect(await check.query('feeds'), hasLength(1));
       await check.close();
+    });
+  });
+
+  group('看过哪些章节', () {
+    late MoFeedStore store;
+    late MoTracking t;
+    setUp(() async {
+      store = await MoFeedStore.openAt(inMemoryDatabasePath, factory: databaseFactoryFfi);
+      t = MoTracking(store: () async => store, episodesOf: (_) async => null, subjectOf: (_) async => null);
+    });
+    tearDown(() => store.db.close());
+
+    test('没有记录、只标了状态：都没看过', () async {
+      expect(await t.watchedChapters(1, _eps(12)), isEmpty);
+      await t.setCollection(1, MoCollection.doing);
+      expect(await t.watchedChapters(1, [const MoBgmEpisode(id: 100, type: 0, sort: 0, ep: 0), ..._eps(12)]), isEmpty, reason: '第 0 集也不算');
+    });
+
+    test('「看到第 N 集」但没有逐集的：前 N 集，番外不算；第二季按条目内的集号', () async {
+      await t.setEpStatus(1, 3);
+      expect(await store.db.query('episode_marks'), isEmpty, reason: '不知道剧集，只存了数字');
+      expect(await t.watchedChapters(1, _eps(12)), {101, 102, 103});
+      final season2 = [for (var i = 1; i <= 12; i++) MoBgmEpisode(id: 1000 + i, type: 0, sort: 12.0 + i, ep: i.toDouble())];
+      expect(await t.watchedChapters(1, season2), {1001, 1002, 1003});
+      // 和番剧页打开时补出来的一样。
+      final before = await t.watchedChapters(1, _eps(12));
+      await t.reconcile(1, _eps(12));
+      expect((await t.record(1)).watched, before);
+    });
+
+    test('逐集标过的照标的：标回没看的不算，往后单独看过的算', () async {
+      await t.setEpStatus(1, 5, episodes: _eps(12));
+      await t.markEpisode(1, 103, ep: 3, state: MoEpisodeState.none);
+      expect(await t.watchedChapters(1, _eps(12)), {101, 102, 104, 105});
+      await t.markEpisode(1, 1001, ep: 1, main: false);
+      expect(await t.watchedChapters(1, _eps(12)), {101, 102, 104, 105}, reason: '番外不算');
     });
   });
 

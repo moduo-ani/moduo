@@ -118,6 +118,9 @@ abstract class MoLibraryLister {
 /// SQL：归本机扫描、识别的文件和组（[MoSourceKind.ownedHere]）。
 const String moOwnedHereSql = "source_kind != 'moduo'";
 
+/// SQL：另一台摩多上的文件。
+const String moOnPeerSql = "source_kind = 'moduo'";
+
 /// 列目录时跳过的系统文件夹。
 bool moIsIgnoredFolderName(String name) {
   final n = name.trim();

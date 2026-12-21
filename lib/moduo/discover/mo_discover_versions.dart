@@ -16,6 +16,7 @@ import 'package:nipaplay/moduo/library/mo_library_store.dart';
 import 'package:nipaplay/moduo/library/mo_library_recognition_store.dart';
 import 'package:nipaplay/moduo/media/mo_release_name.dart';
 import 'package:nipaplay/moduo/net/mo_net.dart';
+import 'package:nipaplay/moduo/series/mo_episode_state.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feeds.dart';
 import 'package:nipaplay/moduo/subscribe/mo_release_version.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
@@ -30,20 +31,12 @@ class MoVersionEpisode {
 
   /// 单集条目（剧场版这些）里没有集数的发布：算第 1 集。
   final bool single;
-  double? get episode => release.episode ?? _range?.$1 ?? (single && !release.isBatch ? 1 : null);
-  double? get episodeEnd => release.episodeEnd ?? _range?.$2;
+  double? get episode => release.episode ?? _range?.from ?? (single && !release.isBatch ? 1 : null);
+  double? get episodeEnd => release.episodeEnd ?? _range?.to;
   int get version => release.version ?? 1;
 
   /// 解析器只标了合集、没给集数时，从标题里的「[01-04 合集]」「01~12」补范围。
-  (double, double)? get _range {
-    if (release.episode != null || !release.isBatch) return null;
-    final m = _rangeRe.firstMatch(row.title);
-    if (m == null) return null;
-    final a = double.parse(m.group(1)!), b = double.parse(m.group(2)!);
-    return b > a ? (a, b) : null;
-  }
-
-  static final _rangeRe = RegExp(r'[\[【\s](\d{1,3})\s*[-~～]\s*(\d{1,3})(?=[\s\]】]|合集|Fin|END)');
+  ({double from, double to})? get _range => release.episode != null ? null : moBatchRange(release, row.title);
 }
 
 /// 版本表的一行：一个字幕组里的一种版本（分辨率 + 版本签名）。合集单独一行。
@@ -110,6 +103,7 @@ bool moSubjectSingle(MoBgmCatalogItem s) => s.platform.contains('剧场版') || 
 
 abstract final class MoVersionMiscText {
   static const name = '合集和其他';
+  static const batch = '合集';
 }
 
 /// 把蜜柑番剧页按「字幕组 × 版本签名」排成版本表。纯函数。
@@ -254,10 +248,51 @@ class MoVersionsResult {
   bool get stale => state == MoVersionsState.ok && error != null;
 }
 
-/// 一集在本机的情况（照订阅的判断）。
-enum MoEpisodeLocal { none, inLibrary, inQbit, downloaded }
+/// 一部番在几个站上的字幕组版本，合在一起的。「片源」画它，订阅框的字幕组一列也从它来。
+class MoShowVersions {
+  const MoShowVersions({this.mikan, this.sites = const {}, this.merged, this.full = const {}});
 
-/// 番剧页的版本表和选集下载。这一步不做订阅。
+  /// 没取完时 null。
+  final MoVersionsResult? mikan;
+
+  /// 没有这一项是还在取。
+  final Map<MoReleaseSite, MoSiteVersionsResult> sites;
+
+  /// 蜜柑和别的站合起来的；别的站都没有时 null。
+  final MoMergedVersions? merged;
+
+  /// 蜜柑的番剧页只列了一部分的组，取回来的完整列表。
+  final Map<int, MoVersionGroup> full;
+
+  static MoShowVersions of(MoVersionsResult? mikan, Map<MoReleaseSite, MoSiteVersionsResult> sites,
+      {required bool single, Map<int, MoVersionGroup> full = const {}}) {
+    final ok = mikan != null && mikan.state == MoVersionsState.ok;
+    final siteOk = [for (final v in sites.values) if (v.state == MoSiteVersionsState.ok) v];
+    MoMergedVersions? merged;
+    if (siteOk.isNotEmpty) {
+      if (ok && mikan.page == null) {
+        // 没有蜜柑原页（测试注入的结果）：蜜柑的组照旧，别站的另起。
+        final m = moMergeVersions(null, siteOk, single: single);
+        merged = MoMergedVersions([...mikan.groups.where((g) => !g.misc), ...m.groups], m.extraRows);
+      } else {
+        merged = moMergeVersions(ok ? mikan.page : null, siteOk, single: single);
+      }
+    }
+    return MoShowVersions(mikan: mikan, sites: sites, merged: merged, full: full);
+  }
+
+  int? get mikanId => mikan?.mikanId;
+
+  /// 几个站都有结果了。
+  bool get done => mikan != null && sites.length == MoReleaseSite.values.length;
+
+  List<MoVersionGroup> get all => merged?.groups ?? mikan?.groups ?? const [];
+
+  /// 字幕组，「片源」里的顺序；不含「合集和其他」。
+  List<MoVersionGroup> get groups => [for (final g in all) if (!g.misc) full[g.id] ?? g];
+}
+
+/// 番剧页「片源」的版本表、下载和从这里订阅。
 class MoDiscoverVersions {
   MoDiscoverVersions({
     MoMikanClient? client,
@@ -329,7 +364,7 @@ class MoDiscoverVersions {
     );
   }
 
-  /// 番剧的版本表。
+  /// 番剧的版本表。[refresh]：用户点了「刷新」或「重试」，不用缓存，也不受冷却限制（[MoMikanClient.retryByUser]）。
   Future<MoVersionsResult> versions(MoBgmCatalogItem subject, {bool refresh = false}) async {
     if (_client == null) await MoMikanSettings.load();
     if (!MoMikanSettings.enabled) return const MoVersionsResult(MoVersionsState.off);
@@ -338,6 +373,7 @@ class MoDiscoverVersions {
     try {
       final m = await _matcherOf();
       final c = await _clientOf();
+      if (refresh) c.retryByUser();
       var match = await m.match(subject.id, nameCn: subject.nameCn, name: subject.name);
       manual = match.from == MoMikanFrom.manual;
       ({MoMikanBangumi value, DateTime fetchedAt, Object? error})? page;
@@ -404,13 +440,15 @@ class MoDiscoverVersions {
     if (!MoReleaseSiteSettings.enabled(site)) return MoSiteVersionsResult(site, MoSiteVersionsState.off);
     if (_client != null && !_siteClients.containsKey(site)) return MoSiteVersionsResult(site, MoSiteVersionsState.off);
     final chapters = (await downloads.libraryChaptersOf(subject.id)).chapters;
-    return moSiteVersions(await siteClient(site), subject, chapters: chapters, refresh: refresh);
+    final c = await siteClient(site);
+    if (refresh) c.retryByUser();
+    return moSiteVersions(c, subject, chapters: chapters, refresh: refresh);
   }
 
   /// 一个资源站再取一页（ACG.RIP 的「更早的发布」）。
   Future<MoSiteVersionsResult> siteVersionsMore(MoBgmCatalogItem subject, MoSiteVersionsResult prev) async {
     final chapters = (await downloads.libraryChaptersOf(subject.id)).chapters;
-    return moSiteVersionsMore(await siteClient(prev.site), subject, prev, chapters: chapters);
+    return moSiteVersionsMore((await siteClient(prev.site))..retryByUser(), subject, prev, chapters: chapters);
   }
 
   /// 只在别的资源站上有的组用哪个站订：花园优先（有 infohash），其次 ACG.RIP；那个站这次的结果里要有关键词。
@@ -419,6 +457,56 @@ class MoDiscoverVersions {
     for (final s in MoReleaseSite.values) {
       final r = sites[s];
       if (g.sources.contains(s.id) && r != null && r.keyword != null && r.state == MoSiteVersionsState.ok) return s;
+    }
+    return null;
+  }
+
+  /// 这个组已经订着的那条；粘贴的订阅源不算，它认不出是不是同一个组。
+  ///
+  /// 蜜柑的按「这部番 × 这个组」认。别的站的按组名认，不管当时是从哪个站、用哪个关键词订的：在动漫花园订了以后，蜜柑上也
+  /// 有了这个组的，还是它。
+  MoSubscription? subscriptionOf(int subjectId, MoVersionGroup g, int? mikanId) {
+    if (g.misc) return null;
+    if (!g.siteOnly && mikanId != null) {
+      final key = siteKeyOf(mikanId, g.id);
+      for (final s in subs.subscriptions) {
+        if (s.rule.feedIds.any((id) => feeds.anyFeed(id)?.siteKey == key)) return s;
+      }
+    }
+    final name = moSiteNorm(g.name);
+    if (name.isEmpty) return null;
+    return subs.subscriptions
+        .where((s) => s.follow.subjectId == subjectId && s.rule.subjectScoped && s.rule.groups.any((x) => moSiteNorm(x) == name))
+        .firstOrNull;
+  }
+
+  /// 这个组能不能订：蜜柑的组要对上了蜜柑；别的站的组要知道用哪个站。
+  static bool canSubscribe(MoVersionGroup g, MoShowVersions v) =>
+      !g.misc && (g.siteOnly ? siteToSubscribe(g, v.sites) != null : v.mikanId != null);
+
+  /// 订这个组。
+  Future<MoSubscription> subscribeGroup(MoBgmCatalogItem subject, MoShowVersions v, MoVersionGroup g, MoRule draft, {bool auto = false}) {
+    final site = siteToSubscribe(g, v.sites);
+    return site == null ? subscribe(subject, v.mikanId!, g, draft: draft, auto: auto) : subscribeSite(subject, v.sites[site]!, g, draft: draft, auto: auto);
+  }
+
+  /// 订着的几条里订阅源删掉了的，照原来的站和组再建一个，接着更新。自己粘贴的地址已经没了，建不回来，原样返回。
+  Future<List<String>> reviveFeeds(MoRule rule) async {
+    final out = <String>[];
+    for (final id in rule.feedIds) {
+      final feed = feeds.isRemoved(id) ? feeds.anyFeed(id) : null;
+      final url = feed?.siteKey == null ? null : await _urlOfSiteKey(feed!.siteKey!);
+      out.add(url == null ? id : (await feeds.addSite(url, origin: feed!.origin, siteKey: feed.siteKey!, siteName: feed.siteName)).id);
+    }
+    return out;
+  }
+
+  Future<String?> _urlOfSiteKey(String key) async {
+    final mikan = RegExp(r'^mikan:(\d+):(\d+)$').firstMatch(key);
+    if (mikan != null) return (await _clientOf()).rssUrl(int.parse(mikan[1]!), int.parse(mikan[2]!));
+    for (final s in MoReleaseSite.values) {
+      final keyword = key.startsWith('${s.id}:kw:') ? key.substring('${s.id}:kw:'.length) : '';
+      if (keyword.isNotEmpty) return (await siteClient(s)).rssUrl(keyword);
     }
     return null;
   }
@@ -530,7 +618,7 @@ class MoDiscoverVersions {
   }
 
   /// 「搜索蜜柑计划」对话框：按名字搜番剧。
-  Future<List<MoMikanSearchHit>> searchMikan(String keyword) async => (await _clientOf()).search(keyword.trim());
+  Future<List<MoMikanSearchHit>> searchMikan(String keyword) async => ((await _clientOf())..retryByUser()).search(keyword.trim());
 
   /// 记住手动选的那部（「用这部」）。
   Future<void> pin(int bgmId, int mikanId) async => (await _matcherOf()).pin(bgmId, mikanId);
@@ -567,13 +655,14 @@ class MoDiscoverVersions {
     return m < 1 ? 1 : m;
   }
 
-  /// qBittorrent 里现有的种子 hash（小写）：同一个种子的那一行不能勾。
-  Set<String> qbitHashes() => {for (final t in downloads.torrents) t.hash.toLowerCase()};
-
-  /// 一个组的全部发布（番剧页只显示了一部分时，展开集列表前调），重新排出这个组的几行。[extra] 是并进这个组的
-  /// 别站发布，和蜜柑的完整列表再并一次（同一条留蜜柑的）。
-  Future<MoVersionGroup?> expandGroup(int mikanId, MoVersionGroup group, {List<MoMikanRow> extra = const []}) async {
-    final rows = await (await _clientOf()).expand(mikanId, group.id);
+  /// 一个组的全部发布（番剧页只显示了一部分时），重新排出这个组的几行。完整列表可能是几天前存的，[page] 是番剧页上现取的
+  /// 那几条，按种子合起来；[extra] 是并进这个组的别站发布，再并一次（同一条留蜜柑的）。[refresh]：用户点了「刷新」。
+  Future<MoVersionGroup?> expandGroup(int mikanId, MoVersionGroup group,
+      {List<MoMikanRow> page = const [], List<MoMikanRow> extra = const [], bool refresh = false}) async {
+    final stored = await (await _clientOf())
+        .expand(mikanId, group.id, maxAge: refresh ? MoMikanClient.expandRefreshAfter : MoMikanClient.expandTtl);
+    final fresh = {for (final r in page) r.infoHash};
+    final rows = [...page, for (final r in stored) if (!fresh.contains(r.infoHash)) r];
     final hashes = {for (final r in rows) r.infoHash};
     final titles = {for (final r in rows) r.title.trim().toLowerCase()};
     final more = [
@@ -584,34 +673,20 @@ class MoDiscoverVersions {
             MoMikanBangumi(id: mikanId, title: '', groups: [MoMikanGroup(id: group.id, name: group.name, rows: [...rows, ...more])]))
         .where((g) => !g.misc)
         .toList();
-    return built.isEmpty ? null : MoVersionGroup(id: group.id, name: group.name, rows: built.first.rows);
+    // 取满了就是还有更早的。
+    return built.isEmpty
+        ? null
+        : MoVersionGroup(id: group.id, name: group.name, rows: built.first.rows, hasMore: stored.length >= MoMikanClient.expandTake);
   }
 
-  /// 每集在本机的情况：媒体库已有（比章节）→ qBittorrent 里已有 → 已下载过（摩多加过、后来删了）。
-  Future<Map<String, MoEpisodeLocal>> localStates(int subjectId, List<MoVersionEpisode> episodes) async {
-    final numbers = await downloads.libraryEpisodesOf(subjectId);
-    final chapters = await downloads.libraryChaptersOf(subjectId);
-    final library = MoLibraryEpisodes(numbers: numbers, episodeIds: chapters.ids, chapters: chapters.chapters);
-    final torrents = downloads.torrents;
-    final hashes = {for (final t in torrents) t.hash.toLowerCase()};
-    final qbitEps = {for (final t in torrents) if (t.subjectId == subjectId && t.episode != null) t.episode!};
-    final added = <String>{};
-    try {
-      for (final r in await subs.records(state: 'added', limit: 5000)) {
-        final h = r.infoHash;
-        if (h != null) added.add(h.toLowerCase());
-      }
-    } catch (_) {}
-    return {
-      for (final e in episodes)
-        e.row.infoHash: e.episode != null && library.has(e.episode!)
-            ? MoEpisodeLocal.inLibrary
-            : hashes.contains(e.row.infoHash) || (e.episode != null && qbitEps.contains(e.episode))
-                ? MoEpisodeLocal.inQbit
-                : added.contains(e.row.infoHash)
-                    ? MoEpisodeLocal.downloaded
-                    : MoEpisodeLocal.none,
-    };
+  /// [v] 里的一个组，取回它的完整列表；不用取、或者没有时 null。
+  Future<MoVersionGroup?> fullGroup(MoShowVersions v, MoVersionGroup g, {bool refresh = false}) async {
+    final id = v.mikanId;
+    if (id == null || g.siteOnly) return null;
+    return expandGroup(id, g,
+        page: v.mikan?.page?.groups.where((x) => x.id == g.id).firstOrNull?.rows ?? const [],
+        extra: v.merged?.extraRows[g.id] ?? const [],
+        refresh: refresh);
   }
 
   /// 下载选中的集：每集一个任务，走下载页的添加（种子文件摩多自己取回并核对 infohash，`bgm:`、`ep:` 标签，

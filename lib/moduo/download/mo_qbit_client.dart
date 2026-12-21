@@ -392,6 +392,10 @@ class MoQbitClient {
     await _send('POST', v.usesStopStart ? 'torrents/start' : 'torrents/resume', form: {'hashes': _hashes(hashes)});
   }
 
+  /// 重新检查硬盘上的文件，缺的算没下。文件不见了的任务（`missingFiles`）只有先查过才能再下：直接 [start] 时它拿存着的进度去对，
+  /// 对不上，又退回 `missingFiles`。
+  Future<void> recheck(List<String> hashes) => _send('POST', 'torrents/recheck', form: {'hashes': _hashes(hashes)});
+
   /// 删除任务；[deleteFiles] 为 true 时连 qBittorrent 那台机器上的文件一起删。
   Future<void> delete(List<String> hashes, {required bool deleteFiles}) =>
       _send('POST', 'torrents/delete', form: {'hashes': _hashes(hashes), 'deleteFiles': '$deleteFiles'});

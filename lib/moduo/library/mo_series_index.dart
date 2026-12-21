@@ -9,6 +9,7 @@ import 'package:nipaplay/moduo/library/mo_library_recognition_store.dart';
 import 'package:nipaplay/moduo/library/mo_library_scanner.dart';
 import 'package:nipaplay/moduo/library/mo_library_store.dart';
 import 'package:nipaplay/moduo/meta/mo_meta_store.dart';
+import 'package:nipaplay/moduo/series/mo_episode_state.dart';
 import 'package:nipaplay/moduo/tracking/mo_tracking.dart';
 
 /// 媒体库中栏的一部番。
@@ -29,6 +30,7 @@ class MoSeriesEntry {
     this.eps = 0,
     this.firstSeen = 0,
     this.posterPath,
+    this.chapters = (count: 0, lastDated: null, lastHasDate: false),
   });
 
   final int subjectId;
@@ -54,6 +56,9 @@ class MoSeriesEntry {
   final int firstSeen;
   final String? posterPath;
 
+  /// 本机存着的章节：本篇有几集、最后一集哪天放送；没存时 0 和 null。
+  final MoChapterEnds chapters;
+
   bool get hasFiles => fileEpisodes.isNotEmpty;
 
   /// 本机有的最大集号。
@@ -61,12 +66,12 @@ class MoSeriesEntry {
 
   DateTime? get startDate => date == null ? null : DateTime.tryParse(date!);
 
-  /// 连载中：开播了，按集数（不知道时按 12 集）再加两周还没播完。
+  /// 连载中：开播了，还没放完。本机存着章节的和番剧页写的「连载中」「已完结」是一个算法（[moCompletionFrom]）；没存的按开播
+  /// 日期估，集数（不知道时按 12 集）再加两周。
   bool airingAt(DateTime now) {
     final start = startDate;
     if (start == null || start.isAfter(now)) return false;
-    final weeks = (eps > 0 ? eps : 12) + 2;
-    return now.difference(start).inDays <= weeks * 7;
+    return moCompletionFrom(total: eps, ends: chapters, start: start, now: now).finished == false;
   }
 
   MoSeriesKind get kind => moSeriesKindOf(platform);
@@ -228,6 +233,7 @@ List<MoSeriesEntry> moBuildSeriesEntries({
   Map<String, DateTime> watchedAt = const {},
   Map<int, int> firstSeen = const {},
   Map<int, String> posters = const {},
+  Map<int, MoChapterEnds> chapters = const {},
 }) {
   final fileEps = <int, Set<double>>{};
   final folderTitle = <int, String>{};
@@ -270,6 +276,7 @@ List<MoSeriesEntry> moBuildSeriesEntries({
           eps: s?.eps ?? 0,
           firstSeen: firstSeen[id] ?? 0,
           posterPath: posters[id],
+          chapters: chapters[id] ?? (count: 0, lastDated: null, lastHasDate: false),
         );
       }(),
   ];
@@ -393,6 +400,7 @@ class MoSeriesIndex extends ChangeNotifier {
       subjects: subjects,
       watchedAt: watchedAt,
       firstSeen: await store.subjectFirstSeen(),
+      chapters: await meta.chapterEnds(ids),
       posters: {for (final id in ids) if (names.posterOf(id) case final p?) id: p},
     );
   }

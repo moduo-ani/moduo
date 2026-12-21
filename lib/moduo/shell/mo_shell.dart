@@ -24,7 +24,6 @@ import 'package:nipaplay/moduo/moduo_services.dart';
 import 'package:nipaplay/moduo/download/anti_leech/mo_anti_leech.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_page.dart';
-import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 import 'package:nipaplay/moduo/discover/mikan/mo_mikan_client.dart';
 import 'package:nipaplay/moduo/discover/sites/mo_release_site.dart';
 import 'package:nipaplay/moduo/discover/sites/mo_site_client.dart';
@@ -936,6 +935,9 @@ class MoShellFrameState extends State<MoShellFrame> with SingleTickerProviderSta
   /// 下载页最后显示的路由：点入口栏的「下载」回到它。
   MoDownloadsRoute? _lastDownloads;
 
+  /// 从首页进的浏览番剧、番剧页、人物页最后显示的那一个：在番剧页开始播放，返回时还在这部番。
+  MoRoute? _lastDiscover;
+
   /// 圆形小窗和播放层之间的过渡（返回时收成圆、点圆时展开）。
   late final AnimationController _mini;
 
@@ -1129,7 +1131,8 @@ class MoShellFrameState extends State<MoShellFrame> with SingleTickerProviderSta
           auto.onPaused = (s) {
             if (!mounted) return;
             BlurSnackBar.show(context, MoAutoText.toast(s.follow.title),
-                actionText: MoAutoText.goSee, onAction: () => _nav.go(const MoRoute.downloads()));
+                actionText: MoAutoText.goSee,
+                onAction: () => _nav.go(moShowRoute(s.follow.subjectId, s.follow.title) ?? const MoRoute.downloads(view: MoDlView.subscriptions)));
           };
           try {
             await auto.attach();
@@ -1161,6 +1164,7 @@ class MoShellFrameState extends State<MoShellFrame> with SingleTickerProviderSta
   void _onNavChanged() {
     final current = _nav.current;
     if (current is MoLibraryRoute) _lastLibrary = current;
+    if (current.page == AppPageIds.discover) _lastDiscover = current;
     // 「添加订阅源」的路由只用一次（页面打开对话框后换掉它），不记成回来的地方。
     if (current is MoDownloadsRoute && !current.addFeed) _lastDownloads = current;
     if (mounted) setState(() {});
@@ -1271,7 +1275,11 @@ class MoShellFrameState extends State<MoShellFrame> with SingleTickerProviderSta
   void _selectPage(String pageId) =>
       _nav.go(switch (pageId) {
         AppPageIds.mediaLibrary => _lastLibrary ?? const MoRoute.library(),
-        AppPageIds.torrent => _lastDownloads ?? const MoRoute.downloads(),
+        AppPageIds.torrent => switch (_lastDownloads) {
+            final r? when !r.undecided => r,
+            _ => moDownloadsStart(MoSubscriptions.instance),
+          },
+        AppPageIds.discover => _lastDiscover ?? const MoRoute.browse(),
         _ => MoRoute.forPage(pageId),
       });
 
@@ -1298,7 +1306,7 @@ class MoShellFrameState extends State<MoShellFrame> with SingleTickerProviderSta
     _firewallHintShown = true;
     // 出过就算看过：点「知道了」、点「×」都一样，以后不再出。
     BlurSnackBar.show(context, MoShellText.firewallHint,
-        actionText: MoShellText.gotIt, onAction: () {}, duration: const Duration(days: 1));
+        actionText: MoShellText.gotIt, onAction: () {}, duration: const Duration(days: 1), behindDialogs: true);
     unawaited(m.dismissFirewallHint());
   }
 
@@ -2430,7 +2438,6 @@ class MoShellFrameState extends State<MoShellFrame> with SingleTickerProviderSta
         controlled: true,
         seriesIndex: MoSeriesIndex.instance,
         onOpenLibrary: (_) => _nav.go(const MoRoute.library()),
-        onOpenSubscription: (id) => _nav.go(MoRoute.downloads(subscriptionId: id)),
         onOpenDownloads: () => _nav.go(const MoRoute.downloads()),
         ),
       );
@@ -2445,7 +2452,6 @@ class MoShellFrameState extends State<MoShellFrame> with SingleTickerProviderSta
         child: MoDownloadsPage(
           active: active,
           addAction: _downloadsAdd,
-          onOpenInDiscover: (s) => _nav.go(MoRoute.subject(MoBgmCatalogItem(id: s.follow.subjectId!, name: '', nameCn: s.follow.title), back: MoRouteText.backDownloads, tab: MoSeriesTab.sources)),
         ),
       );
     }

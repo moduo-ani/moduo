@@ -1,14 +1,18 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
 import 'package:nipaplay/moduo/media/mo_release_name.dart';
+import 'package:nipaplay/moduo/series/mo_episode_state.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feed_client.dart';
+import 'package:nipaplay/moduo/subscribe/mo_feed_schedule.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feed_store.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feeds.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
+import 'package:nipaplay/moduo/subscribe/mo_updates.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 自动下载的设置。
@@ -18,8 +22,8 @@ class MoAutoSettings extends ChangeNotifier {
   static const perRuleKey = 'moduo_auto_per_rule';
   static const totalCapKey = 'moduo_auto_total_cap';
   static const minFreeKey = 'moduo_auto_min_free_gb';
-  static const intervalKey = 'moduo_auto_interval_min';
   static const waitKey = 'moduo_auto_prefer_wait_min';
+  static const checkHereKey = 'moduo_auto_check_here';
 
   /// 「总开关默认开」已经生效过。
   static const defaultOnKey = 'moduo_auto_default_on';
@@ -40,7 +44,7 @@ class MoAutoSettings extends ChangeNotifier {
   /// 每轮全局最多加几条。
   int perRound = 3;
 
-  /// 单条订阅每轮最多加几条。
+  /// 一部番每轮最多加几条，订了几个组合起来数。
   int perRule = 2;
 
   /// 新订阅的累计上限默认值。
@@ -49,8 +53,12 @@ class MoAutoSettings extends ChangeNotifier {
   /// qBittorrent 默认保存位置那块盘剩不到这么多 GB 时全部不加。
   int minFreeGb = 10;
 
-  /// 每个订阅源至少隔多久拉一次（分钟，至少 30）。
-  int intervalMinutes = 30;
+  /// 由这台电脑定时检查订阅源，默认关：关着时不自己去资源站看有没有新集，启动时也不看，只等摩多服务的清单
+  /// （[MoUpdates]）。和 [enabled] 是两回事：那个管新集来了下不下。
+  bool checkHere = false;
+
+  /// 定时检查时，快到该出新集的时候隔多久拉一次；平时更久，见 [MoFeedSchedule]。也是「每轮」的长短。
+  static const interval = Duration(minutes: 30);
 
   /// 到的这条不合版本偏好时，等合偏好的版本多久（分钟）。
   int preferWaitMinutes = 120;
@@ -59,7 +67,6 @@ class MoAutoSettings extends ChangeNotifier {
   bool get loaded => _loaded;
 
   Duration get preferWait => Duration(minutes: preferWaitMinutes);
-  Duration get interval => Duration(minutes: intervalMinutes < 30 ? 30 : intervalMinutes);
   int get minFreeBytes => minFreeGb * 1024 * 1024 * 1024;
 
   Future<void> load() async {
@@ -72,8 +79,8 @@ class MoAutoSettings extends ChangeNotifier {
     perRule = p.getInt(perRuleKey) ?? 2;
     defaultTotalCap = p.getInt(totalCapKey) ?? MoRule.defaultTotalCap;
     minFreeGb = p.getInt(minFreeKey) ?? 10;
-    intervalMinutes = p.getInt(intervalKey) ?? 30;
     preferWaitMinutes = p.getInt(waitKey) ?? 120;
+    checkHere = p.getBool(checkHereKey) ?? false;
     _loaded = true;
     notifyListeners();
   }
@@ -85,7 +92,7 @@ class MoAutoSettings extends ChangeNotifier {
     _defaultOnDone = true;
   }
 
-  Future<void> save({bool? enabled, int? perRound, int? perRule, int? defaultTotalCap, int? minFreeGb, int? intervalMinutes, int? preferWaitMinutes}) async {
+  Future<void> save({bool? enabled, bool? checkHere, int? perRound, int? perRule, int? defaultTotalCap, int? minFreeGb, int? preferWaitMinutes}) async {
     final p = await SharedPreferences.getInstance();
     if (enabled != null) {
       await p.setBool(enabledKey, this.enabled = enabled);
@@ -93,11 +100,11 @@ class MoAutoSettings extends ChangeNotifier {
       await p.setBool(defaultOnKey, true);
       _defaultOnDone = true;
     }
+    if (checkHere != null) await p.setBool(checkHereKey, this.checkHere = checkHere);
     if (perRound != null) await p.setInt(perRoundKey, this.perRound = perRound.clamp(1, 50));
     if (perRule != null) await p.setInt(perRuleKey, this.perRule = perRule.clamp(1, 50));
     if (defaultTotalCap != null) await p.setInt(totalCapKey, this.defaultTotalCap = defaultTotalCap.clamp(1, 9999));
     if (minFreeGb != null) await p.setInt(minFreeKey, this.minFreeGb = minFreeGb.clamp(0, 100000));
-    if (intervalMinutes != null) await p.setInt(intervalKey, this.intervalMinutes = intervalMinutes < 30 ? 30 : intervalMinutes);
     if (preferWaitMinutes != null) await p.setInt(waitKey, this.preferWaitMinutes = preferWaitMinutes.clamp(0, 24 * 60));
     notifyListeners();
   }
@@ -187,7 +194,7 @@ abstract final class MoAutoPause {
     }
     for (final e in candidates) {
       final ep = e.episode;
-      if (ep != null && last > 0 && ep > last + 3) {
+      if (ep != null && last > 0 && ep > last + MoEpNumbers.beyond) {
         final s = moFormatEpisodeNumber(ep);
         return (reason: MoAutoPause.outOfRange(s), detail: s);
       }
@@ -210,7 +217,7 @@ abstract final class MoAutoSkip {
 /// 一条订阅在这一轮里怎么样（订阅页看得出在等什么）。
 class MoAutoRuleStatus {
   const MoAutoRuleStatus(
-      {this.added = 0, this.left = 0, this.waiting = const [], this.picks = 0, this.diskUnchecked = false, this.blockedByDisk = false});
+      {this.added = 0, this.left = 0, this.waiting = const [], this.diskUnchecked = false, this.blockedByDisk = false});
 
   /// 这一轮加了几条。
   final int added;
@@ -221,9 +228,6 @@ class MoAutoRuleStatus {
   /// 在等偏好版本的（集号、等到什么时候）。
   final List<({double episode, DateTime until})> waiting;
 
-  /// 有多个版本、要你挑的集数。
-  final int picks;
-
   /// 保存位置和默认保存路径不在同一块盘：查不了剩余空间，照常加。
   final bool diskUnchecked;
 
@@ -233,11 +237,14 @@ class MoAutoRuleStatus {
 
 /// 自动下载。
 ///
-/// - **只在总开关开着、且至少有一条订阅开着自动下载时才有定时器**；每分钟看一次哪些订阅源到点了
-///   （每个订阅源至少隔 [MoAutoSettings.interval]，出错按 [MoFeedClient.backoff] 退避），拉了就算一轮。
-///   窗口关到托盘时照常；摩多完全退出就不拉，下次启动时订阅源里还在的新条目会补上（第一轮）。
+/// - **只在总开关开着、且至少有一条订阅开着自动下载时才有定时器**，每分钟看一次要不要加。
+/// - 谁去发现新集：默认不定时拉任何订阅源，摩多服务的清单（[MoUpdates]，只有蜜柑计划的）说某几个有新集时才去拉那几个；
+///   清单取不到就等，不退回去自己查。
+///   [MoAutoSettings.checkHere] 开着时由这台电脑定时拉：什么时候到点见 [MoFeedSchedule]，出错按 [MoFeedClient.backoff]
+///   退避，对方说了等多久就等多久；几个一起到点时一个一个来，中间随机隔几秒。窗口关到托盘时照常；摩多完全退出就不拉，
+///   下次启动时订阅源里还在的新条目会补上（第一轮）。
 /// - 只加 `auto_since` 之后发布的；同一集只下一个，版本有歧义的、在等偏好版本的不加。
-/// - **防护全部只停「新加任务」**：每轮全局 / 单条上限（多出的是积压，下一轮接着下）、单条累计上限（到了停这条）、
+/// - **防护全部只停「新加任务」**：每轮全局 / 一部番的上限（多出的是积压，下一轮接着下）、一部番的累计上限（到了这部番的几个组一起停）、
 ///   匹配到别的番或集号超出这部番（[moAutoTooWide]，一条都不加、停这条）、剩余空间（默认盘不够时不加；保存位置不在默认盘上的
 ///   写明查不了，照常加）、qBittorrent 连不上或程序找不到（不加，恢复后自己继续）。**不暂停、不删除、
 ///   不重新校验任何已有任务**（保证做种）。
@@ -251,7 +258,13 @@ class MoAutoDownloader extends ChangeNotifier {
     MoAutoSettings? settings,
     DateTime Function()? clock,
     Timer Function(Duration every, void Function() tick)? timer,
-  })  : _subs = subs,
+    Future<void> Function(Duration wait)? pause,
+    double Function()? random,
+    MoUpdates? updates,
+  })  : _updates = updates,
+        _pause = pause ?? Future<void>.delayed,
+        _random = random ?? Random().nextDouble,
+        _subs = subs,
         _feeds = feeds,
         _downloads = downloads,
         settings = settings ?? MoAutoSettings(),
@@ -267,12 +280,33 @@ class MoAutoDownloader extends ChangeNotifier {
   final MoFeeds? _feeds;
   final MoDownloads? _downloads;
   final MoAutoSettings settings;
+  final MoUpdates? _updates;
   final DateTime Function() _clock;
   final Timer Function(Duration, void Function()) _timerOf;
+  final Future<void> Function(Duration) _pause;
+  final double Function() _random;
 
   MoSubscriptions get subs => _subs ?? MoSubscriptions.instance;
   MoFeeds get feeds => _feeds ?? MoFeeds.instance;
   MoDownloads get downloads => _downloads ?? MoDownloads.instance;
+
+  /// 摩多服务的新集清单。
+  late final MoUpdates updates = (_updates ?? MoUpdates(store: () => feeds.store(), clock: _clock, random: _random))
+    ..addListener(_updatesChanged);
+
+  void _updatesChanged() {
+    if (!_disposed) notifyListeners();
+  }
+
+  /// 开着自动下载的订阅在用的蜜柑计划订阅源。
+  List<MoFeedView> _listed() {
+    if (!_active) return const [];
+    final ids = {for (final s in subs.subscriptions) if (s.rule.auto && !s.rule.deleted) ...s.rule.feedIds};
+    return [for (final v in feeds.feeds) if (ids.contains(v.feed.id) && MoUpdates.covers(v.feed)) v];
+  }
+
+  /// 太久没有新集的消息了，要告诉用户时才有：全部暂停着、由这台电脑自己查、没有开着自动下载的蜜柑计划订阅时都不说。
+  ({bool stopped, Duration lasted})? get outage => settings.checkHere || _listed().isEmpty ? null : updates.outage();
 
   /// 以前一轮匹配到超过这么多条就停下这条订阅；现在积压不再停（[moAutoTooWide]），留着给旧的说明和测试对数。
   static const tooManyThreshold = 5;
@@ -304,18 +338,15 @@ class MoAutoDownloader extends ChangeNotifier {
   /// 开着自动下载的订阅有几条（不管总开关）。
   int get autoCount => subs.subscriptions.where((s) => s.rule.auto && !s.rule.deleted).length;
 
-  /// 下一次去看订阅源大概是什么时候（开着自动下载的订阅用到的订阅源里最早到点的那个）；没在跑时 null。
+  /// 下一次去看订阅源大概是什么时候（开着自动下载的订阅用到的订阅源里最早到点的那个）；没在跑、不由这台电脑定时检查时 null。
   DateTime? nextCheckAt() {
-    if (!_active) return null;
+    if (!_active || !settings.checkHere) return null;
     final now = _clock();
     final ids = {for (final s in subs.subscriptions) if (s.rule.auto && !s.rule.deleted) ...s.rule.feedIds};
     DateTime? next;
     for (final v in feeds.feeds) {
       if (!ids.contains(v.feed.id)) continue;
-      final last = v.feed.lastFetch;
-      final at = last == null || v.items == null
-          ? now
-          : last.add(v.feed.failures > 0 ? feedsBackoff(v.feed.failures) : settings.interval);
+      final at = _fetchAt(v, now);
       if (next == null || at.isBefore(next)) next = at;
     }
     if (next == null) return null;
@@ -326,11 +357,12 @@ class MoAutoDownloader extends ChangeNotifier {
   /// 这条订阅用到的订阅源是不是全都连不上（订阅列表写「订阅源连不上，N 分钟后再试」），连不上时给出
   /// 下一次再试的时间。
   DateTime? feedsDownRetryAt(MoSubscription s) {
+    if (!settings.checkHere) return null;
     final views = [for (final id in s.rule.feedIds) feeds.view(id)].whereType<MoFeedView>().toList();
     if (views.isEmpty || views.any((v) => v.feed.lastError == null || v.feed.failures == 0)) return null;
     DateTime? at;
     for (final v in views) {
-      final t = v.feed.lastFetch?.add(feedsBackoff(v.feed.failures));
+      final t = retryAt(v.feed);
       if (t != null && (at == null || t.isBefore(at))) at = t;
     }
     return at;
@@ -345,7 +377,7 @@ class MoAutoDownloader extends ChangeNotifier {
   // 看一次（qBittorrent 恢复、空间空出来、等的偏好版本到点了能尽快接上），但每轮的数量上限不会因此被绕过。
   DateTime? _roundStart;
   int _roundAdded = 0;
-  final Map<String, int> _roundByRule = {};
+  final Map<String, int> _roundByShow = {};
 
   /// 自动加了任务时调（外框出提示条）。
   void Function(int added)? onAdded;
@@ -377,19 +409,34 @@ class MoAutoDownloader extends ChangeNotifier {
     if (_disposed) return;
     if (_active) {
       if (_timer == null) {
-        _timer = _timerOf(tick, () => unawaited(runOnce()));
+        _timer = _timerOf(tick, _tick);
         // 启动时（和刚打开时）先跑一轮：把订阅源里还在的新条目补上。
-        unawaited(runOnce());
+        _tick();
       }
     } else {
       _timer?.cancel();
       _timer = null;
+      updates.rest();
     }
+  }
+
+  void _tick() {
+    unawaited(runOnce());
+    unawaited(readUpdates());
+  }
+
+  /// 看一眼摩多服务的清单（到点才取），该拉的拉。
+  @visibleForTesting
+  Future<void> readUpdates() async {
+    if (_disposed || !_active) return;
+    if (!feeds.loaded) await feeds.load();
+    await updates.tick(wanted: _listed, pull: checkNow);
   }
 
   @override
   void dispose() {
     _disposed = true;
+    updates.removeListener(_updatesChanged);
     _timer?.cancel();
     _timer = null;
     if (_attached) {
@@ -408,25 +455,43 @@ class MoAutoDownloader extends ChangeNotifier {
     return f;
   }
 
+  /// 清单说这几个订阅源有新集：各拉一次，再看要不要加。不看 [MoAutoSettings.checkHere]；没有开着自动下载的订阅用的不拉。
+  /// 没拉成的、对方要求等的先记着，过一阵再拉。
+  Future<void> checkNow(Iterable<String> feedIds) async {
+    if (!_active) return;
+    _asked.addAll(feedIds);
+    await _running;
+    await runOnce();
+  }
+
+  final Set<String> _asked = {};
+
   Future<void> _run() async {
     if (_disposed || !_active) return;
     if (!feeds.loaded) await feeds.load();
-    final now = _clock();
-    final auto = [for (final s in subs.subscriptions) if (s.rule.auto && !s.rule.deleted) s];
     // 1. 拉到点的订阅源（只拉开着自动下载的订阅用到的）。
-    final feedIds = {for (final s in auto) ...s.rule.feedIds};
-    for (final v in feeds.feeds) {
-      final f = v.feed;
-      if (!feedIds.contains(f.id)) continue;
-      final fresh = v.items == null; // 这次打开摩多以后还没拉过：启动补上
-      if (fresh || _dueFor(f, now)) {
-        try {
-          await feeds.refresh(f.id);
-        } catch (e) {
-          debugPrint('[MoAuto] 拉订阅源 ${f.id} 出错：${e.runtimeType}');
-        }
+    final feedIds = {for (final s in subs.subscriptions) if (s.rule.auto && !s.rule.deleted) ...s.rule.feedIds};
+    _asked.retainAll(feedIds);
+    final started = _clock();
+    final due = [
+      for (final v in feeds.feeds)
+        if (feedIds.contains(v.feed.id) && feeds.canAutoFetch(v.feed) && _due(v, started)) v.feed.id,
+    ];
+    for (final (i, id) in due.indexed) {
+      // 几个一起到点（比如刚启动、刚从睡眠醒来）：一个一个来。
+      if (i > 0) await _pause(Duration(milliseconds: 4000 + (_random() * 8000).round()));
+      if (_disposed || !_active) return;
+      if (!settings.checkHere && !_asked.contains(id)) continue;
+      final before = feeds.view(id)?.feed.lastFetch;
+      try {
+        await feeds.refresh(id);
+      } catch (e) {
+        debugPrint('[MoAuto] 拉订阅源 $id 出错：${e.runtimeType}');
       }
+      final f = feeds.view(id)?.feed;
+      if (f == null || (f.failures == 0 && f.lastFetch != before)) _asked.remove(id);
     }
+    final now = _clock();
     // 2. 整体能不能加。
     block = null;
     if (downloads.managedMissing) {
@@ -440,19 +505,19 @@ class MoAutoDownloader extends ChangeNotifier {
     freeBytes = free;
     diskLow = block == null && free != null && free < settings.minFreeBytes;
     final defaultPath = block == null ? await downloads.defaultSavePath() : '';
-    if (_roundStart == null || !now.isBefore(_roundStart!.add(settings.interval))) {
+    if (_roundStart == null || !now.isBefore(_roundStart!.add(MoAutoSettings.interval))) {
       _roundStart = now;
       _roundAdded = 0;
-      _roundByRule.clear();
+      _roundByShow.clear();
     }
     var globalLeft = settings.perRound - _roundAdded;
     var total = 0;
     status.clear();
-    for (final s0 in auto) {
-      // 拉订阅源要等一阵：这期间暂停了全部、关掉了这条、取消了订阅，就不加。
+    for (final s0 in subs.subscriptions) {
+      // 拉订阅源要等一阵：这期间暂停了全部、关掉了这条、取消了订阅，就不加；刚打开的也一起看。
       if (_disposed || !settings.enabled) break;
       final s = subs.byId(s0.id);
-      if (s == null || !s.rule.auto) continue;
+      if (s == null || !s.rule.auto || s.rule.deleted) continue;
       final ctx = await subs.contextFor(subjectId: s.follow.subjectId, ruleId: s.id);
       final checks = moEvaluateRule(
         s.rule,
@@ -476,9 +541,8 @@ class MoAutoDownloader extends ChangeNotifier {
           if (c.skip == MoSkipReason.waitingPreferred && isNew(c) && c.entry.episode != null)
             (episode: c.entry.episode!, until: c.waitUntil!),
       ];
-      final picks = {for (final c in checks) if (c.skip == MoSkipReason.needsPick && isNew(c)) c.entry.episode}.length;
+      _plans[s.id] = (releases: MoFeedSchedule.releasesOf(checks), waiting: waiting.isNotEmpty);
       for (final c in checks) {
-        if (c.skip == MoSkipReason.needsPick && isNew(c)) await subs.recordSkipped(s, c.entry, MoSkipReason.needsPick.name);
         // 同一部番的另一条订阅已经下了这一集：记下来，记录里看得出这条为什么没下。
         if (c.skip == MoSkipReason.otherSubscription && isNew(c)) {
           await subs.recordSkipped(s, c.entry, '${MoSkipReason.otherSubscription.name}:${c.detail ?? ''}');
@@ -496,48 +560,50 @@ class MoAutoDownloader extends ChangeNotifier {
         }
         await subs.setAuto(s, false, reason: wide.reason);
         onPaused?.call(s);
-        status[s.id] = MoAutoRuleStatus(waiting: waiting, picks: picks);
+        status[s.id] = MoAutoRuleStatus(waiting: waiting);
         continue;
       }
       if (block != null || candidates.isEmpty) {
         for (final e in block == null ? const <MoFeedEntry>[] : candidates) {
           await subs.recordSkipped(s, e, block == MoAutoBlock.qbitIdle ? MoAutoSkip.qbitIdle : MoAutoSkip.qbit);
         }
-        status[s.id] = MoAutoRuleStatus(waiting: waiting, picks: picks, diskUnchecked: otherDisk);
+        status[s.id] = MoAutoRuleStatus(waiting: waiting, diskUnchecked: otherDisk);
         continue;
       }
       if (diskLow && !otherDisk) {
         for (final e in candidates) {
           await subs.recordSkipped(s, e, MoAutoSkip.disk);
         }
-        status[s.id] = MoAutoRuleStatus(waiting: waiting, picks: picks, blockedByDisk: true);
+        status[s.id] = MoAutoRuleStatus(waiting: waiting, blockedByDisk: true);
         continue;
       }
-      final capLeft = s.rule.totalCap - s.rule.addedCount;
+      // 上限一部番一份，几个组合起来数。
+      final limit = subs.limitOf(s);
+      final capLeft = limit.cap - limit.added;
       if (capLeft <= 0) {
         for (final e in candidates) {
           await subs.recordSkipped(s, e, MoAutoSkip.cap);
         }
-        await subs.setAuto(s, false, reason: MoAutoPause.cap);
-        onPaused?.call(s);
-        status[s.id] = MoAutoRuleStatus(waiting: waiting, picks: picks);
+        await _stopAtCap(s);
+        status[s.id] = MoAutoRuleStatus(waiting: waiting);
         continue;
       }
-      final ruleLeft = settings.perRule - (_roundByRule[s.id] ?? 0);
-      final n = [ruleLeft, capLeft, globalLeft].reduce((a, b) => a < b ? a : b);
+      final show = s.follow.subjectId?.toString() ?? s.id;
+      final showLeft = settings.perRule - (_roundByShow[show] ?? 0);
+      final n = [showLeft, capLeft, globalLeft].reduce((a, b) => a < b ? a : b);
       final take = n <= 0 ? const <MoFeedEntry>[] : candidates.take(n).toList();
       final added = take.isEmpty ? 0 : await subs.download(s, take, reason: 'auto');
       globalLeft -= added;
       total += added;
       _roundAdded += added;
-      _roundByRule[s.id] = (_roundByRule[s.id] ?? 0) + added;
+      _roundByShow[show] = (_roundByShow[show] ?? 0) + added;
       final after = subs.byId(s.id);
-      if (after != null && after.rule.addedCount >= after.rule.totalCap) {
-        await subs.setAuto(after, false, reason: MoAutoPause.cap);
-        onPaused?.call(after);
+      if (after != null) {
+        final now = subs.limitOf(after);
+        if (now.added >= now.cap) await _stopAtCap(after);
       }
       status[s.id] = MoAutoRuleStatus(
-          added: added, left: candidates.length - added, waiting: waiting, picks: picks, diskUnchecked: otherDisk);
+          added: added, left: candidates.length - added, waiting: waiting, diskUnchecked: otherDisk);
       if (globalLeft <= 0) break;
     }
     lastRunAt = now;
@@ -546,15 +612,72 @@ class MoAutoDownloader extends ChangeNotifier {
     if (total > 0) onAdded?.call(total);
   }
 
-  bool _dueFor(MoFeed f, DateTime now) {
-    final last = f.lastFetch;
-    if (last == null) return true;
-    final wait = f.failures > 0 ? feedsBackoff(f.failures) : settings.interval;
-    return !now.isBefore(last.add(wait));
+  /// 到了累计上限：这部番开着的几个组一起停。
+  Future<void> _stopAtCap(MoSubscription sub) async {
+    for (final s in subs.sameShow(sub)) {
+      if (s.rule.auto) await subs.setAuto(s, false, reason: MoAutoPause.cap);
+    }
+    onPaused?.call(sub);
   }
 
-  /// 订阅源出错后的退避（和 [MoFeedClient.backoff] 一样：30 分钟起翻倍，最多 6 小时）。
-  static Duration feedsBackoff(int failures) => MoFeedClient.backoff(failures);
+  /// 每条订阅各集是什么时候发布的、是不是在等偏好的版本（规则 id → …），上一轮看订阅源条目时记下。
+  final Map<String, ({List<DateTime> releases, bool waiting})> _plans = {};
+
+  /// 每个订阅源这一次用的随机数，拉过一次换一个（订阅源 id → 哪一次、数）。
+  final Map<String, (DateTime, double)> _spreads = {};
+
+  double _spreadOf(String feedId, DateTime last) {
+    final had = _spreads[feedId];
+    if (had != null && had.$1 == last) return had.$2;
+    final r = _random();
+    _spreads[feedId] = (last, r);
+    return r;
+  }
+
+  bool _due(MoFeedView v, DateTime now) {
+    final f = v.feed;
+    final failed = feeds.triedThisRun(f.id) ? retryAt(f) : null;
+    if (_asked.contains(f.id) && feeds.refreshAvailableAt(f) == null && !(failed?.isAfter(now) ?? false)) return true;
+    return settings.checkHere && !_fetchAt(v, now).isAfter(now);
+  }
+
+  /// 定时检查时，这个订阅源什么时候该去拉。上次没拉成的，打开摩多后先试一次，再没成才按退避；手上没有条目的打开后就补上，
+  /// 刚关掉又打开的等满间隔。
+  DateTime _fetchAt(MoFeedView v, DateTime now) {
+    final f = v.feed, last = f.lastFetch, items = v.items;
+    final hold = feeds.serverHold(f);
+    if (last == null) return hold ?? now;
+    if (f.failures > 0) return feeds.triedThisRun(f.id) ? retryAt(f)! : hold ?? now;
+    if (items == null) {
+      final at = last.add(MoAutoSettings.interval);
+      return hold != null && hold.isAfter(at) ? hold : at;
+    }
+    final r = _spreadOf(f.id, last);
+    final every = last.add(MoFeedSchedule.spread(MoAutoSettings.interval, r));
+    DateTime? at;
+    if (f.isSite || !MoFeedSchedule.rollsFast(items)) {
+      for (final s in subs.subscriptions) {
+        if (!s.rule.auto || s.rule.deleted || !s.rule.feedIds.contains(f.id)) continue;
+        final plan = _plans[s.id];
+        final t = plan != null && plan.waiting
+            ? every
+            : MoFeedSchedule.next(last: last, releases: plan?.releases ?? const [], interval: MoAutoSettings.interval, random: r);
+        if (at == null || t.isBefore(at)) at = t;
+      }
+    }
+    at ??= every;
+    return hold != null && hold.isAfter(at) ? hold : at;
+  }
+
+  /// 出错的订阅源什么时候再试：按 [MoFeedClient.backoff]（30 分钟起翻倍，最多 6 小时），对方说了等多久的至少等那么久。
+  /// 没出错时 null。
+  DateTime? retryAt(MoFeed f) {
+    final last = f.lastFetch;
+    if (f.failures == 0 || last == null) return null;
+    final at = last.add(MoFeedSchedule.spread(MoFeedClient.backoff(f.failures), _spreadOf(f.id, last)));
+    final hold = feeds.serverHold(f);
+    return hold != null && hold.isAfter(at) ? hold : at;
+  }
 }
 
 /// [path] 是不是在 [defaultPath] 以外的另一块盘上（`D:/…` 看盘符，别的看第一段目录）；认不出时

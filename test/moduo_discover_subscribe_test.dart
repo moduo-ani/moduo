@@ -33,9 +33,9 @@ class _Dl extends MoDownloads {
   @override
   List<MoQbitTorrent> get torrents => list;
   @override
-  Future<Set<double>> libraryEpisodesOf(int subjectId) async => const {};
+  Future<Set<double>> libraryEpisodesOf(int subjectId, {bool peers = false}) async => const {};
   @override
-  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId) async => (ids: const <int>{}, chapters: null);
+  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId, {bool peers = false}) async => (ids: const <int>{}, chapters: null);
 }
 
 List<MoFeedEntry> _entries(String rss) => [for (final g in moGroupFeedItems(const MoFeedParser().parse(rss).items)) ...g.entries];
@@ -134,11 +134,92 @@ void main() {
     });
   });
 
+  test('数据库从 7 升到 8：一部番订了两条的，上限加起来；到了自己那条上限停下的接着下；别的都不动', () async {
+    final dir = await Directory.systemTemp.createTemp('mo_sub_mig8');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/subscriptions.db';
+    final v7 = await databaseFactoryFfi.openDatabase(path, options: OpenDatabaseOptions(version: 7, onCreate: (db, v) => MoFeedStore.applyMigrations(db, 0, 7)));
+    Future<void> follow(String id, int? subject) => v7.insert('follows', {'id': id, 'subject_id': subject, 'title': id, 'created_at': 0, 'updated_at': 0});
+    Future<void> rule(String id, String follow, {int cap = 30, int added = 0, bool auto = true, String? paused, bool deleted = false, int at = 0}) => v7.insert('rules', {
+          'id': id,
+          'follow_id': follow,
+          'total_cap': cap,
+          'added_count': added,
+          'auto': auto ? 1 : 0,
+          'auto_since': 5,
+          'paused_reason': paused,
+          'created_at': at,
+          'updated_at': 0,
+          'deleted': deleted ? 1 : 0,
+        });
+    for (final (id, s) in [('a', 1), ('b', 2), ('c', 3), ('d', null), ('e', 4)]) {
+      await follow(id, s);
+    }
+    // 20 + 15 条：不加上限的话一更新就超过 30。取消了的不算。
+    await rule('a1', 'a', added: 20, at: 1);
+    await rule('a2', 'a', added: 15, at: 2);
+    await rule('a3', 'a', cap: 99, added: 9, deleted: true, at: 3);
+    // 一条到了上限停下、一条自己关了、一条匹配错了停下。
+    await rule('b1', 'b', added: 30, auto: false, paused: 'cap', at: 1);
+    await rule('b2', 'b', cap: 12, added: 2, auto: false, at: 2);
+    await rule('b3', 'b', added: 1, auto: false, paused: 'otherWork:潮汐图书馆', at: 3);
+    // 两条都到了：还是停着。只订了一条的、没认出是哪部番的：照旧。
+    await rule('c1', 'c', cap: 5, added: 5, auto: false, paused: 'cap', at: 1);
+    await rule('c2', 'c', cap: 5, added: 5, auto: false, paused: 'cap', at: 2);
+    await rule('d1', 'd', cap: 5, added: 5, auto: false, paused: 'cap');
+    await rule('e1', 'e', cap: 7, added: 7, auto: false, paused: 'cap');
+    await v7.close();
+
+    final before = DateTime.now().millisecondsSinceEpoch;
+    final store = await MoFeedStore.openAt(path, factory: databaseFactoryFfi);
+    final rows = {for (final r in await store.db.query('rules')) r['id']! as String: r};
+    (Object?, Object?, Object?, Object?) look(String id) => (rows[id]!['total_cap'], rows[id]!['added_count'], rows[id]!['auto'], rows[id]!['paused_reason']);
+    expect(look('a1'), (60, 20, 1, null));
+    expect(look('a2'), (60, 15, 1, null));
+    expect(look('a3'), (99, 9, 1, null));
+    expect(look('b1'), (72, 30, 1, null));
+    expect(rows['b1']!['auto_since'] as int, greaterThanOrEqualTo(before), reason: '停着的时候出的不自动补');
+    expect(look('b2'), (72, 2, 0, null));
+    expect(look('b3'), (72, 1, 0, 'otherWork:潮汐图书馆'));
+    expect(look('c1'), (10, 5, 0, 'cap'));
+    expect(look('d1'), (5, 5, 0, 'cap'));
+    expect(look('e1'), (7, 7, 0, 'cap'));
+    expect((rows['a1']!['auto_since'], rows['a2']!['auto_since']), (5, 5));
+    expect(File('$path.v7.bak').existsSync(), isTrue);
+    await store.db.close();
+
+    // 退回旧版用过一阵（旧版把版本号写回自己的），再升上来：上限不再加一遍。
+    final old = await databaseFactoryFfi.openDatabase(path, options: OpenDatabaseOptions(version: 6, onDowngrade: (_, __, ___) async {}));
+    expect(await old.getVersion(), 6);
+    await old.close();
+    final again = await MoFeedStore.openAt(path, factory: databaseFactoryFfi);
+    expect(await again.db.getVersion(), MoFeedStore.version);
+    expect({for (final r in await again.db.query('rules')) r['id']: r['total_cap']}, {for (final r in rows.values) r['id']: r['total_cap']});
+    await again.db.close();
+  });
+
+  test('新建的库退回旧版再升上来：订了两个组的，上限也不会翻倍', () async {
+    final dir = await Directory.systemTemp.createTemp('mo_sub_mig8b');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/subscriptions.db';
+    final store = await MoFeedStore.openAt(path, factory: databaseFactoryFfi);
+    await store.db.insert('follows', {'id': 'a', 'subject_id': 1, 'title': 'a', 'created_at': 0, 'updated_at': 0});
+    for (final id in ['a1', 'a2']) {
+      await store.db.insert('rules', {'id': id, 'follow_id': 'a', 'total_cap': 30, 'created_at': 0, 'updated_at': 0});
+    }
+    await store.db.setVersion(6);
+    await store.db.close();
+    final again = await MoFeedStore.openAt(path, factory: databaseFactoryFfi);
+    expect([for (final r in await again.db.query('rules')) r['total_cap']], [30, 30]);
+    await again.db.close();
+  });
+
   group('站点订阅源和蜜柑的闸门', () {
     late Directory dir;
     late MoFeedStore store;
     late List<Uri> requests;
     late int status;
+    late String body;
     late MoMikanClient mikan;
     late MoFeeds feeds;
     var t = now;
@@ -149,10 +230,11 @@ void main() {
       store = await MoFeedStore.openAt('${dir.path}/subscriptions.db', factory: databaseFactoryFfi);
       requests = [];
       status = 200;
+      body = _f('rss-4061-382.xml');
       final client = MockClient((r) async {
         requests.add(r.url);
         if (status != 200) return http.Response('', status);
-        return http.Response.bytes(utf8.encode(_f('rss-4061-382.xml')), 200, headers: {'content-type': 'application/xml'});
+        return http.Response.bytes(utf8.encode(body), 200, headers: {'content-type': 'application/xml'});
       });
       mikan = MoMikanClient(client: () => client, host: () => 'mikan.example.test', clock: () => t, delay: (_) async {});
       feeds = MoFeeds(
@@ -203,6 +285,85 @@ void main() {
       expect(feeds.view(f.id)!.feed.failures, 1, reason: '冷却不算一次失败');
       expect(feeds.canAutoFetch(feeds.view(f.id)!.feed), isFalse);
       expect(feeds.refreshAvailableAt(feeds.view(f.id)!.feed), mikan.coolingUntil);
+    });
+
+    Future<MoFeed> site([String key = '4061:382']) => feeds.addSite('https://mikan.example.test/RSS/Bangumi?bangumiId=4061&subgroupid=382',
+        origin: MoMikanFeedGate.origin, siteKey: 'mikan:$key', siteName: '喵萌奶茶屋');
+    MoFeeds reopen() => MoFeeds(
+        secrets: feeds.secrets, store: () async => store, client: feeds.client, clock: () => t, siteGate: MoMikanFeedGate(() async => mikan));
+    Future<List<Map<String, Object?>>> rows() => store.db.query('feed_cache');
+
+    test('条目存一份在本机：重新打开先用它，不联网；拉到新的整份换掉，没变的留着；订阅源删了一起删', () async {
+      final f = await site();
+      final items = feeds.view(f.id)!.items!;
+      expect(items, hasLength(17));
+      final again = reopen();
+      await again.load();
+      expect(requests, hasLength(1));
+      expect(again.triedThisRun(f.id), isFalse);
+      final kept = again.view(f.id)!.items!;
+      expect([for (final i in kept) i.toJson()], [for (final i in items) i.toJson()]);
+      expect([for (final i in kept) (i.keyHash, i.published, i.published!.isUtc, i.downloadUrl)],
+          [for (final i in items) (i.keyHash, i.published, i.published!.isUtc, i.downloadUrl)]);
+
+      // 对方说没变：留着，再打开还在。
+      t = t.add(const Duration(hours: 1));
+      status = 304;
+      await again.refresh(f.id);
+      expect((requests.length, again.view(f.id)!.items!.length, again.view(f.id)!.feed.failures), (2, 17, 0));
+      expect(again.triedThisRun(f.id), isTrue);
+      // 拉到新的：整份换掉。没拉成的不动。
+      status = 200;
+      body = body.replaceFirst(RegExp(r'<item>.*?</item>', dotAll: true), '');
+      t = t.add(const Duration(hours: 1));
+      await again.refresh(f.id);
+      status = 503;
+      t = t.add(const Duration(hours: 1));
+      await again.refresh(f.id);
+      final third = reopen();
+      await third.load();
+      expect(third.view(f.id)!.items, hasLength(16));
+      expect(await rows(), hasLength(1));
+
+      await third.remove(f.id);
+      expect(await rows(), isEmpty);
+      final fourth = reopen();
+      await fourth.load();
+      expect(fourth.feeds, isEmpty);
+    });
+
+    test('条目每个订阅源只留最新的 200 条；读不出来的当没有，下次拉到就好；订阅源已经不在的，打开时清掉', () async {
+      String item(int i) => '<item><title>[G] Show - ${i + 1} [1080p]</title><guid>g$i</guid>'
+          '<pubDate>${t.subtract(Duration(days: i)).toUtc().toIso8601String()}</pubDate></item>';
+      // 最新的放在中间，看是不是按发布时间挑的。
+      final order = [for (var i = 150; i < 260; i++) i, for (var i = 0; i < 150; i++) i];
+      body = '<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>${order.map(item).join()}</channel></rss>';
+      final f = await site();
+      expect(feeds.view(f.id)!.items, hasLength(260));
+      final again = reopen();
+      await again.load();
+      final kept = again.view(f.id)!.items!;
+      expect({for (final i in kept) i.guid}, {for (var i = 0; i < MoFeeds.keptItems; i++) 'g$i'});
+
+      await store.db.update('feed_cache', {'items': '[{"坏的'});
+      await store.db.insert('feed_cache', {'feed_id': '没有的', 'items': '[]', 'saved_at': 0});
+      final broken = reopen();
+      await broken.load();
+      expect(broken.view(f.id)!.items, isNull);
+      expect([for (final r in await rows()) r['feed_id']], [f.id]);
+      await broken.refresh(f.id);
+      expect(broken.view(f.id)!.items, hasLength(260));
+    });
+
+    test('粘贴的订阅源的条目不存：里面的地址可能带私人密钥', () async {
+      final f = await feeds.add('https://rss.example.test/feed?key=abc');
+      t = t.add(const Duration(hours: 1));
+      await feeds.refresh(f.id);
+      expect(feeds.view(f.id)!.items, isNotEmpty);
+      expect(await rows(), isEmpty);
+      final again = reopen();
+      await again.load();
+      expect(again.view(f.id)!.items, isNull);
     });
 
     test('粘贴的订阅源不经过蜜柑的闸门', () async {

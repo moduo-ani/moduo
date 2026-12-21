@@ -40,8 +40,9 @@ class MoSiteFormatChanged implements Exception {
 /// 一个资源站的客户端，做法照蜜柑的客户端：
 ///
 /// - 全部走 [MoNet]（代理照设置）；地址是 [MoReleaseSiteSettings.hostOf]，只用 https；
-/// - 串行，两次请求至少隔 [minInterval]；超时 20 秒；回来的内容超过 8 MB 不要；
-/// - 网络错误、超时、429、5xx 之后冷却（30 秒起翻倍，最长 30 分钟，429 照 `Retry-After`），冷却里不发；
+/// - 串行，两次请求至少隔 [minInterval]；超时 60 秒；回来的内容超过 8 MB 不要；
+/// - 网络错误、超时、429、5xx 之后冷却（30 秒起翻倍，最长 30 分钟，429 照 `Retry-After`），冷却里不发；用户亲手重试时
+///   见 [retryByUser]；
 /// - 搜索结果缓存在 `bgm_cache` 30 分钟，取不到时用过期的缓存；
 /// - 找番的联网开关关着时不发请求（抛 [MoBangumiDisabled]）；站点订阅源走 [slot]，不看这个开关。
 class MoSiteClient {
@@ -53,7 +54,7 @@ class MoSiteClient {
     bool Function()? enabled,
     String userAgent = 'Moduo/0 (desktop; open-source anime player)',
     this.minInterval = const Duration(seconds: 2),
-    this.timeout = const Duration(seconds: 20),
+    this.timeout = const Duration(seconds: 60),
     DateTime Function()? clock,
     Future<void> Function(Duration)? delay,
   })  : _clientOf = client,
@@ -89,11 +90,45 @@ class MoSiteClient {
   DateTime? _coolingUntil;
   bool _lastConnectivity = false;
 
+  /// 这次冷却是对方要求的（429、`Retry-After`）：用户亲手重试也要等。
+  bool _askedToWait = false;
+  DateTime? _failedAt;
+
+  /// 用户亲手重试的那一次最早什么时候发。
+  DateTime? _notBefore;
+
+  /// 用户亲手重试，离上一次失败至少隔这么久。
+  static const retryGap = Duration(seconds: 3);
+
   /// 测试用：真正发出去的请求数。
   @visibleForTesting
   int requestsSent = 0;
 
   DateTime? get coolingUntil => _coolingUntil;
+
+  /// 等够两次请求之间的间隔。
+  Future<void> _pace() async {
+    final now = _clock();
+    final last = _lastSent, notBefore = _notBefore;
+    _notBefore = null;
+    var wait = last == null ? Duration.zero : minInterval - now.difference(last);
+    if (notBefore != null) {
+      final more = notBefore.difference(now);
+      if (more > wait) wait = more < retryGap ? more : retryGap;
+    }
+    if (wait > Duration.zero) await _delay(wait);
+    _lastSent = _clock();
+  }
+
+  /// 用户亲手点了「重试」「刷新」「搜索」：自己定的冷却不再拦，离上一次失败至少隔 [retryGap] 再发；对方要求的（429、
+  /// `Retry-After`）照旧等。这一次再失败，冷却不因此变长。
+  void retryByUser() {
+    final until = _coolingUntil;
+    if (until == null || _askedToWait || !_clock().isBefore(until)) return;
+    _coolingUntil = null;
+    _notBefore = _failedAt?.add(retryGap);
+    if (_failures > 0) _failures--;
+  }
 
   /// 排进串行队列：冷却里不发（抛 [MoSiteUnavailable]），和上一次至少隔 [minInterval]。
   Future<T> _enqueue<T>(Future<T> Function() run) {
@@ -104,12 +139,7 @@ class MoSiteClient {
         if (cooling != null && _clock().isBefore(cooling)) {
           throw MoSiteUnavailable(site, '冷却中', connectivity: _lastConnectivity);
         }
-        final last = _lastSent;
-        if (last != null) {
-          final wait = minInterval - _clock().difference(last);
-          if (wait > Duration.zero) await _delay(wait);
-        }
-        _lastSent = _clock();
+        await _pace();
         requestsSent++;
         c.complete(await run());
       } catch (e, st) {
@@ -145,16 +175,18 @@ class MoSiteClient {
       // 超时管整个请求：以前只包了读响应体，对方迟迟不回响应头时要等到底层自己放弃。
       r = await client.send(req).then(http.Response.fromStream).timeout(timeout);
     } on TimeoutException {
-      _fail(connectivity: true);
+      _fail('超时，${timeout.inSeconds} 秒没有取完', connectivity: true);
       throw MoSiteUnavailable(site, '超时', connectivity: true);
     } catch (e) {
       final conn = moIsConnectivityError(e);
-      _fail(connectivity: conn);
-      debugPrint('[MoSiteClient] ${site.id} 网络错误 ${e.runtimeType}: $e');
+      _fail('网络错误 ${e.runtimeType}: $e', connectivity: conn);
       throw MoSiteUnavailable(site, '网络错误', connectivity: conn);
     }
     if (r.statusCode == 429 || r.statusCode >= 500) {
-      _fail(connectivity: false, retryAfter: int.tryParse(r.headers['retry-after'] ?? ''));
+      _fail('HTTP ${r.statusCode}',
+          connectivity: false,
+          retryAfter: MoFeedClient.retryAfterOf(r.headers['retry-after'], now: _clock())?.inSeconds,
+          tooMany: r.statusCode == 429);
       throw MoSiteUnavailable(site, 'HTTP ${r.statusCode}', status: r.statusCode);
     }
     if (r.statusCode < 200 || r.statusCode >= 300) {
@@ -174,9 +206,12 @@ class MoSiteClient {
     _coolingUntil = null;
   }
 
-  void _fail({required bool connectivity, int? retryAfter}) {
+  /// [why] 只进日志。
+  void _fail(String why, {required bool connectivity, int? retryAfter, bool tooMany = false}) {
     _failures++;
     _lastConnectivity = connectivity;
+    _failedAt = _clock();
+    _askedToWait = tooMany || (retryAfter != null && retryAfter > 0);
     var wait = const Duration(seconds: 30) * math.pow(2, math.min(_failures - 1, 10)).toInt();
     if (wait > const Duration(minutes: 30)) wait = const Duration(minutes: 30);
     if (retryAfter != null && retryAfter > 0) {
@@ -184,6 +219,7 @@ class MoSiteClient {
       wait = asked > const Duration(minutes: 30) ? const Duration(minutes: 30) : asked;
     }
     _coolingUntil = _clock().add(wait);
+    debugPrint('[MoSite] ${site.id} 没取到：$why；${wait.inSeconds} 秒内不再自动请求');
   }
 
   /// 搜索 RSS 解析成发布。不是 RSS 时抛 [MoSiteFormatChanged]。
@@ -247,7 +283,8 @@ class MoSiteClient {
       });
 
   void markOk() => _ok();
-  void markFailed({required bool connectivity, int? retryAfter}) => _fail(connectivity: connectivity, retryAfter: retryAfter);
+  void markFailed(String why, {required bool connectivity, int? retryAfter, bool tooMany = false}) =>
+      _fail(why, connectivity: connectivity, retryAfter: retryAfter, tooMany: tooMany);
 }
 
 /// 资源站站点订阅源的拉取闸门：走 [MoSiteClient] 的串行队列、间隔和冷却，地址里的主机换成设置里的；订阅源自己的
@@ -291,9 +328,9 @@ class MoSiteFeedGate implements MoFeedSiteGate {
     } on MoFeedException catch (e) {
       switch (e.kind) {
         case MoFeedErrorKind.unreachable || MoFeedErrorKind.timeout || MoFeedErrorKind.hostNotFound || MoFeedErrorKind.proxy:
-          c.markFailed(connectivity: true);
+          c.markFailed('订阅源 ${e.kind.name}', connectivity: true);
         case MoFeedErrorKind.http when e.status == 429 || (e.status ?? 0) >= 500:
-          c.markFailed(connectivity: false);
+          c.markFailed('订阅源 HTTP ${e.status}', connectivity: false, retryAfter: e.retryAfter?.inSeconds, tooMany: e.status == 429);
         default:
           c.markOk();
       }

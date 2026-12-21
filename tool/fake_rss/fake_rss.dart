@@ -33,6 +33,9 @@ class FakeRss {
   /// 测「出错时留着上次的条目」：设了以后 `/rss`、`/atom` 都回这个状态码。
   int? failWith;
 
+  /// 出错时带的 `Retry-After`。
+  String? retryAfter;
+
   /// 条目里种子地址的前缀（`<enclosure>`）。实机和测试里改成能连上的假地址。
   String torrentBase = 'https://rss.example.com';
 
@@ -65,6 +68,7 @@ class FakeRss {
         }
         if (failWith != null) {
           res.statusCode = failWith!;
+          if (retryAfter != null) res.headers.set('retry-after', retryAfter!);
           break;
         }
         if (req.headers.value('if-none-match') == etag) {

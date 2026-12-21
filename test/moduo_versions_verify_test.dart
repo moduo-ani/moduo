@@ -72,16 +72,15 @@ void main() {
     });
   });
 
-  group('有多个版本，需要你挑', () {
-    test('同组同集两个版本、偏好不限：这一集不下，列出是哪几个版本', () {
+  group('同一集有几个版本', () {
+    test('偏好不限：下先出的那个', () {
       final checks = moEvaluateRule(_rule(), [
         _e('[G] Show - 05 [1080p][HEVC 10bit][简繁内封].mkv', hoursAgo: 2),
         _e('[G] Show - 05 [1080p][AVC 8bit][简体内嵌].mp4', hoursAgo: 1),
         _e('[G] Show - 04 [1080p][HEVC 10bit][简繁内封].mkv', hoursAgo: 100),
       ]);
-      final five = checks.where((c) => c.entry.episode == 5).toList();
-      expect(five.every((c) => c.skip == MoSkipReason.needsPick), isTrue);
-      expect(five.first.versions.map((v) => v.label), ['HEVC 10bit · 简繁内封', 'AVC 8bit · 简体内嵌']);
+      MoRuleCheck five(String codec) => checks.firstWhere((c) => c.entry.episode == 5 && c.entry.item.title.contains(codec));
+      expect((five('HEVC').willAdd, five('AVC').skip), (true, MoSkipReason.otherVersion));
       expect(checks.firstWhere((c) => c.entry.episode == 4).willAdd, isTrue);
     });
 
@@ -116,17 +115,16 @@ void main() {
         _e('[A] Show - 05 [1080p][AVC][简体内嵌].mp4', hoursAgo: 2),
         _e('[B] Show - 05 [1080p][HEVC][简繁内封].mkv', hoursAgo: 1),
       ]);
-      // A 组分不出，B 组只有一个版本：下 B 组的；A 组的两条写「这一集已经有别的版本」。
-      expect(groups.where((c) => c.willAdd).single.entry.group, 'B');
+      expect(groups.where((c) => c.willAdd).single.entry.item.title, contains('[A] Show - 05 [1080p][HEVC]'), reason: '先出的那个');
       expect(groups.where((c) => c.skip == MoSkipReason.otherVersion), hasLength(2));
     });
 
-    test('这一集已经有了（摩多加过）就不再问', () {
+    test('这一集已经有了（摩多加过）：两个版本都不下', () {
       final checks = moEvaluateRule(_rule(), [
         _e('[G] Show - 05 [1080p][HEVC][简繁内封].mkv', hoursAgo: 2),
         _e('[G] Show - 05 [1080p][AVC][简体内嵌].mp4', hoursAgo: 1),
       ], addedEpisodes: {5});
-      expect(checks.any((c) => c.skip == MoSkipReason.needsPick), isFalse);
+      expect(checks.any((c) => c.willAdd), isFalse);
     });
   });
 

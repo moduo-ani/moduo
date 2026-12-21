@@ -35,6 +35,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:nipaplay/moduo/download/mo_downloads.dart';
+import 'package:nipaplay/moduo/download/mo_downloads_settings.dart';
+import 'package:nipaplay/moduo/subscribe/mo_aired.dart';
+import 'package:nipaplay/moduo/subscribe/mo_feed_parser.dart';
+import 'package:nipaplay/moduo/subscribe/mo_feed_store.dart';
+import 'package:nipaplay/moduo/subscribe/mo_feeds.dart';
+import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
+import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
 
 const _token = 'peer-test-token';
 const _peerId = '0123456789abcdef0123456789abcdef';
@@ -243,7 +251,8 @@ void main() {
     expect(root.lastScanAt, isNotNull);
     expect(await store.videoCount(root), 3);
     // 订阅、识别、最近入库、设置里的扫描范围。
-    expect(await store.fileEpisodeIdsOfSubject(7), isEmpty, reason: '那台有，这台照样要下');
+    expect([await store.fileEpisodeIdsOfSubject(7), await store.fileEpisodesOfSubject(7)], [isEmpty, isEmpty], reason: '默认只看这台的');
+    expect([await store.fileEpisodeIdsOfSubject(7, peers: true), await store.fileEpisodesOfSubject(7, peers: true)], [{71, 72}, {1.0, 2.0}]);
     expect(await store.recognitionGroups(), isEmpty);
     expect((await moRecentFiles(store)).map((f) => f.subjectId), [7, 7]);
     final scope = MoLibraryScope(store: () async => store, sources: () => MoLibrarySources.available());
@@ -335,6 +344,53 @@ void main() {
     expect(await store.roots(), isEmpty);
     expect(await store.dirRows(), isEmpty);
     expect((await SharedPreferences.getInstance()).getString(MoPeerSync.prefsKey), isNull);
+  });
+
+  test('订阅：那台有的集算已有，连不上也算；没下完的不算，下完才算；删掉那台就不算了', () async {
+    final feedStore = await MoFeedStore.openAt(inMemoryDatabasePath, factory: databaseFactoryFfi);
+    addTearDown(feedStore.db.close);
+    final downloads = MoDownloads(settings: MoDownloadsSettings(secrets: MoSecretStore.memory()), store: () async => store);
+    addTearDown(downloads.dispose);
+    final feeds = MoFeeds(secrets: MoSecretStore.memory(), store: () async => feedStore);
+    final subs = MoSubscriptions(feeds: feeds, downloads: downloads, store: () async => feedStore);
+    final rule = MoRule(
+        id: 'r', followId: 'f', feedIds: const ['a'], aliases: const ['星屑邮局'], feedScoped: true, createdAt: DateTime(2026), updatedAt: DateTime(2026));
+    final entries = [
+      for (var i = 1; i <= 4; i++)
+        MoFeedEntry(
+            item: MoFeedItem(title: '[组] 星屑邮局 - 0$i [1080p]', guid: '$i', torrentUrl: 'https://rss.example.test/$i.torrent', published: DateTime(2026, 12, i)),
+            release: moReleaseOfTitle('[组] 星屑邮局 - 0$i [1080p]')),
+    ];
+    Future<String> todo() async {
+      final aired = MoAired.of(subs.checkEntries(rule, entries, await subs.contextFor(subjectId: 7)));
+      return '要下 ${[for (final e in aired.entries) e.episode!.toInt()].join(' ')}，已有 ${aired.have}';
+    }
+
+    expect(await todo(), '要下 1 2 3 4，已有 0', reason: '还没加那台');
+    await add();
+    expect(await todo(), '要下 3 4，已有 2');
+
+    // 那台正在下第 3 集：下载器给没下完的文件加了后缀，下完才去掉。
+    Future<void> rescan() async {
+      await Future<void>.delayed(const Duration(milliseconds: 1100)); // 文件夹的修改时间只精确到秒
+      await peer.scanner.scan();
+      await peer.store.database.update('files', {'subject_id': 7, 'series_title': '星屑邮局'}, where: "dir_path = '星屑邮局'");
+      await sync.sync('h1');
+    }
+
+    peer.addFile('星屑邮局/星屑邮局 - 03.mkv.!qB');
+    await rescan();
+    expect(await todo(), '要下 3 4，已有 2');
+    File(p.join(peer.anime, '星屑邮局', '星屑邮局 - 03.mkv.!qB')).renameSync(p.join(peer.anime, '星屑邮局', '星屑邮局 - 03.mkv'));
+    await rescan();
+    expect(await todo(), '要下 4，已有 3');
+
+    await peer.server.close(force: true);
+    await sync.sync('h1');
+    expect(sync.peers.single.state, MoPeerState.offline);
+    expect(await todo(), '要下 4，已有 3');
+    await sync.setHosts(const []);
+    expect(await todo(), '要下 1 2 3 4，已有 0');
   });
 
   test('重启：编号、名字先用记着的，连上以前路径就能换成地址', () async {

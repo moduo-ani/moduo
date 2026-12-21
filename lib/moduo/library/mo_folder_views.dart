@@ -277,6 +277,7 @@ class MoSelectable extends StatefulWidget {
     required this.builder,
     this.onContextMenu,
     this.semanticLabel,
+    this.semanticButton = false,
     this.selected = false,
   });
 
@@ -285,6 +286,9 @@ class MoSelectable extends StatefulWidget {
   final ValueChanged<Offset>? onContextMenu;
   final Widget Function(BuildContext context, bool hovered) builder;
   final String? semanticLabel;
+
+  /// 念成按钮：一整块就是一个键（番剧页的方块）。
+  final bool semanticButton;
   final bool selected;
 
   @override
@@ -325,6 +329,9 @@ class _MoSelectableState extends State<MoSelectable> {
   Widget build(BuildContext context) => Semantics(
         selected: widget.selected,
         label: widget.semanticLabel,
+        button: widget.semanticButton,
+        // 下面只认真的按下：读屏软件的「点一下」走这里，和左键按一下一样，选中。
+        onTap: () => widget.onSelect(ctrl: false, shift: false),
         child: MouseRegion(
           onEnter: (_) => setState(() => _hovered = true),
           onExit: (_) => setState(() => _hovered = false),

@@ -23,6 +23,9 @@ import 'package:nipaplay/moduo/discover/mo_discover_posters.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
 import 'package:nipaplay/moduo/download/mo_downloads_settings.dart';
+import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
+import 'package:nipaplay/moduo/series/mo_episode_grid.dart';
+import 'package:nipaplay/moduo/series/mo_episode_tile.dart';
 import 'package:nipaplay/moduo/library/mo_library_recognition_store.dart';
 import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/platform/mo_secret_store.dart';
@@ -59,7 +62,7 @@ Map<String, Object?> _subject({String summary = '猫猫是一名药师。'}) => 
     };
 
 class _Subs extends MoSubscriptions {
-  _Subs(this._list);
+  _Subs(this._list, {super.downloads});
   final List<MoSubscription> _list;
   @override
   bool get loaded => true;
@@ -92,6 +95,40 @@ MoSubjectFile _file(int ep) => MoSubjectFile(
       episodeId: 100 + ep,
       episodeNumber: ep.toDouble(),
     );
+
+MoSubjectFile _nas(int ep) => MoSubjectFile(
+      source: const MoSourceRef(MoSourceKind.webdav, 'nas', address: 'http://127.0.0.1:9/dav'),
+      relPath: '番剧/Kusuriya/[纸鸢字幕社] Kusuriya - 0$ep [1080p HEVC 10bit].mkv',
+      dirPath: '番剧/Kusuriya',
+      name: '[纸鸢字幕社] Kusuriya - 0$ep [1080p HEVC 10bit].mkv',
+      locator: 'x$ep',
+      playablePath: 'http://127.0.0.1:9/dav/$ep.mkv',
+      size: 1 << 30,
+      episodeId: 100 + ep,
+      episodeNumber: ep.toDouble(),
+    );
+
+/// 下载器里有几个任务，不连真的下载器。
+class _Dl extends MoDownloads {
+  _Dl(this.list) : super(settings: MoDownloadsSettings(secrets: MoSecretStore.memory()));
+  List<MoQbitTorrent> list;
+  @override
+  List<MoQbitTorrent> get torrents => list;
+  @override
+  bool moving(MoQbitTorrent t) => t.status == MoQbitStatus.downloading;
+  void set(List<MoQbitTorrent> v) {
+    list = v;
+    notifyListeners();
+  }
+}
+
+MoQbitTorrent _task(int ep, {String state = 'downloading', double progress = 0.45}) => MoQbitTorrent.fromJson('t$ep', {
+      'name': '[晨星字幕组] Kusuriya - 0$ep [1080p]',
+      'state': state,
+      'progress': progress,
+      'size': 1 << 30,
+      'tags': 'moduo,bgm:1,ep:$ep',
+    });
 
 /// 详情页的数据从真的 SQLite（ffi）读写：在假时间里等不到，所以让真时间走一会儿再画。
 Future<void> _settle(WidgetTester tester) async {
@@ -128,7 +165,7 @@ void main() {
     await store.db.close();
   });
 
-  MoDiscover discover({List<MoSubscription> subs = const []}) => MoDiscover(
+  MoDiscover discover({List<MoSubscription> subs = const [], MoDownloads? downloads}) => MoDiscover(
         repository: () async => MoBangumiRepository(
           MoBangumiClient(
             httpClient: MockClient((r) async {
@@ -143,16 +180,18 @@ void main() {
           MoMemoryBangumiCache(),
         ),
         libraryCounts: () async => const {},
-        subs: _Subs(subs),
+        subs: _Subs(subs, downloads: downloads),
         clock: () => now,
       );
 
   Future<void> pump(WidgetTester tester,
-      {List<MoSubjectFile> files = const [], List<WatchHistoryItem> history = const [], List<MoSubscription> subs = const [], bool noEpisodes = false, VoidCallback? onShowFiles,
-      Size size = const Size(1440, 1400), double bottomInset = 0, Future<List<MoBgmEpisode>?> Function(int id)? episodes}) async {
+      {List<MoSubjectFile> files = const [], List<WatchHistoryItem> history = const [], List<MoSubscription> subs = const [], bool noEpisodes = false, void Function(String folder, {String? file})? onOpenFolder,
+      void Function({String? task})? onOpenTasks, MoDownloads? downloads, bool chapters = true, List<MoBgmEpisode>? eps, DateTime? at, Size size = const Size(1440, 1400), double bottomInset = 0, Future<List<MoBgmEpisode>?> Function(int id)? episodes}) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    MoSeriesPage.debugChaptersOpen = chapters;
+    addTearDown(() => MoSeriesPage.debugChaptersOpen = null);
     await tester.pumpWidget(MaterialApp(
       theme: AppTheme.darkTheme(),
       home: Scaffold(
@@ -160,7 +199,7 @@ void main() {
           data: MediaQuery.of(context).copyWith(padding: EdgeInsets.only(bottom: bottomInset)),
           child: MoSeriesPage(
           item: const MoBgmCatalogItem(id: 1, name: '薬屋のひとりごと', nameCn: '药屋少女的呢喃'),
-          discover: discover(subs: subs),
+          discover: discover(subs: subs, downloads: downloads),
           posters: MoDiscoverPosters(dir: () async => Directory.systemTemp, enabled: () => false),
           onBack: () {},
           backLabel: '本季新番',
@@ -170,9 +209,10 @@ void main() {
           account: account,
           filesOf: (_) async => files,
           historyOf: () async => history,
-          episodesOf: episodes ?? (_) async => noEpisodes ? null : _eps(),
-          clock: () => now,
-          onShowFiles: onShowFiles,
+          episodesOf: episodes ?? (_) async => noEpisodes ? null : (eps ?? _eps()),
+          clock: () => at ?? now,
+          onOpenFolder: onOpenFolder,
+          onOpenTasks: onOpenTasks,
         ),
         )),
       ),
@@ -214,11 +254,12 @@ void main() {
     expect(find.text('播放 第 2 集'), findsOneWidget);
     expect(find.text('看到 12:47'), findsWidgets);
     // 剧集：看过、看到一半、本机有没看（新）、放送了本机没有（没有文件，行尾「找片源」）。
-    expect(find.text('已看完'), findsOneWidget);
-    expect(find.text('新'), findsOneWidget);
-    expect(find.text('没有文件'), findsOneWidget);
+    Finder inTable(String t) => find.descendant(of: find.byKey(const ValueKey('mo-series-chapters')), matching: find.text(t));
+    expect(inTable('已看完'), findsOneWidget);
+    expect(inTable('新'), findsOneWidget);
+    expect(inTable('没有文件'), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-series-ep-find-4')), findsOneWidget);
-    // 最上面一行列标题；正在看的那一集背景填到进度、章节号青色，不再整行选中底
+    // 最上面一行列标题；看到一半的那一集背景填到看到的地方
     expect(find.byKey(const ValueKey('mo-series-ep-header')), findsOneWidget);
     for (final t in ['章节', '标题', '看完情况']) {
       expect(find.descendant(of: find.byKey(const ValueKey('mo-series-ep-header')), matching: find.text(t)), findsOneWidget, reason: t);
@@ -228,7 +269,7 @@ void main() {
     final head = tester.getRect(find.byKey(const ValueKey('mo-series-ep-header')));
     double left(String key) => tester.getRect(find.byKey(ValueKey(key))).left;
     expect(left('mo-series-col-ep') - head.left, closeTo(16, 0.5));
-    expect(tester.getTopLeft(find.text('章节')).dx, closeTo(tester.getTopLeft(find.text('01')).dx, 0.5), reason: '「章节」和「01」左边对齐');
+    expect(tester.getTopLeft(inTable('章节')).dx, closeTo(tester.getTopLeft(find.text('01')).dx, 0.5), reason: '「章节」和「01」左边对齐');
     expect(left('mo-series-col-title') - head.left, closeTo(60, 0.5));
     expect(tester.getTopLeft(find.text('标题')).dx, closeTo(left('mo-series-ep-title-1'), 0.5), reason: '「标题」和集名左边对齐');
     expect(tester.getSize(find.byKey(const ValueKey('mo-series-col-state'))).width, 96);
@@ -257,11 +298,10 @@ void main() {
     expect(bar.widthFactor, greaterThan(0));
     expect(bar.widthFactor, lessThan(1));
     expect(find.byKey(const ValueKey('mo-series-ep-progress-1')), findsNothing, reason: '看完的不画背景进度');
-    // 「剧集」页签第一行就是原来的「文件」卡片；页签栏两个页签，默认停在「剧集」，没订阅时「片源」后面没有「已订阅」。
+    // 「剧集」页签第一行就是原来的「文件」卡片；页签栏两个页签，默认停在「剧集」。
     expect(find.text('3 集 · 3.0 GB · 本机 · Anime'), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-series-tab-episodes')), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-series-tab-sources')), findsOneWidget);
-    expect(find.byKey(const ValueKey('mo-series-tab-subscribed')), findsNothing);
     expect(find.text('查看版本'), findsNothing, reason: '「查看版本」键去掉了');
     expect(find.byKey(const ValueKey('mo-ver-1')), findsNothing, reason: '版本表只在「片源」页签里建（打开时才取）');
     expect(find.byKey(const ValueKey('mo-disc-credit')), findsOneWidget);
@@ -270,7 +310,7 @@ void main() {
   testWidgets('剧集一行里的字和行尾的键上下居中：看完情况那一格空着也一样', (tester) async {
     // 1～3 集有文件、没看过、没标在看：看完情况空着；4 集没有文件，写「没有文件」、行尾「找片源」
     await pump(tester, files: [_file(1), _file(2), _file(3)]);
-    expect(find.text('没有文件'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('mo-series-chapters')), matching: find.text('没有文件')), findsOneWidget);
     for (final n in [1, 4]) {
       final row = tester.getRect(find.byKey(ValueKey('mo-series-ep-$n')));
       expect(row.height, 40, reason: '第 $n 集行高');
@@ -286,19 +326,67 @@ void main() {
     expect(tester.getRect(find.byKey(const ValueKey('mo-series-ep-find-4'))).center.dy, closeTo(row4.center.dy, 1), reason: '找片源');
   });
 
-  testWidgets('「文件」卡片多一个幽灵键「查看文件」，在「打开文件夹」旁边；点了切到文件夹看法（回调）', (tester) async {
-    var shown = 0;
-    await pump(tester, files: [_file(1)], onShowFiles: () => shown++);
-    final open = find.text('打开文件夹');
-    final view = find.byKey(const ValueKey('mo-series-show-files'));
-    expect(view, findsOneWidget);
-    expect(find.text('查看文件'), findsOneWidget);
-    expect(tester.getTopLeft(view).dx, greaterThan(tester.getTopLeft(open).dx));
-    expect(tester.getCenter(view).dy, closeTo(tester.getCenter(open).dy, 1));
-    await tester.tap(view);
-    expect(shown, 1);
-    await pump(tester, files: [_file(1)]);
-    expect(find.byKey(const ValueKey('mo-series-show-files')), findsNothing, reason: '没有文件夹可去时不出这个键');
+  testWidgets('第一行的键：「来源目录」「打开位置」，有任务时多「下载任务」；没有文件就没有前两个', (tester) async {
+    final opened = <(String, String?)>[];
+    final located = <(String, bool)>[];
+    final tasks = <String?>[];
+    MoSeriesPage.debugLocate = (path, {required select}) => located.add((path, select));
+    addTearDown(() => MoSeriesPage.debugLocate = null);
+    await pump(tester, files: [_file(1)], onOpenFolder: (f, {file}) => opened.add((f, file)));
+    final folder = find.byKey(const ValueKey('mo-series-show-files'));
+    final open = find.byKey(const ValueKey('mo-series-open-folder'));
+    expect(find.descendant(of: folder, matching: find.text('来源目录')), findsOneWidget);
+    expect(find.descendant(of: open, matching: find.text('打开位置')), findsOneWidget);
+    expect(tester.getTopLeft(open).dx, greaterThan(tester.getTopLeft(folder).dx));
+    expect(tester.getCenter(open).dy, closeTo(tester.getCenter(folder).dy, 1));
+    expect(find.byKey(const ValueKey('mo-series-tasks')), findsNothing, reason: '下载器里没有这部番的任务');
+    await tester.tap(folder);
+    expect(opened, [(r'local|D:\Anime|Kusuriya', null)]);
+    await tester.tap(open);
+    expect(located, [(r'D:\Anime\Kusuriya', false)]);
+
+    await tester.pumpWidget(const SizedBox());
+    await pump(tester, downloads: _Dl([_task(4)]), onOpenTasks: ({task}) => tasks.add(task));
+    expect(folder, findsNothing);
+    expect(open, findsNothing);
+    await tester.tap(find.byKey(const ValueKey('mo-series-tasks')));
+    expect(tasks, [null]);
+  });
+
+  testWidgets('文件在两个来源里：点「来源目录」先出小菜单，左边来源名、右边文件夹', (tester) async {
+    final opened = <(String, String?)>[];
+    await pump(tester, files: [_file(1), _nas(2)], onOpenFolder: (f, {file}) => opened.add((f, file)));
+    await tester.tap(find.byKey(const ValueKey('mo-series-show-files')));
+    await tester.pumpAndSettle();
+    expect(opened, isEmpty);
+    expect(find.descendant(of: find.byKey(const ValueKey('mo-series-folder-0')), matching: find.text('Kusuriya')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('mo-series-folder-1')), matching: find.text(r'番剧\Kusuriya')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('mo-series-folder-1')));
+    await tester.pumpAndSettle();
+    expect(opened, [('webdav|nas|番剧/Kusuriya', null)]);
+  });
+
+  testWidgets('一个来源里分在几个文件夹：「来源目录」去文件最多的那个，不去共同的上一层；一样多时去有最新一集的那个', (tester) async {
+    MoSubjectFile at(String dir, int ep) => MoSubjectFile(
+        source: const MoSourceRef(MoSourceKind.local, r'D:\Anime'),
+        relPath: '$dir/$ep.mkv',
+        dirPath: dir,
+        name: '$ep.mkv',
+        locator: 'D:\\Anime\\$dir\\$ep.mkv',
+        playablePath: '$dir/$ep.mkv',
+        size: 1 << 30,
+        episodeId: 100 + ep,
+        episodeNumber: ep.toDouble());
+    final opened = <String>[];
+    Future<void> go(List<MoSubjectFile> files) async {
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, files: files, onOpenFolder: (f, {file}) => opened.add(f));
+      await tester.tap(find.byKey(const ValueKey('mo-series-show-files')));
+    }
+
+    await go([at('番剧/甲组版', 1), at('番剧/乙组版', 2), at('番剧/乙组版', 3)]);
+    await go([at('番剧/甲组版', 4), at('番剧/甲组版', 1), at('番剧/乙组版', 2), at('番剧/乙组版', 3)]);
+    expect(opened, [r'local|D:\Anime|番剧/乙组版', r'local|D:\Anime|番剧/甲组版']);
   });
 
   testWidgets('主按钮播最近一次播放、没看完的那一集，不是「看到」后面的第一集', (tester) async {
@@ -316,7 +404,7 @@ void main() {
     expect(find.text('看到 0:40'), findsWidgets);
   });
 
-  testWidgets('剧集列表：单击只选中、不开播；双击开播；选中后回车开播；行尾的播放键单击照旧直接播', (tester) async {
+  testWidgets('「章节」里的行：单击只选中、不开播；双击开播；选中后回车开播；行尾的播放键单击照旧直接播', (tester) async {
     final played = <String>[];
     MoSeriesPage.debugPlay = played.add;
     addTearDown(() => MoSeriesPage.debugPlay = null);
@@ -353,6 +441,260 @@ void main() {
     expect(selected(find.byKey(const ValueKey('mo-series-ep-3'))), isFalse, reason: '按在播放键上不改选中');
   });
 
+  group('「剧集」的方块', () {
+    Finder tile(String label) => find.byKey(ValueKey('mo-series-tile-$label'));
+    MoEpTile look(WidgetTester t, String label) => t.widget(find.descendant(of: tile(label), matching: find.byType(MoEpTile)));
+    String panel(WidgetTester t, String part) => t.widget<Text>(find.byKey(ValueKey('mo-series-panel-$part'))).data!;
+    List<String> ringed(WidgetTester t) => [for (final w in t.widgetList<MoEpTile>(find.byType(MoEpTile))) if (w.ring) w.label];
+    List<MoBgmEpisode> many(int n, {int? air}) => [
+          for (var i = 1; i <= n; i++)
+            MoBgmEpisode(id: 1000 + i, type: 0, sort: i.toDouble(), ep: i.toDouble(), nameCn: '标题$i', airdate: i <= (air ?? n) ? '2025-01-10' : '2027-01-10'),
+        ];
+    MoSubjectFile longFile(int ep) => MoSubjectFile(
+          source: const MoSourceRef(MoSourceKind.local, r'D:\Anime'),
+          relPath: 'L/$ep.mkv',
+          dirPath: 'L',
+          name: '$ep.mkv',
+          locator: 'D:\\Anime\\L\\$ep.mkv',
+          playablePath: 'D:\\Anime\\L\\$ep.mkv',
+          size: 1 << 30,
+          episodeId: 1000 + ep,
+          episodeNumber: ep.toDouble(),
+        );
+    final played = <String>[];
+    setUp(() {
+      played.clear();
+      MoSeriesPage.debugPlay = played.add;
+    });
+    tearDown(() => MoSeriesPage.debugPlay = null);
+
+    testWidgets('进来选中主按钮指的那一集；图例只列出现了的；「章节」收着，上面写总数', (tester) async {
+      await pump(tester, chapters: false, files: [_file(1), _file(2), _file(3)], history: [
+        WatchHistoryItem(filePath: r'D:\Anime\Kusuriya\2.mkv', animeName: 'x', watchProgress: 0.5, lastPosition: 750000, duration: 1500000, lastWatchTime: now),
+      ]);
+      expect(find.text('播放 第 2 集'), findsOneWidget);
+      expect(ringed(tester), ['2']);
+      expect((look(tester, '2').look, look(tester, '2').fill), (MoEpLook.have, 0.5));
+      expect(look(tester, '4').look, MoEpLook.empty);
+      expect((panel(tester, 'ep'), panel(tester, 'air'), panel(tester, 'state')), ('第 2 集', '2025 年 1 月 17 日放送', '看到 12:30'));
+      expect(find.byKey(const ValueKey('mo-series-panel-title')), findsNothing, reason: '集名是「第2话」，和集数重了');
+      Finder legend(String t) => find.descendant(of: find.byKey(const ValueKey('mo-series-legend')), matching: find.text(t));
+      for (final t in ['未看', '看到一半', '没有文件']) {
+        expect(legend(t), findsOneWidget, reason: t);
+      }
+      for (final t in ['看完', '看完，没有文件', '下载中', '出错', '待更新']) {
+        expect(legend(t), findsNothing, reason: t);
+      }
+      expect(find.byKey(const ValueKey('mo-series-chapters')), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('mo-series-chapters-header')), matching: find.text('4')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('mo-series-chapters-header')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('mo-series-chapters')), findsOneWidget);
+      expect((await SharedPreferences.getInstance()).getBool('moduo_series_chapters_open'), isTrue, reason: '记着，所有番共用');
+    });
+
+    testWidgets('单击选中、下面换成那一集；双击、回车播放，没有文件的不做事；点空白处不取消', (tester) async {
+      await pump(tester, files: [_file(1), _file(2), _file(3)]);
+      await tester.tap(tile('3'), warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(ringed(tester), ['3']);
+      expect(panel(tester, 'ep'), '第 3 集');
+      expect(tester.widget<MoSelectable>(find.byKey(const ValueKey('mo-series-ep-3'))).selected, isTrue, reason: '表里那一行也是选中的');
+      expect(played, isEmpty);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(played, [_file(3).playablePath]);
+      played.clear();
+      await tester.tap(tile('1'), warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(tile('1'), warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(played, [_file(1).playablePath]);
+      played.clear();
+      await tester.tap(tile('4'), warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(tile('4'), warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(played, isEmpty);
+      expect(panel(tester, 'state'), '没有文件');
+      expect(find.byKey(const ValueKey('mo-series-panel-find')), findsOneWidget);
+      await tester.tapAt(tester.getTopRight(find.byKey(const ValueKey('mo-series-card'))) + const Offset(-6, 6));
+      await tester.pump();
+      expect(ringed(tester), ['4']);
+      // 反过来点表里的一行。
+      await tester.tap(find.byKey(const ValueKey('mo-series-ep-title-2')), warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(ringed(tester), ['2']);
+      expect(panel(tester, 'ep'), '第 2 集');
+    });
+
+    testWidgets('方向键：左右到头接上一排、下一排，上下跳一排，Home、End 到头尾；用键盘时圈换焦点环的颜色', (tester) async {
+      await pump(tester, chapters: false, eps: many(24), files: [longFile(1)]);
+      await tester.tap(tile('13'), warnIfMissed: false);
+      await tester.pump();
+      expect(tester.getTopLeft(tile('14')).dy, greaterThan(tester.getTopLeft(tile('13')).dy), reason: '一排 13 块');
+      expect(look(tester, '13').focused, isFalse);
+      Future<List<String>> press(LogicalKeyboardKey k) async {
+        await tester.sendKeyEvent(k);
+        await tester.pump();
+        return ringed(tester);
+      }
+
+      expect(await press(LogicalKeyboardKey.arrowRight), ['14']);
+      expect(look(tester, '14').focused, isTrue);
+      expect(await press(LogicalKeyboardKey.arrowLeft), ['13']);
+      expect(await press(LogicalKeyboardKey.arrowDown), ['24'], reason: '下面那一排短，停在最后一块');
+      expect(await press(LogicalKeyboardKey.arrowUp), ['11']);
+      expect(await press(LogicalKeyboardKey.home), ['1']);
+      expect(await press(LogicalKeyboardKey.arrowLeft), ['1'], reason: '到头了不动');
+      expect(await press(LogicalKeyboardKey.end), ['24']);
+      expect(played, isEmpty);
+    });
+
+    testWidgets('没有文件时选中「看到」的下一集，都看完了是最后一集；还没放送的没有键', (tester) async {
+      await tester.runAsync(() => tracking.markEpisode(1, 1001, ep: 1));
+      await pump(tester, chapters: false, eps: many(4, air: 2));
+      expect(ringed(tester), ['2']);
+      await tester.tap(tile('3'), warnIfMissed: false);
+      await tester.pump();
+      expect((panel(tester, 'state'), panel(tester, 'air')), ('待更新', '2027 年 1 月 10 日放送'));
+      expect(find.byKey(const ValueKey('mo-series-panel-find')), findsNothing);
+      expect(find.byKey(const ValueKey('mo-series-panel-more')), findsNothing, reason: '没放送的标不了看过');
+      expect(find.byTooltip('第 3 集 标题3 · 2027 年 1 月 10 日放送'), findsOneWidget);
+      await tester.tap(tile('1'), warnIfMissed: false);
+      await tester.pump();
+      expect((panel(tester, 'state'), look(tester, '1').look), ('已看完', MoEpLook.gone));
+      expect(find.byTooltip('第 1 集 标题1 · 看完，没有文件'), findsOneWidget);
+    });
+
+    testWidgets('下载中、出错的写状态和「查看」，点了带着那个任务去下载页；进度变了跟着变', (tester) async {
+      final asked = <String?>[];
+      final dl = _Dl([_task(3), _task(4, state: 'error', progress: 0.1)]);
+      await pump(tester, files: [_file(1)], downloads: dl, onOpenTasks: ({task}) => asked.add(task));
+      expect((look(tester, '3').look, look(tester, '3').live, look(tester, '4').look), (MoEpLook.loading, true, MoEpLook.error));
+      await tester.tap(tile('3'), warnIfMissed: false);
+      await tester.pump();
+      expect(panel(tester, 'state'), '下载中 45%');
+      await tester.tap(find.byKey(const ValueKey('mo-series-panel-view')));
+      expect(asked, ['t3']);
+      dl.set([_task(3, progress: 0.6), _task(4, state: 'error', progress: 0.1)]);
+      await tester.pump();
+      expect(panel(tester, 'state'), '下载中 60%');
+      await tester.tap(find.byKey(const ValueKey('mo-series-ep-view-4')));
+      expect(asked, ['t3', 't4']);
+      expect(find.descendant(of: find.byKey(const ValueKey('mo-series-ep-state-4')), matching: find.text('下载出错')), findsOneWidget);
+      dl.set([_task(4, state: 'stoppedDL', progress: 0.1)]);
+      await tester.pump();
+      expect((look(tester, '3').look, panel(tester, 'state')), (MoEpLook.empty, '没有文件'));
+      expect(find.descendant(of: find.byKey(const ValueKey('mo-series-ep-state-4')), matching: find.text('已暂停 10%')), findsOneWidget);
+    });
+
+    testWidgets('选中那一集的文件：完整文件名、灰字、露出来的键和「…」；网络位置的没有「打开位置」', (tester) async {
+      final opened = <(String, String?)>[];
+      final located = <(String, bool)>[];
+      MoSeriesPage.debugLocate = (path, {required select}) => located.add((path, select));
+      addTearDown(() => MoSeriesPage.debugLocate = null);
+      await pump(tester, files: [_file(2), _nas(2)], onOpenFolder: (f, {file}) => opened.add((f, file)));
+      const own = 'Kusuriya/2.mkv';
+      final nas = _nas(2).relPath;
+      String meta(String id) => tester.widget<Text>(find.byKey(ValueKey('mo-series-file-meta-$id'))).data!;
+      expect(meta(own), r'本机 · Anime\Kusuriya · 1.0 GB');
+      expect(meta(nas), contains(r'番剧\Kusuriya · 1.0 GB · 1080p HEVC 10bit'));
+      expect(find.byKey(const ValueKey('mo-series-file-current-$own')), findsOneWidget);
+      expect(find.byKey(ValueKey('mo-series-file-current-$nas')), findsNothing);
+      expect(find.byKey(ValueKey('mo-series-file-locate-$nas')), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('mo-series-file-locate-$own')));
+      expect(located, [(r'D:\Anime\Kusuriya\2.mkv', true)]);
+      await tester.tap(find.byKey(ValueKey('mo-series-file-folder-$nas')));
+      expect(opened, [('webdav|nas|番剧/Kusuriya', nas)]);
+      await tester.tap(find.byKey(ValueKey('mo-series-file-play-$nas')));
+      expect(played, [_nas(2).playablePath]);
+      await tester.tap(find.byKey(const ValueKey('mo-series-file-more-$own')));
+      await tester.pumpAndSettle();
+      for (final t in ['指定', '重新识别', '整个文件夹', '复制路径']) {
+        expect(find.text(t), findsOneWidget, reason: t);
+      }
+      expect(find.text('删除文件'), findsNothing);
+    });
+
+    testWidgets('超过 52 集：小块一排 20 块、100 集一段，筛选片写百分比；进来停在选中那一段，「章节」只列这一段', (tester) async {
+      await pump(tester, eps: many(148), size: const Size(1440, 2200), files: [for (var i = 1; i <= 146; i++) if (i != 7) longFile(i)], history: [
+        WatchHistoryItem(filePath: r'D:\Anime\L\120.mkv', animeName: 'x', watchProgress: 0.5, lastPosition: 700000, duration: 1400000, lastWatchTime: now),
+      ]);
+      expect(find.byKey(const ValueKey('mo-ep-segment-0')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('mo-ep-segment-0')), matching: find.text('99%')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('mo-ep-segment-1')), matching: find.text('101–148')), findsOneWidget);
+      expect((tile('120').evaluate().length, tile('1').evaluate().length), (1, 0), reason: '停在第二段');
+      expect(look(tester, '120').size, MoEpTileSize.dense);
+      expect(tester.getTopLeft(tile('121')).dx, tester.getTopLeft(tile('101')).dx);
+      expect(find.byKey(const ValueKey('mo-series-ep-101')), findsOneWidget);
+      expect(find.byKey(const ValueKey('mo-series-ep-100')), findsNothing);
+      expect(find.descendant(of: find.byKey(const ValueKey('mo-series-chapters-header')), matching: find.text('148')), findsOneWidget);
+      // 走到这一段的头，再按就到前一段的最后一块。
+      await tester.tap(tile('101'), warnIfMissed: false);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(ringed(tester), ['100']);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(ringed(tester), ['101']);
+      // 只换一段看看：选中的那一集不变。
+      await tester.tap(find.byKey(const ValueKey('mo-ep-segment-0')));
+      await tester.pump();
+      expect(ringed(tester), isEmpty);
+      expect((panel(tester, 'ep'), look(tester, '7').look), ('第 101 集', MoEpLook.empty));
+    });
+
+    testWidgets('超过六段：下拉加左右箭头，右边写这一段的百分比，到头了箭头变灰', (tester) async {
+      await pump(tester, chapters: false, eps: many(1150), files: [for (var i = 1; i <= 1149; i++) if (i != 1010) longFile(i)]);
+      expect(find.byKey(const ValueKey('mo-ep-segment-0')), findsNothing);
+      String label() => tester.widget<Text>(find.descendant(of: find.byKey(const ValueKey('mo-ep-pager')), matching: find.byType(Text))).data!;
+      bool on(String key) => tester.widget<MoIconButton>(find.byKey(ValueKey(key))).onTap != null;
+      expect((label(), on('mo-ep-pager-prev'), on('mo-ep-pager-next')), ('1–100', false, true));
+      await tester.tap(find.byKey(const ValueKey('mo-ep-pager')));
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byKey(const ValueKey('mo-ep-pager-10')), matching: find.text('99%')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const ValueKey('mo-ep-pager-9')), matching: find.textContaining('%')), findsNothing, reason: '满了不写');
+      await tester.ensureVisible(find.byKey(const ValueKey('mo-ep-pager-11')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('mo-ep-pager-11')));
+      await tester.pumpAndSettle();
+      expect((label(), on('mo-ep-pager-prev'), on('mo-ep-pager-next')), ('1101–1150', true, false));
+      expect(tester.widget<Text>(find.byKey(const ValueKey('mo-ep-pager-percent'))).data, '98%');
+    });
+
+    testWidgets('集数没定、资料没取到：照文件名里的号画，缺的空着；一样都不知道时只写「本机没有文件」', (tester) async {
+      MoSubjectFile loose(int ep) => MoSubjectFile(
+            source: const MoSourceRef(MoSourceKind.local, r'D:\Anime'),
+            relPath: 'L/$ep.mkv',
+            dirPath: 'L',
+            name: '$ep.mkv',
+            locator: 'D:\\Anime\\L\\$ep.mkv',
+            playablePath: 'D:\\Anime\\L\\$ep.mkv',
+            size: 1 << 30,
+            nameEpisode: ep.toDouble(),
+          );
+      await pump(tester, noEpisodes: true, files: [loose(1), loose(3)]);
+      expect([for (final w in tester.widgetList<MoEpTile>(find.byType(MoEpTile))) if (w.label.isNotEmpty) (w.label, w.look)],
+          [('1', MoEpLook.have), ('2', MoEpLook.empty), ('3', MoEpLook.have)]);
+      expect(find.byKey(const ValueKey('mo-series-panel-more')), findsNothing, reason: '没有章节标不了看过');
+      await tester.pumpWidget(const SizedBox());
+      await pump(tester, noEpisodes: true);
+      expect(find.byKey(const ValueKey('mo-series-card')), findsNothing);
+      expect(find.byKey(const ValueKey('mo-series-chapters-header')), findsNothing);
+      expect(find.text('本机没有文件'), findsOneWidget);
+    });
+
+    test('走到另一段停在哪一块：左右键接着走，上下键保持在同一列', () {
+      expect(moEpEnterAt(100, 20, down: true), 0);
+      expect(moEpEnterAt(100, 20, down: true, column: 7), 7);
+      expect(moEpEnterAt(48, 20, down: false), 47);
+      expect(moEpEnterAt(48, 20, down: false, column: 3), 43);
+      expect(moEpEnterAt(48, 20, down: false, column: 15), 47);
+    });
+  });
+
   test('资料行写开播的那个月，不写季度的第一个月', () {
     expect(MoSeriesText.season(DateTime(2023, 9, 29)), '2023 年 9 月');
     expect(MoSeriesText.season(DateTime(2026, 1, 4)), '2026 年 1 月');
@@ -378,7 +720,7 @@ void main() {
     final slow = Completer<List<MoBgmEpisode>?>();
     await pump(tester, files: [_file(1), _file(2), _file(3)], episodes: (_) => slow.future);
     expect(find.textContaining('本机没有文件'), findsNothing);
-    expect(find.text('打开文件夹'), findsOneWidget, reason: '「文件」卡片已经在');
+    expect(find.byKey(const ValueKey('mo-series-open-folder')), findsOneWidget, reason: '第一行的键已经在');
     slow.complete(_eps());
     await _settle(tester);
     expect(find.text('播放 第 1 集'), findsOneWidget, reason: '剧集回来以后照常');
@@ -387,13 +729,13 @@ void main() {
   testWidgets('取剧集失败：本机文件照样在', (tester) async {
     await pump(tester, files: [_file(1), _file(2)], episodes: (_) async => throw Exception('连不上'));
     expect(find.textContaining('本机没有文件'), findsNothing);
-    expect(find.text('打开文件夹'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mo-series-open-folder')), findsOneWidget);
   });
 
-  testWidgets('本机没有文件：主按钮「找片源」和灰字，点了切到「片源」；剧集照样列；没连账号时同步那一行写「仅保存在本机」或「标成想看或在看后进媒体库」', (tester) async {
+  testWidgets('放完了、本机没有文件：主按钮「找片源」，点了切到「片源」；剧集照样列；没连账号时同步那一行写「仅保存在本机」或「标成想看或在看后进媒体库」', (tester) async {
     await pump(tester);
     expect(find.byKey(const ValueKey('mo-series-find-source')), findsOneWidget);
-    expect(find.text('本机还没有这部番的文件'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mo-series-subscribe')), findsNothing, reason: '放完的番不出「订阅」');
     // 主按钮那一行的底边和封面的底边齐平（简介短时右边撑到封面那么高）。
     final poster = tester.getRect(find.byType(MoDiscoverPoster).first);
     final primary = tester.getRect(find.byKey(const ValueKey('mo-series-find-source')));
@@ -402,7 +744,7 @@ void main() {
     expect(find.byKey(const ValueKey('mo-series-connect')), findsNothing, reason: '未标记、本机没有文件：只写那一句');
     // 没有文件也列剧集，默认停在「剧集」；版本表还没建。
     expect(find.text('已放送 4 集 · 本机没有文件'), findsOneWidget);
-    expect(find.text('没有文件'), findsNWidgets(4));
+    expect(find.descendant(of: find.byKey(const ValueKey('mo-series-chapters')), matching: find.text('没有文件')), findsNWidgets(4));
     expect(find.byKey(const ValueKey('mo-ver-1')), findsNothing);
     await tester.tap(find.byKey(const ValueKey('mo-series-find-source')));
     await _settle(tester);
@@ -499,8 +841,8 @@ void main() {
         of: find.byKey(ValueKey('mo-series-ep-$ep')), matching: find.byWidgetPredicate((w) => w is MoIconButton && w.icon == Icons.play_arrow_rounded)));
     bool primaryOn(WidgetTester t) => t.widget<MoButton>(find.byKey(const ValueKey('mo-series-play'))).onTap != null;
 
-    testWidgets('只在那台上：来源写它的名字，没有「打开文件夹」；连不上时换成提示和「重试」，那几集放不了；连上了恢复', (tester) async {
-      await pump(tester, files: [remote(1), remote(2)], onShowFiles: () {});
+    testWidgets('只在那台上：来源写它的名字，没有「打开位置」；连不上时换成提示和「重试」，那几集放不了；连上了恢复', (tester) async {
+      await pump(tester, files: [remote(1), remote(2)], onOpenFolder: (_, {file}) {});
       expect(line(tester), '2 集 · 2.0 GB · 客厅电脑');
       expect(find.byTooltip(MoPeerSync.instance.peers.single.source!.address), findsOneWidget, reason: '悬停写它的地址');
       expect(find.byKey(const ValueKey('mo-series-open-folder')), findsNothing);
@@ -511,7 +853,6 @@ void main() {
       state(MoPeerState.offline);
       await tester.pump();
       expect(line(tester), '客厅电脑连不上，这 2 集暂时播不了');
-      expect(find.byKey(const ValueKey('mo-series-show-files')), findsNothing);
       expect(find.byKey(const ValueKey('mo-series-peer-retry')), findsOneWidget);
       expect(primaryOn(tester), isFalse);
       expect(playOf(tester, 1).onTap, isNull);
@@ -527,7 +868,7 @@ void main() {
     });
 
     testWidgets('两边都有：写「2 个来源」，同一集放本机的；连不上时只数那台独有的', (tester) async {
-      await pump(tester, files: [remote(1), remote(2), remote(3), _file(1), _file(2)], onShowFiles: () {});
+      await pump(tester, files: [remote(1), remote(2), remote(3), _file(1), _file(2)], onOpenFolder: (_, {file}) {});
       expect(line(tester), '3 集 · 5.0 GB · 2 个来源');
       expect(find.byTooltip('客厅电脑\n${r'D:\Anime'}'), findsOneWidget, reason: '一行一个，本机的写完整路径');
       expect(find.byKey(const ValueKey('mo-series-open-folder')), findsOneWidget);
@@ -541,13 +882,13 @@ void main() {
     });
 
     testWidgets('只有一个本机文件夹：写「本机 · Anime」，悬停写完整路径', (tester) async {
-      await pump(tester, files: [_file(1), _file(2)], onShowFiles: () {});
+      await pump(tester, files: [_file(1), _file(2)], onOpenFolder: (_, {file}) {});
       expect(line(tester), '2 集 · 2.0 GB · 本机 · Anime');
       expect(find.byTooltip(r'D:\Anime'), findsOneWidget);
     });
 
     testWidgets('那台的集本机都有：连不上也照常写', (tester) async {
-      await pump(tester, files: [remote(1), _file(1), _file(2)], onShowFiles: () {});
+      await pump(tester, files: [remote(1), _file(1), _file(2)], onOpenFolder: (_, {file}) {});
       state(MoPeerState.offline);
       await tester.pump();
       expect(line(tester), '2 集 · 3.0 GB · 2 个来源');
@@ -560,29 +901,11 @@ void main() {
     await pump(tester, files: [_file(2), _file(1)], noEpisodes: true);
     expect(find.byKey(const ValueKey('mo-series-meta-failed')), findsOneWidget);
     expect(find.text('2 个文件 · 2.0 GB · 本机 · Anime'), findsOneWidget);
-    expect(find.text('第 1 集'), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('mo-series-chapters')), matching: find.text('第 1 集')), findsOneWidget);
     expect(find.text('取到资料后同步'), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-series-play')), findsOneWidget, reason: '能播放');
     expect(find.byKey(const ValueKey('mo-disc-credit')), findsNothing, reason: '资料没取到不放署名');
     expect(find.text('新'), findsNothing, reason: '没开始看的番不标「新」');
-  });
-
-  testWidgets('已订阅、本机有文件：「片源」后面灰字「已订阅」；「片源」最上面「订阅」一行写字幕组、规格、自动下载开关', (tester) async {
-    final t = DateTime(2026, 11, 1);
-    final sub = MoSubscription(
-      follow: MoFollow(id: 'f', subjectId: 1, title: 'x', createdAt: t, updatedAt: t),
-      rule: MoRule(id: 'r', followId: 'f', groups: const ['晨星字幕组'], resolutions: const ['1080p'], createdAt: t, updatedAt: t),
-    );
-    await pump(tester, files: [_file(1)], subs: [sub]);
-    expect(find.byKey(const ValueKey('mo-series-tab-subscribed')), findsOneWidget);
-    expect(find.byKey(const ValueKey('mo-series-sub-card')), findsNothing, reason: '订阅在「片源」页签里');
-    await tester.tap(find.byKey(const ValueKey('mo-series-tab-sources')));
-    await _settle(tester);
-    expect(find.byKey(const ValueKey('mo-series-sub-card')), findsOneWidget);
-    expect(find.text('订阅设置'), findsOneWidget);
-    expect(find.text('晨星字幕组'), findsOneWidget);
-    expect(find.text('1080p'), findsOneWidget);
-    expect(find.byKey(const ValueKey('mo-series-auto')), findsOneWidget);
   });
 
   group('个人中心', () {

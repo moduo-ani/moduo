@@ -14,6 +14,11 @@ import 'package:nipaplay/moduo/tracking/mo_bangumi_sync.dart';
 import 'package:nipaplay/moduo/tracking/mo_tracking.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:nipaplay/moduo/download/mo_downloads.dart';
+import 'package:nipaplay/moduo/download/mo_downloads_settings.dart';
+import 'package:nipaplay/moduo/subscribe/mo_auto_download.dart';
+import 'package:nipaplay/moduo/subscribe/mo_feeds.dart';
+import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
 
 /// 连接 Bangumi（令牌、到期日、旧的明文令牌）、带令牌请求的出口、同步规则。
 /// 只用假的 Bangumi（MockClient），不联网。
@@ -111,6 +116,21 @@ class _FakeBangumi {
         }
         return _json({'title': 'Not Found'}, 404);
       });
+}
+
+/// 只数加了几个任务。
+class _Downloads extends MoDownloads {
+  _Downloads() : super(settings: MoDownloadsSettings(secrets: MoSecretStore.memory()), store: () async => throw StateError('不读媒体库'));
+  int added = 0;
+  @override
+  MoDownloadsConnection get connection => MoDownloadsConnection.connected;
+  @override
+  Future<String> defaultSavePath() async => '';
+  @override
+  Future<String?> add({String? magnet, ({String name, List<int> bytes})? torrentFile, String? savePath, bool sequential = false, MoDownloadGuess? guess}) async {
+    added++;
+    return null;
+  }
 }
 
 /// 凭据存储出错。
@@ -315,6 +335,40 @@ void main() {
       // 再同步一次：迁移来的逐集（202、203）也不推。
       await sync.syncNow();
       expect(bgm.writes, hasLength(1));
+    });
+
+    test('订阅只跟本机：登录、同步以后不多出订阅，也不加下载任务；原来的订阅不变', () async {
+      final feeds = MoFeeds(secrets: secrets, store: () async => store);
+      final downloads = _Downloads();
+      final subs = MoSubscriptions(feeds: feeds, downloads: downloads, store: () async => store, tracking: tracking, clock: () => now);
+      await subs.load();
+      final mine = await subs.create(title: '番9', subjectId: 9, feedIds: const [], aliases: const ['n9']);
+      final auto = MoAutoDownloader(subs: subs, feeds: feeds, downloads: downloads, settings: MoAutoSettings(), clock: () => now, timer: (every, tick) => Timer(Duration.zero, () {})..cancel());
+      addTearDown(auto.dispose);
+      await auto.settings.save(enabled: true);
+      await auto.attach();
+      // Bangumi 上想看、在看、看过的都有，有的看了几集。
+      for (final (id, type) in [(1, 1), (2, 3), (3, 2), (9, 3)]) {
+        bgm.collect(id, type);
+      }
+      bgm.episodes[2] = {201: 2, 202: 2};
+      bgm.episodes[9] = {901: 2};
+      Future<List<Map<String, Object?>>> rows(String table) => store.db.query(table);
+      final before = (jsonEncode(await rows('rules')), jsonEncode(await rows('feeds')), jsonEncode(await rows('items')));
+
+      await connect();
+      await sync.syncNow();
+      bgm.collect(4, 3, at: now.toUtc().add(const Duration(hours: 1)));
+      await sync.syncNow();
+      expect((await follow(4))['collection'], MoCollection.doing, reason: '追番记录同步过来了');
+      expect((await tracking.record(2)).epStatus, 2);
+
+      await subs.load();
+      await auto.runOnce();
+      await auto.idle();
+      expect(subs.subscriptions.map((s) => (s.id, s.follow.subjectId)), [(mine.id, 9)]);
+      expect((jsonEncode(await rows('rules')), jsonEncode(await rows('feeds')), jsonEncode(await rows('items'))), before);
+      expect(downloads.added, 0);
     });
 
     test('之后：用户改的、自动规则改的推过去；Bangumi 上改的拉回来；两边都改了按时间比', () async {

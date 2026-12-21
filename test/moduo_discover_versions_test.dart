@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -11,6 +12,8 @@ import 'package:nipaplay/moduo/bangumi/mo_bangumi_repository.dart';
 import 'package:nipaplay/moduo/discover/mikan/mo_mikan_client.dart';
 import 'package:nipaplay/moduo/discover/mikan/mo_mikan_parser.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions.dart';
+import 'package:nipaplay/moduo/discover/sites/mo_release_site.dart';
+import 'package:nipaplay/moduo/discover/sites/mo_site_client.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
 import 'package:nipaplay/moduo/download/mo_downloads_settings.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
@@ -53,12 +56,15 @@ class _Dl extends MoDownloads {
   final added = <({String? magnet, List<String>? tags, double? ep})>[];
   List<MoQbitTorrent> list = const [];
   Set<double> library = const {};
+
+  /// 只有另一台摩多上有的。
+  Set<double> onPeer = const {};
   @override
   List<MoQbitTorrent> get torrents => list;
   @override
-  Future<Set<double>> libraryEpisodesOf(int subjectId) async => library;
+  Future<Set<double>> libraryEpisodesOf(int subjectId, {bool peers = false}) async => peers ? onPeer : library;
   @override
-  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId) async => (ids: const <int>{}, chapters: null);
+  Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId, {bool peers = false}) async => (ids: const <int>{}, chapters: null);
   @override
   Future<String?> add({String? magnet, ({String name, List<int> bytes})? torrentFile, String? savePath, bool sequential = false, MoDownloadGuess? guess}) async {
     added.add((magnet: magnet, tags: guess?.tags, ep: guess?.episode));
@@ -148,9 +154,65 @@ void main() {
       expect(m.requests.length, n, reason: '冷却里不发');
     });
 
-    test('429：照对方的写法进冷却', () async {
+    test('429：照对方的写法进冷却，亲手重试也要等', () async {
       m.status = 429;
-      await expectLater(client().bangumi(4061), throwsA(isA<MoMikanUnavailable>().having((e) => e.status, 'status', 429)));
+      final c = client();
+      await expectLater(c.bangumi(4061), throwsA(isA<MoMikanUnavailable>().having((e) => e.status, 'status', 429)));
+      final until = c.coolingUntil;
+      expect(until, isNotNull);
+      m.status = 200;
+      c.retryByUser();
+      expect(c.coolingUntil, until);
+      await expectLater(c.bangumi(4061), throwsA(isA<MoMikanUnavailable>()));
+      expect(m.requests, hasLength(1), reason: '对方要求的照旧等');
+    });
+
+    test('等 60 秒才算超时；超时写日志，写明多久', () async {
+      expect(MoMikanClient().timeout, const Duration(seconds: 60));
+      expect(MoSiteClient(MoReleaseSite.dmhy).timeout, const Duration(seconds: 60));
+      final logs = <String>[];
+      final old = debugPrint;
+      debugPrint = (s, {wrapWidth}) => logs.add('$s');
+      addTearDown(() => debugPrint = old);
+      for (final c in [
+        MoMikanClient(client: () => _Hang(), host: () => 'mikan.example.test', clock: () => now, delay: (_) async {}, timeout: const Duration(milliseconds: 50)),
+      ]) {
+        await expectLater(c.bangumi(4061), throwsA(isA<MoMikanUnavailable>()));
+      }
+      await expectLater(
+          MoSiteClient(MoReleaseSite.dmhy,
+                  client: () => _Hang(), host: () => 'dmhy.example.test', clock: () => now, delay: (_) async {}, timeout: const Duration(milliseconds: 50))
+              .search('x'),
+          throwsA(isA<MoSiteUnavailable>()));
+      expect(logs.where((l) => l.contains('超时')), [startsWith('[MoMikan] 没取到：超时'), startsWith('[MoSite] dmhy 没取到：超时')]);
+    });
+
+    test('用户亲手重试：自己定的冷却不拦，离上一次失败至少 3 秒；再失败冷却不变长；自动的照旧等', () async {
+      final waits = <Duration>[];
+      final c = MoMikanClient(client: () => m.client, host: () => 'mikan.example.test', clock: () => now, delay: (d) async { waits.add(d); now = now.add(d); });
+      m.down = true;
+      await expectLater(c.bangumi(4061), throwsA(isA<MoMikanUnavailable>()));
+      expect(c.coolingUntil, now.add(const Duration(seconds: 30)));
+      var n = c.requestsSent;
+      await expectLater(c.bangumi(4061), throwsA(isA<MoMikanUnavailable>()));
+      expect(c.requestsSent, n, reason: '没说是亲手点的，冷却里不发');
+
+      waits.clear();
+      c.retryByUser();
+      await expectLater(c.bangumi(4061), throwsA(isA<MoMikanUnavailable>()));
+      expect(c.requestsSent, n + 1);
+      expect(waits, [const Duration(seconds: 3)], reason: '刚失败完就点，隔 3 秒再发');
+      expect(c.coolingUntil, now.add(const Duration(seconds: 30)), reason: '亲手点的失败了，冷却不翻倍');
+
+      now = now.add(const Duration(seconds: 10));
+      waits.clear();
+      m.down = false;
+      c.retryByUser();
+      await c.bangumi(4061);
+      expect(waits, isEmpty, reason: '已经隔够了，马上发');
+      expect(c.coolingUntil, isNull);
+      c.retryByUser();
+      expect(c.coolingUntil, isNull, reason: '没在冷却，什么都不变');
     });
   });
 
@@ -433,23 +495,6 @@ void main() {
       expect(dl.added.first.magnet, startsWith('https://mikan.example.test/Download/'));
       expect(dl.added.first.tags, containsAll(['moduo', 'bgm:537738']));
       expect(dl.added.first.tags!.any((t) => t.startsWith('ep:')), isTrue);
-    });
-
-    test('本机状态：媒体库已有 → qBittorrent 里已有 → 已下载过', () async {
-      final dl = _Dl();
-      final subs = _Subs();
-      final v = versions(dl, subs);
-      const subject = MoBgmCatalogItem(id: 537738, name: 'x');
-      final r = await v.versions(subject);
-      final eps = r.groups.first.rows.first.episodes.where((e) => e.episode != null).take(3).toList();
-      dl.library = {eps[0].episode!};
-      dl.list = [MoQbitTorrent.fromJson(eps[1].row.infoHash, {'name': 'x', 'tags': ''})];
-      subs.recs = [
-        MoItemRecord(
-            feedId: '', keyHash: 'k', title: 't', state: 'added', ruleId: 'r', actedAt: DateTime(2026), seenAt: DateTime(2026), infoHash: eps[2].row.infoHash),
-      ];
-      final st = await v.localStates(537738, eps);
-      expect([for (final e in eps) st[e.row.infoHash]], [MoEpisodeLocal.inLibrary, MoEpisodeLocal.inQbit, MoEpisodeLocal.downloaded]);
     });
   });
 }

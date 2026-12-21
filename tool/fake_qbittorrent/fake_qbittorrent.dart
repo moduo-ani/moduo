@@ -160,6 +160,10 @@ class FakeQbittorrent {
   final List<({String hash, bool deleteFiles})> deletions = [];
 
   int _rid = 0;
+
+  /// 加了的任务过几次同步才看得到（真的下载器答应以后要过一会儿才登记上）。
+  int addLag = 0;
+  final Map<String, int> _hidden = {};
   Map<String, Map<String, Object?>> _lastSnapshot = {};
   Map<String, Object?> _lastServer = {};
   Timer? _ticker;
@@ -449,6 +453,15 @@ class FakeQbittorrent {
             torrents[h]!['save_path'] = fields['location'];
           }
           return _send(res, 200, '');
+        case '/api/v2/torrents/recheck':
+          // 文件不见了的：查完是一块都没有，没停着的接着下。
+          for (final h in _targets(fields)) {
+            final t = torrents[h]!;
+            if (t['state'] != 'missingFiles') continue;
+            t['progress'] = 0.0;
+            t['state'] = 'stalledDL';
+          }
+          return _send(res, 200, '');
         case '/api/v2/transfer/speedLimitsMode':
           return _send(res, 200, altSpeed ? '1' : '0');
         case '/api/v2/transfer/toggleSpeedLimitsMode':
@@ -462,6 +475,8 @@ class FakeQbittorrent {
         final stopping = path == stopName;
         for (final h in _targets(fields)) {
           final t = torrents[h]!;
+          // 和真的一样：文件不见了的没查过就开始，又回到不见了。
+          if (!stopping && t['state'] == 'missingFiles') continue;
           final done = (t['progress'] as double) >= 1;
           final word = _v5 ? 'stopped' : 'paused';
           t['state'] = stopping ? (done ? '${word}UP' : '${word}DL') : (done ? 'stalledUP' : 'downloading');
@@ -530,7 +545,12 @@ class FakeQbittorrent {
   }
 
   Map<String, Object?> _sync(int rid) {
-    final now = {for (final e in torrents.entries) e.key: _public(e.value)};
+    final now = {
+      for (final e in torrents.entries)
+        if (!_hidden.containsKey(e.key)) e.key: _public(e.value),
+    };
+    _hidden.updateAll((_, n) => n - 1);
+    _hidden.removeWhere((_, n) => n <= 0);
     final server = _serverState();
     final Map<String, Object?> out;
     if (rid == 0 || rid != _rid) {
@@ -604,6 +624,7 @@ class FakeQbittorrent {
         isPrivate: pending ? null : (privateFiles[n.name] ?? false),
       );
       torrents[h]!['_sequential'] = fields['sequentialDownload'] == 'true';
+      if (addLag > 0) _hidden[h] = addLag;
     }
     if (addReturnsJson) {
       final pending = urls.where((u) => !u.startsWith('magnet:')).length;

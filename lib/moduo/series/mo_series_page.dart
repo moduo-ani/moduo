@@ -19,19 +19,27 @@ import 'package:nipaplay/moduo/discover/mo_discover_posters.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions_view.dart';
 import 'package:nipaplay/moduo/home/mo_home_model.dart';
-import 'package:nipaplay/moduo/library/mo_folder_views.dart' show MoSelection, MoSelectable, MoSelectClaim, MoSelectionKeys, MoSelectionBackground;
+import 'package:nipaplay/moduo/library/mo_folder_index.dart';
 import 'package:nipaplay/moduo/library/mo_library_recognition_store.dart';
 import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/library/mo_library_correction.dart';
+import 'package:nipaplay/moduo/library/mo_library_folder_pages.dart' show MoFolderText, MoMenuButton, MoMenuButtonItem, moFolderFullPath;
+import 'package:nipaplay/moduo/library/mo_library_folders.dart' show moFolderKey;
 import 'package:nipaplay/moduo/library/mo_library_store.dart';
+import 'package:nipaplay/moduo/library/mo_play_progress_store.dart';
+import 'package:nipaplay/moduo/library/mo_recognizer.dart' show moRecognitionGroupDir;
 import 'package:nipaplay/moduo/library/mo_series_index.dart';
 import 'package:nipaplay/moduo/library/mo_series_other_files.dart';
-import 'package:nipaplay/moduo/media/mo_media_display_name.dart';
-import 'package:nipaplay/moduo/media/mo_release_name.dart';
 import 'package:nipaplay/moduo/meta/mo_meta_store.dart';
 import 'package:nipaplay/moduo/net/mo_net.dart';
 import 'package:nipaplay/moduo/people/mo_people_models.dart';
 import 'package:nipaplay/moduo/people/mo_people_widgets.dart';
+import 'package:nipaplay/moduo/series/mo_episode_grid.dart';
+import 'package:nipaplay/moduo/series/mo_episode_panel.dart';
+import 'package:nipaplay/moduo/series/mo_episode_state.dart';
+import 'package:nipaplay/moduo/series/mo_series_history.dart';
+import 'package:nipaplay/moduo/series/mo_episode_table.dart';
+import 'package:nipaplay/moduo/series/mo_episode_tile.dart';
 import 'package:nipaplay/moduo/settings/mo_correction_dialog.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_network.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_widgets.dart';
@@ -40,7 +48,13 @@ import 'package:nipaplay/moduo/series/mo_series_prefetch.dart';
 import 'package:nipaplay/moduo/series/mo_series_related.dart';
 import 'package:nipaplay/moduo/shell/mo_primitives.dart';
 import 'package:nipaplay/moduo/shell/mo_route.dart';
+import 'package:nipaplay/moduo/download/mo_downloads.dart';
+import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
+import 'package:nipaplay/moduo/subscribe/mo_sub_shows.dart';
+import 'package:nipaplay/moduo/subscribe/mo_subscribe_dialog.dart';
+import 'package:nipaplay/moduo/subscribe/mo_subscriptions_view.dart' show moRuleStale;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nipaplay/moduo/theme/mo_theme.dart';
 import 'package:nipaplay/moduo/tracking/mo_bangumi_sync.dart';
 import 'package:nipaplay/moduo/tracking/mo_tracking.dart';
@@ -48,19 +62,17 @@ import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
 import 'package:nipaplay/moduo/library/mo_source_name.dart';
-import 'package:nipaplay/moduo/subscribe/mo_auto_download.dart';
-import 'package:nipaplay/moduo/subscribe/mo_auto_download_view.dart';
 
 /// 番剧详情页的文字。
 abstract final class MoSeriesText {
-  static String play(String n) => '播放 第 $n 集';
+  static String play(String n) => MoEpisodeTable.play(n);
   // 本机有的都看过了：按钮写「重看」。
-  static String replay(String n) => '重看 第 $n 集';
+  static String replay(String n) => n.startsWith('SP') ? '重看 $n' : '重看 第 $n 集';
   static String watchedTo(String t) => '看到 $t';
   static const subscribe = '订阅';
-  static const noFiles = '本机还没有这部番的文件';
-  static const viewSubscription = '查看订阅';
-  static const waitingGroups = '已订阅，等字幕组更新';
+  static const subscribed = '已订阅';
+  static const autoOff = '自动下载已关';
+  static const autoStopped = '自动下载已停';
   static const status = '状态';
   static const watched = '看到';
   static String ofTotal(int n) => '/ $n 集';
@@ -68,36 +80,13 @@ abstract final class MoSeriesText {
   static const rating = '我的评分';
   static const unrated = '未评分';
   static const episodes = '剧集';
-  static const doneTag = '已看';
-  static const newTag = '新';
-  // 剧集列表：列标题和几种看完情况。
-  static const colEp = '章节';
-  static const colTitle = '标题';
-  static const colAir = '放送日期';
-  static const colState = '看完情况';
-  static const doneFull = '已看完';
-  static const notAired = '未放送';
-  /// 放送日期：今年「10 月 4 日」，往年带年份。
-  static String airDate(DateTime d, DateTime now) => d.year == now.year ? date(d) : '${d.year} 年 ${d.month} 月 ${d.day} 日';
-  // 放送了、本机没有的集写「没有文件」，行尾「找片源」。
-  static const noFile = '没有文件';
   static const findSource = '找片源';
-  static const tonight = '今天';
-  static String date(DateTime d) => '${d.month} 月 ${d.day} 日';
-  static const markWatched = '标为看过';
-  static const markUnwatched = '标为未看';
-  static const subscription = '订阅';
-  static const autoDownload = '自动下载';
-  static const subscriptionSettings = '订阅设置';
-  static const anyGroup = '不限';
-  static const openFolder = '打开文件夹';
-  static const showFiles = '查看文件';
+  static const chapters = '章节';
+  static const downloadTasks = '下载任务';
   // 页签
   static const tabEpisodes = '剧集';
   static const tabSources = '片源';
   static const tabRelated = '关联';
-  static const menuFiles = '文件';
-  static const subscribedTag = '已订阅';
   static String localLine(int n, String size, String source) => '$n 集 · $size · $source';
   static String localFilesLine(int n, String size, String source) => '$n 个文件 · $size · $source';
 
@@ -138,38 +127,6 @@ abstract final class MoSeriesText {
   static const otherAssign = '指定';
 }
 
-String _num(double v) => v == v.roundToDouble() ? '${v.toInt()}' : '$v';
-
-String _clock(int ms) {
-  final s = ms ~/ 1000;
-  final h = s ~/ 3600, m = (s % 3600) ~/ 60, sec = s % 60;
-  String two(int v) => v.toString().padLeft(2, '0');
-  return h > 0 ? '$h:${two(m)}:${two(sec)}' : '$m:${two(sec)}';
-}
-
-String _bytes(int b) {
-  if (b >= 1 << 30) return '${(b / (1 << 30)).toStringAsFixed(1)} GB';
-  if (b >= 1 << 20) return '${(b / (1 << 20)).round()} MB';
-  return '${(b / 1024).round()} KB';
-}
-
-/// 一集在页面上的样子。
-class _EpRow {
-  _EpRow({required this.number, required this.title, this.episodeId, this.file, this.files = const [], this.history, this.watched = false, this.airdate});
-  final double number;
-  final String title;
-  final int? episodeId;
-  final MoSubjectFile? file;
-
-  /// 这一集本机的全部文件（不止一个时「…」菜单里列出来）。
-  final List<MoSubjectFile> files;
-  final WatchHistoryItem? history;
-  final bool watched;
-  final DateTime? airdate;
-
-  bool get started => history != null && moHistoryStarted(history!) && !moHistoryCompleted(history!);
-}
-
 /// 全应用唯一的番剧详情页（代替找番原来的番剧页）。
 ///
 /// 资料头、我的记录（状态、看到、评分、同步那一行）、剧集、订阅和文件、版本、署名。改了立刻存本机；
@@ -179,6 +136,14 @@ class MoSeriesPage extends StatefulWidget {
   @visibleForTesting
   static void Function(String path)? debugPlay;
 
+  /// 测试用：换掉「打开位置」（不真的打开资源管理器）。
+  @visibleForTesting
+  static void Function(String path, {required bool select})? debugLocate;
+
+  /// 「章节」展开着没有，读过设置以后记在这里；测试用它直接定。
+  @visibleForTesting
+  static bool? debugChaptersOpen;
+
   const MoSeriesPage({
     super.key,
     required this.item,
@@ -186,9 +151,9 @@ class MoSeriesPage extends StatefulWidget {
     required this.posters,
     this.onBack,
     this.backLabel = MoDiscoverText.title,
-    this.onOpenSubscription,
     this.onOpenDownloads,
-    this.onShowFiles,
+    this.onOpenFolder,
+    this.onOpenTasks,
     this.onNetworkSettings,
     this.versions,
     this.tracking,
@@ -231,11 +196,13 @@ class MoSeriesPage extends StatefulWidget {
 
   /// 「← 本季新番」：从哪个页签来就写哪个。
   final String backLabel;
-  final ValueChanged<String>? onOpenSubscription;
   final VoidCallback? onOpenDownloads;
 
-  /// 「文件」卡片的「查看文件」：切到媒体库的文件夹看法、选中这部番的文件夹；null 时不出这个键。
-  final VoidCallback? onShowFiles;
+  /// 「来源目录」：打开媒体库里的这个文件夹，选中 [file]；null 时照外框的导航去。
+  final void Function(String folder, {String? file})? onOpenFolder;
+
+  /// 「下载任务」「查看」：下载页只列这部番的任务，打开 [task] 的详情；null 时照外框的导航去。
+  final void Function({String? task})? onOpenTasks;
   final VoidCallback? onNetworkSettings;
   final MoDiscoverVersions? versions;
   final MoTracking? tracking;
@@ -288,12 +255,15 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
   /// 官方来源：用 `/persons` 补上人物 id 的导演、制作公司；摩多服务的条目自己带着。
   MoSubjectFacts? _personFacts;
   final _ratingKey = GlobalKey();
-  final _scroll = ScrollController();
+  late final ScrollController _scroll = ScrollController()..addListener(() => _offset = _scroll.offset);
   final _tabsKey = GlobalKey();
 
   /// 这一页对应的历史里那一条路由：后退、前进回来时按它找回离开时的页签和滚动位置。
   MoRoute? _routeKey;
   double? _pendingScroll;
+
+  /// 现在滚到哪了。页面拆掉时（[dispose]）滚动条先没了，那时再问 [_scroll] 已经问不到。
+  double _offset = 0;
   MoOtherFiles _other = MoOtherFiles.empty;
   bool _otherOpen = false;
   Timer? _libraryDebounce;
@@ -310,14 +280,39 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
   int get _id => widget.item.id;
   MoSeriesIndex get _index => widget.seriesIndex ?? MoSeriesIndex.instance;
 
-  /// 剧集列表的选中：单击只选中这一行，双击或回车才打开，和来源目录的文件列表一个手感。
-  final MoSelection _epSel = MoSelection();
-  final FocusNode _epListFocus = FocusNode(debugLabel: 'mo-series-ep-list');
+  /// 用户点的那一集（[MoEpisodeCell.key]）；没点过、或者那一集不在了时是 null，跟着主按钮走。
+  String? _picked;
+
+  /// 集数很多时停在哪一段，记的是那一段里的一集；null 时是选中那一集所在的那一段。
+  double? _segmentAt;
+
+  /// 方向键刚移到的那一集：滚到看得见。
+  String? _revealed;
+  final FocusNode _tilesFocus = FocusNode(debugLabel: 'mo-series-tiles');
+  final FocusNode _tableFocus = FocusNode(debugLabel: 'mo-series-chapters');
+
+  /// 「章节」展开着没有：所有番共用一个，记着上次的。
+  static const String _chaptersKey = 'moduo_series_chapters_open';
+  static bool? get _chaptersOpen => MoSeriesPage.debugChaptersOpen;
+  static set _chaptersOpen(bool? v) => MoSeriesPage.debugChaptersOpen = v;
+
+  /// 看了一部分、后来文件没了的集看到哪儿：章节 id → 进度。
+  Map<int, MoProgressRow> _goneProgress = const {};
+
+  MoDownloads get _downloads => widget.discover.subs.downloads;
+
+  /// 下载器里这部番的任务，和上次画的时候它们的样子（别的番的任务动了不跟着重画）。
+  List<MoQbitTorrent> get _tasks => [for (final t in _downloads.torrents) if (t.subjectId == _id) t];
+  String _tasksSig = '';
+  bool _onStage = false;
 
   @override
   void initState() {
     super.initState();
-    _epSel.addListener(_rebuild);
+    _downloads.addListener(_downloadsChanged);
+    widget.discover.subs.addListener(_rebuild);
+    widget.discover.subs.feeds.addListener(_rebuild);
+    if (_chaptersOpen == null) unawaited(_loadChaptersOpen());
     MoPeerSync.instance.addListener(_rebuild);
     _tracking.addListener(_reloadRecord);
     _sync.addListener(_reloadRecord);
@@ -349,6 +344,8 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _onStage = TickerMode.valuesOf(context).enabled;
+    _watchDownloads();
     // 观看记录变了（这一页开着时去播了一集、返回）：重算各集的「看到」、主按钮和「新」（原来要重开这一页才对）。
     WatchHistoryProvider? history;
     try {
@@ -375,13 +372,15 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
       _tab = m.tab;
       _findEp = m.findEp;
       _pendingScroll = m.scroll;
+      _picked = m.episode;
+      _segmentAt = m.segmentAt;
     }
   }
 
   void _remember() {
     final k = _routeKey;
     if (k == null) return;
-    _moSeriesMemory[k] = _MoSeriesMemory(_tab, _findEp, _scroll.hasClients ? _scroll.offset : (_pendingScroll ?? 0));
+    _moSeriesMemory[k] = _MoSeriesMemory(_tab, _findEp, _pendingScroll ?? _offset, _picked, _segmentAt);
   }
 
   void _restoreScroll() {
@@ -397,10 +396,13 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
   @override
   void dispose() {
     _remember();
-    _epSel.removeListener(_rebuild);
+    _downloads.removeListener(_downloadsChanged);
+    _downloads.watch(this, false);
+    widget.discover.subs.removeListener(_rebuild);
+    widget.discover.subs.feeds.removeListener(_rebuild);
     MoPeerSync.instance.removeListener(_rebuild);
-    _epSel.dispose();
-    _epListFocus.dispose();
+    _tilesFocus.dispose();
+    _tableFocus.dispose();
     _scroll.dispose();
     _tracking.removeListener(_reloadRecord);
     _sync.removeListener(_reloadRecord);
@@ -416,6 +418,39 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
 
   void _rebuild() {
     if (mounted) setState(() {});
+  }
+
+  void _downloadsChanged() {
+    if (!mounted) return;
+    final d = _downloads;
+    final sig = [
+      for (final t in _tasks) '${t.hash}:${t.status.index}:${(t.progress * 200).floor()}:${d.moving(t)}:${d.arriving(t)}:${t.everCompleted}',
+    ].join(',');
+    if (sig == _tasksSig) return;
+    _tasksSig = sig;
+    _watchDownloads();
+    setState(() {});
+  }
+
+  /// 这一页开着、这部番有没下完的：和下载页开着时一样勤地看进度；离开或者都下完了就不看。
+  void _watchDownloads() => _downloads.watch(
+      this,
+      _onStage &&
+          _tasks.any((t) => switch (t.status) {
+                MoQbitStatus.downloading || MoQbitStatus.queued || MoQbitStatus.checking => true,
+                _ => _downloads.arriving(t),
+              }));
+
+  Future<void> _loadChaptersOpen() async {
+    try {
+      _chaptersOpen ??= (await SharedPreferences.getInstance()).getBool(_chaptersKey) ?? false;
+    } catch (_) {}
+    _rebuild();
+  }
+
+  void _setChaptersOpen(bool open) {
+    setState(() => _chaptersOpen = open);
+    unawaited(SharedPreferences.getInstance().then((p) => p.setBool(_chaptersKey, open)).catchError((Object _) => false));
   }
 
   Future<void> _loadSubject() async {
@@ -533,6 +568,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
       }
     }
 
+    unawaited(_loadGoneProgress());
     final filesFuture = pre?.files ?? filesF(), epsFuture = pre?.episodes ?? epsF(), historyFuture = pre?.history ?? historyF();
     final files = await filesFuture;
     // 有没有本机文件看文件列表就知道：读到就可以写「本机没有文件」（剧集、观看记录接着读）。
@@ -554,6 +590,15 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
     // 取剧集失败时（返回 null）接着用已经画上的那份，不清掉
     setState(() => _applyLocal(files, eps ?? _episodes, all));
     _restoreScroll();
+  }
+
+  /// 看过一部分、文件后来没了的集，观看记录按文件对不上，从「集」那一行里找。
+  Future<void> _loadGoneProgress() async {
+    if (widget.filesOf != null || Platform.environment['FLUTTER_TEST'] == 'true') return;
+    try {
+      final rows = (await (await MoPlayProgressStore.instance()).episodeRowsOf({_id}))[_id] ?? const <int, MoProgressRow>{};
+      if (mounted) setState(() => _goneProgress = rows);
+    } catch (_) {}
   }
 
   /// 本机存着的剧集（不管新不新鲜，一个请求都不发）；测试注入了剧集来源时不用（那边自己就快）。
@@ -655,6 +700,9 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
   /// 在一台现在连不上的摩多上，放不了。
   static bool _down(MoSubjectFile f) => MoPeerSync.instance.unreachableFile(f);
 
+  /// 同 [_down]，另外算上最近一次列目录没连上的网络位置。
+  static bool _unreachable(MoSubjectFile f) => _down(f) || (f.source.kind != MoSourceKind.local && MoFolderIndex.instance.unreachable(f.source));
+
   MoSubjectFile? _pickFile(List<MoSubjectFile> all) {
     if (all.isEmpty) return null;
     // 这台自己的来源里有时放自己的；都在别的电脑上时，先挑连得上的。
@@ -674,54 +722,63 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
     return best ?? files.first;
   }
 
-  /// 这一集几个文件（几个版本、几个来源）的观看记录里最近看的那条（番剧的进度按集、取最近）。
-  WatchHistoryItem? _latestHistory(List<MoSubjectFile> files) {
-    WatchHistoryItem? best;
-    for (final f in files) {
-      final h = _history[moNormalizePathKey(f.playablePath)];
-      if (h != null && (best == null || h.lastWatchTime.isAfter(best.lastWatchTime))) best = h;
-    }
-    return best;
+  WatchHistoryItem? _latestHistory(List<MoSubjectFile> files) => moLatestHistoryOf(files, _history);
+
+  MoEpProgress? _progressOf(int? chapterId, List<MoSubjectFile> files) => moEpProgressOf(chapterId, files, history: _history, gone: _goneProgress);
+
+  final MoEpisodeBoards _boards = MoEpisodeBoards();
+  static const _noMarks = <int>{};
+
+  /// 画哪几集、每一集什么状态。
+  MoEpisodeBoard _board() {
+    final subs = _subs;
+    final released = [for (final s in subs) if (widget.discover.subs.releasedOf(s, _episodes) case final r?) r];
+    return _boards.build(
+      chapters: _episodes,
+      now: _now(),
+      total: _item.eps,
+      start: DateTime.tryParse(_item.date ?? ''),
+      files: _files,
+      tasks: _tasks,
+      released: released.isEmpty ? null : released,
+      watchedIds: _record?.watched ?? _noMarks,
+      epStatus: _record?.epStatus ?? 0,
+      doing: _record?.collection == MoCollection.doing,
+      progressOf: _progressOf,
+      progressKey: [_history, _goneProgress],
+      live: _downloads.moving,
+      arriving: _downloads.arriving,
+    );
   }
 
-  List<_EpRow> get _rows {
-    final watched = _record?.watched ?? const <int>{};
-    final mains = _mains;
-    if (mains.isNotEmpty) {
-      final byEp = <int, List<MoSubjectFile>>{};
-      for (final f in _files) {
-        if (f.episodeId != null) (byEp[f.episodeId!] ??= []).add(f);
-      }
-      return [
-        for (final e in mains)
-          () {
-            final file = _pickFile(byEp[e.id] ?? const []);
-            return _EpRow(
-              number: e.ep ?? e.sort,
-              title: moEpisodeWordFix(e.displayName),
-              episodeId: e.id,
-              file: file,
-              files: byEp[e.id] ?? const [],
-              history: _latestHistory(byEp[e.id] ?? const []),
-              watched: watched.contains(e.id),
-              airdate: DateTime.tryParse(e.airdate),
-            );
-          }(),
-      ];
-    }
-    // 资料没取到：按文件名排，每行只写「第 N 集」。
-    final files = [..._files]..sort((a, b) => a.name.compareTo(b.name));
-    return [
-      for (final (i, f) in files.indexed)
-        _EpRow(
-          number: f.episodeNumber ?? (i + 1).toDouble(),
-          title: '第 ${_num(f.episodeNumber ?? (i + 1).toDouble())} 集',
-          episodeId: f.episodeId,
-          file: f,
-          history: _history[moNormalizePathKey(f.playablePath)],
-          watched: f.episodeId != null && watched.contains(f.episodeId),
-        ),
-    ];
+  /// 主按钮播哪一集：和概览「接着看」、首页「继续观看」同一个函数。没有可接着看的（没播过，或后面都看完了）：第一集没标看过的；
+  /// 都看过了（[replay]）是第一集。没有文件时 null。
+  ({MoEpisodeCell cell, bool replay})? _toPlay(MoEpisodeBoard board) {
+    final mains = [for (final x in board.cells) if (x.files.isNotEmpty && !x.special) x];
+    final playable = mains.isNotEmpty ? mains : [for (final x in board.cells) if (x.files.isNotEmpty) x];
+    if (playable.isEmpty) return null;
+    final next = moNextToPlay<MoEpisodeCell>(
+          playable,
+          historyOf: (x) => _latestHistory(x.files),
+          next: (x) {
+            final i = playable.indexOf(x);
+            return i < 0 || i + 1 >= playable.length ? null : playable[i + 1];
+          },
+        ) ??
+        playable.where((x) => !x.watched).firstOrNull;
+    return next != null ? (cell: next, replay: false) : (cell: playable.first, replay: true);
+  }
+
+  /// 选中的那一集：用户点过的；没点过时是主按钮要播的，没有文件时是「看到」的下一集，都看完了是最后一集。
+  MoEpisodeCell? _selected(MoEpisodeBoard board) {
+    final mine = _picked == null ? null : board.of(_picked!);
+    if (mine != null || board.cells.isEmpty) return mine;
+    final play = _toPlay(board);
+    if (play != null) return play.cell;
+    final mains = board.mains;
+    if (mains.isEmpty) return board.cells.first;
+    final at = _record?.epStatus ?? 0;
+    return mains.where((x) => x.number > at && !x.watched).firstOrNull ?? mains.last;
   }
 
   // ------------------------------------------------------------------ 动作
@@ -780,19 +837,113 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
     unawaited(_setEp(n).whenComplete(() => _committing = null));
   }
 
-  Future<void> _markOne(_EpRow row, bool watched) async {
-    final id = row.episodeId;
+  Future<void> _markOne(MoEpisodeCell x, bool watched) async {
+    final id = x.chapterId;
     if (id == null) return;
-    await _tracking.markEpisode(_id, id, ep: row.number, state: watched ? MoEpisodeState.watched : MoEpisodeState.none, title: _item.displayName);
+    await _tracking.markEpisode(_id, id, ep: x.number, state: watched ? MoEpisodeState.watched : MoEpisodeState.none, title: _item.displayName);
   }
 
-  void _play(_EpRow row) {
-    final f = row.file;
-    if (f == null || _down(f)) return;
+  /// 播这一集；没有文件、连不上时不做事。
+  void _play(MoEpisodeCell x) {
+    final f = _pickFile(x.files);
+    if (f != null && !_down(f)) _playFile(f);
+  }
+
+  void _playFile(MoSubjectFile f) {
     final hook = MoSeriesPage.debugPlay;
     if (hook != null) return hook(f.playablePath);
     unawaited(moPlayVideoPath(f.playablePath));
   }
+
+  /// 用资源管理器打开；[select] 时选中这个文件，不然打开这个文件夹。
+  Future<void> _locate(String path, {bool select = false}) async {
+    final hook = MoSeriesPage.debugLocate;
+    if (hook != null) return hook(path, select: select);
+    try {
+      await Process.start('explorer.exe', select ? ['/select,', path] : [path]);
+    } catch (_) {}
+  }
+
+  /// 去来源目录里的一个文件夹，[file] 选中那个文件。
+  void _openFolder(MoSourceRef source, String dir, {String? file}) {
+    final key = moFolderKey(source, dir);
+    final cb = widget.onOpenFolder;
+    if (cb != null) return cb(key, file: file);
+    _remember();
+    MoNav.maybeOf(context)?.go(MoRoute.library(folders: true, folder: key, file: file));
+  }
+
+  /// 去下载页，只列这部番的任务；[task] 时打开它的详情。
+  void _openTasks({String? task}) {
+    final cb = widget.onOpenTasks;
+    if (cb != null) return cb(task: task);
+    _remember();
+    MoNav.maybeOf(context)?.go(MoRoute.downloads(subjectId: _id, subjectName: _item.displayName, task: task));
+  }
+
+  /// 一个文件的「指定」：现有的指定框，只管这一个文件。
+  Future<void> _assignFile(MoSubjectFile f) async {
+    final c = _correction;
+    MoCorrectionTarget? target;
+    try {
+      target = await c.targetOfFile(f.source, f.relPath, subjectId: _id, title: _item.displayName);
+    } catch (_) {}
+    if (target == null || !mounted) return;
+    final changed = await moShowCorrectionDialog(context, target, correction: c);
+    if (!changed || !mounted) return;
+    await Future.wait([_loadLocal(filesOnly: true), _loadOther()]);
+  }
+
+  /// 重新识别：这个文件所在的整个文件夹一起认。
+  Future<void> _reidentify(MoSubjectFile f) async {
+    try {
+      final n = await MoFolderIndex.instance.reidentifyMany(f.source, groups: [moRecognitionGroupDir(f.dirPath)]);
+      if (!mounted) return;
+      BlurSnackBar.show(context, MoFolderText.reidentified(n));
+      await Future.wait([_loadLocal(filesOnly: true), _loadOther()]);
+    } catch (e) {
+      debugPrint('[MoSeriesPage] 重新识别失败: ${e.runtimeType}');
+    }
+  }
+
+  Future<void> _copyPath(MoSubjectFile f) async {
+    await Clipboard.setData(ClipboardData(text: moFolderFullPath(f.source, f.relPath)));
+    if (mounted) BlurSnackBar.show(context, MoFolderText.copied);
+  }
+
+  List<MoEpisodeFileItem> _fileItems(MoEpisodeCell x) {
+    final current = _pickFile(x.files);
+    return [
+      for (final f in x.files)
+        () {
+          final down = _unreachable(f);
+          final local = f.source.kind == MoSourceKind.local;
+          return MoEpisodeFileItem(
+            file: f,
+            current: identical(f, current),
+            down: down,
+            onPlay: down ? null : () => _playFile(f),
+            canLocate: local,
+            onLocate: down ? null : () => unawaited(_locate(moFolderFullPath(f.source, f.relPath), select: true)),
+            onFolder: down ? null : () => _openFolder(f.source, f.dirPath, file: f.relPath),
+            menu: [
+              if (f.source.kind.ownedHere && !down) ...[
+                MoMenuButtonItem(MoEpisodePanelText.assign, () => unawaited(_assignFile(f)), key: 'mo-series-file-assign'),
+                MoMenuButtonItem(MoEpisodePanelText.reidentify, () => unawaited(_reidentify(f)),
+                    key: 'mo-series-file-reidentify', hint: MoEpisodePanelText.wholeFolder),
+                MoMenuButtonItem(MoEpisodePanelText.copyPath, () => unawaited(_copyPath(f)), key: 'mo-series-file-copy'),
+              ],
+            ],
+          );
+        }(),
+    ];
+  }
+
+  void _select(MoEpisodeCell x, {bool reveal = false}) => setState(() {
+        _picked = x.key;
+        _segmentAt = x.special ? double.infinity : x.number;
+        _revealed = reveal ? x.key : null;
+      });
 
   /// 换页签（不换页面、不进后退历史）。切到「片源」时 [ep] 是「找片源」带着的集数。页签栏在屏幕上面看不到时滚回去。
   void _setTab(MoSeriesTab t, {double? ep}) {
@@ -843,7 +994,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
       final narrow = box.maxWidth < 1100 - 220;
       // 窄窗口（小于 1100）没有右列，「关联」变成第三个页签。
       final compact = MediaQuery.sizeOf(context).width < MoSize.layout.breakpointCompact;
-      final rows = _rows;
+      final board = _board();
       final hasFiles = _files.isNotEmpty;
       final subs = _subs;
       final related = _related;
@@ -863,8 +1014,8 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
         tab = MoSeriesTab.episodes;
       }
       final content = switch (tab) {
-        MoSeriesTab.episodes => _episodesTab(context, rows, hasFiles),
-        MoSeriesTab.sources => _sourcesTab(context, subs),
+        MoSeriesTab.episodes => _episodesTab(context, board, hasFiles),
+        MoSeriesTab.sources => _sourcesTab(context, board),
         MoSeriesTab.characters => Padding(
             padding: const EdgeInsets.only(top: MoSpace.s6),
             child: MoCharacterCard(
@@ -876,7 +1027,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
         MoSeriesTab.related => Padding(padding: const EdgeInsets.only(top: MoSpace.s6), child: _relatedCard(compact: true)),
       };
       final left = Column(key: const ValueKey('mo-series-main'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        _tabBar(context, tab, subscribed: subs.isNotEmpty, withRelated: compact && hasRelated, withCharacters: hasCharacters),
+        _tabBar(context, tab, withRelated: compact && hasRelated, withCharacters: hasCharacters),
         content,
       ]);
       return ListView(
@@ -900,7 +1051,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
             ),
             const SizedBox(height: MoSpace.s5),
           ],
-          _header(context, narrow, hasFiles, subs, rows),
+          _header(context, narrow, hasFiles, subs, board),
           const SizedBox(height: MoSpace.s8),
           _recordCard(context),
           const SizedBox(height: MoSpace.s6),
@@ -940,15 +1091,14 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
     return MoRelatedCard(items: g, posters: widget.posters, entryOf: _index.entryOf, onOpen: _openRelated, compact: compact);
   }
 
-  /// 页签栏：高 40、字 14、两个之间空 24；订阅了的番「片源」后面跟灰字「已订阅」。Tab 只在当前页签
-  /// 停一次，左右方向键换页签。页签栏不吸顶。
-  Widget _tabBar(BuildContext context, MoSeriesTab current, {required bool subscribed, required bool withRelated, bool withCharacters = false}) {
+  /// 页签栏：高 40、字 14、两个之间空 24。Tab 只在当前页签停一次，左右方向键换页签。页签栏不吸顶。
+  Widget _tabBar(BuildContext context, MoSeriesTab current, {required bool withRelated, bool withCharacters = false}) {
     final c = context.mo;
     final tabs = [
-      (MoSeriesTab.episodes, MoSeriesText.tabEpisodes, null),
-      (MoSeriesTab.sources, MoSeriesText.tabSources, subscribed ? MoSeriesText.subscribedTag : null),
-      if (withCharacters) (MoSeriesTab.characters, MoPeopleText.tabCharacters, null),
-      if (withRelated) (MoSeriesTab.related, MoSeriesText.tabRelated, null),
+      (MoSeriesTab.episodes, MoSeriesText.tabEpisodes),
+      (MoSeriesTab.sources, MoSeriesText.tabSources),
+      if (withCharacters) (MoSeriesTab.characters, MoPeopleText.tabCharacters),
+      if (withRelated) (MoSeriesTab.related, MoSeriesText.tabRelated),
     ];
     void step(int d) {
       final i = tabs.indexWhere((t) => t.$1 == current);
@@ -965,27 +1115,21 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
       child: Container(
         decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.borderSubtle))),
         child: Row(children: [
-          for (final (i, (t, label, note)) in tabs.indexed) ...[
+          for (final (i, (t, label)) in tabs.indexed) ...[
             if (i > 0) const SizedBox(width: MoSpace.s8),
             MoPressable(
               key: ValueKey('mo-series-tab-${t.name}'),
               onTap: () => _setTab(t),
               selected: t == current,
               focusable: t == current,
-              semanticLabel: note == null ? label : '$label $note',
+              semanticLabel: label,
               focusRadius: MoRadius.sm,
               builder: (context, state) => SizedBox(
                 height: 40,
                 child: Stack(clipBehavior: Clip.none, children: [
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      Text(label, style: MoText.body.copyWith(color: t == current || state.hovered ? c.textPrimary : c.textSecondary)),
-                      if (note != null) ...[
-                        const SizedBox(width: MoSpace.s3),
-                        Text(note, key: const ValueKey('mo-series-tab-subscribed'), style: MoText.caption.copyWith(color: c.textTertiary)),
-                      ],
-                    ]),
+                    child: Text(label, style: MoText.body.copyWith(color: t == current || state.hovered ? c.textPrimary : c.textSecondary)),
                   ),
                   if (t == current)
                     Positioned(
@@ -1009,7 +1153,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
     );
   }
 
-  Widget _header(BuildContext context, bool narrow, bool hasFiles, List<MoSubscription> subs, List<_EpRow> rows) {
+  Widget _header(BuildContext context, bool narrow, bool hasFiles, List<MoSubscription> subs, MoEpisodeBoard board) {
     final c = context.mo;
     final i = _item;
     final adult = i.nsfw || MoNet.instance.moduo.isAdult(i.id);
@@ -1031,7 +1175,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
       if (sourceType != null)
         MoInlineLink(moSourceTypeNames[sourceType]!, key: const ValueKey('mo-series-fact-source'), style: factStyle, onTap: () => _browse(sourceType: sourceType)),
       if (i.airWeekday != null) Text(MoDiscoverText.everyWeek(i.airWeekday!), style: factStyle),
-      if (_episodes != null && _episodes!.isNotEmpty) Text(_airing ? MoSeriesText.airing : MoSeriesText.finished, style: factStyle),
+      if (board.completion.finished case final done?) Text(done ? MoSeriesText.finished : MoSeriesText.airing, style: factStyle),
       if (i.score != null)
         KeyedSubtree(
           key: _ratingKey,
@@ -1121,7 +1265,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
           const Spacer(),
           // 动作行：左边主按钮和灰字，最右边「去 Bangumi」（资料没取到、不知道是哪个条目时不出）。
           Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-            Expanded(child: Align(alignment: Alignment.centerLeft, child: _primary(context, hasFiles, subs, rows))),
+            Expanded(child: Align(alignment: Alignment.centerLeft, child: _headerKeys(context, hasFiles, subs, board))),
             if (!metaFailed && !_loading) ...[const SizedBox(width: MoSpace.s6), MoGoBangumiButton(url: 'https://bgm.tv/subject/$_id')],
           ]),
             ]),
@@ -1132,18 +1276,6 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
   }
 
   bool get _metaFailed => _error != null && _item.summary.isEmpty && _fetchedAt == null;
-
-  bool get _airing {
-    final eps = _episodes;
-    if (eps == null) return false;
-    final now = _now();
-    for (final e in eps) {
-      if (!e.isMain) continue;
-      final d = DateTime.tryParse(e.airdate);
-      if (d == null || d.isAfter(now)) return true;
-    }
-    return false;
-  }
 
   List<String> _tags(MoBgmCatalogItem i) {
     final skip = RegExp(r'^(\d{4}年?(\d{1,2}月)?|TV|WEB|OVA|OAD|剧场版|日本|TV动画|动画)$', caseSensitive: false);
@@ -1217,65 +1349,79 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
         )));
   }
 
-  Widget _primary(BuildContext context, bool hasFiles, List<MoSubscription> subs, List<_EpRow> rows) {
-    // 本机文件还没读完：先空着，不出「本机还没有这部番的文件 · 找片源」。
+  /// 资料头那一排：「播放」和订阅的键。主按钮只有一个：有文件给「播放」，没有文件、还没放完给「订阅」，放完了给「找片源」。
+  Widget _headerKeys(BuildContext context, bool hasFiles, List<MoSubscription> subs, MoEpisodeBoard board) {
+    // 本机文件还没读完：先空着，不出「订阅」又换成「播放」。
     if (!hasFiles && !_localLoaded) return const SizedBox.shrink();
-    final c = context.mo;
-    Widget withNote(Widget button, String? note, {IconData? icon}) =>
-        Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: MoSpace.s5, runSpacing: MoSpace.s3, children: [
-          button,
-          if (note != null)
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              if (icon != null) ...[Icon(icon, size: MoSize.icon.xs, color: c.textTertiary), const SizedBox(width: MoSpace.s2)],
-              Text(note, key: const ValueKey('mo-series-primary-note'), style: MoText.bodySm.copyWith(color: c.textTertiary)),
-            ]),
-        ]);
-    if (hasFiles) {
-      final playable = [for (final r in rows) if (r.file != null) r];
-      // 接下来播哪一集：和概览「接着看」、首页「继续观看」同一个函数。
-      var next = moNextToPlay<_EpRow>(
-        playable,
-        historyOf: (r) => r.history,
-        next: (r) {
-          final i = playable.indexOf(r);
-          return i < 0 || i + 1 >= playable.length ? null : playable[i + 1];
-        },
-      );
-      // 没有可接着看的（没播过，或后面都看完了）：照原来的写法，第一集没标看过的，都看过时第一集。
-      if (next == null) {
-        for (final r in playable) {
-          if (!r.watched) {
-            next = r;
-            break;
-          }
-        }
-      }
-      final target = next ?? (playable.isEmpty ? null : playable.first);
-      if (target == null) return const SizedBox.shrink();
-      final note = next != null && target.started ? MoSeriesText.watchedTo(_clock(target.history!.lastPosition)) : null;
-      return withNote(
+    final play = hasFiles ? _toPlay(board) : null;
+    final x = play?.cell;
+    // 标了看过、又接着放了一段的也写看到哪儿。
+    final p = x?.progress;
+    final note = play != null && !play.replay && p != null && !p.completed && p.positionMs > 0 ? MoEpText.position(p.positionMs) : null;
+    return Wrap(key: const ValueKey('mo-series-actions'), crossAxisAlignment: WrapCrossAlignment.center, spacing: MoSpace.s4, runSpacing: MoSpace.s3, children: [
+      if (x != null)
         MoButton(
           key: const ValueKey('mo-series-play'),
-          label: next == null && target.watched ? MoSeriesText.replay(_num(target.number)) : MoSeriesText.play(_num(target.number)),
+          label: play!.replay ? MoSeriesText.replay(x.label) : MoSeriesText.play(x.label),
           icon: Icons.play_arrow_rounded,
           kind: MoButtonKind.primary,
-          onTap: _down(target.file!) ? null : () => _play(target),
+          onTap: _down(_pickFile(x.files)!) ? null : () => _play(x),
         ),
-        note,
-      );
-    }
-    // 本机没有文件：已订阅是次级键「查看订阅」，没订阅是主按钮「找片源」，都切到「片源」。
+      if (_subscribeKey(context, hasFiles, subs, board) case final key?) key,
+      if (note != null)
+        Padding(
+          padding: const EdgeInsets.only(left: MoSpace.s2),
+          child: Text(note, key: const ValueKey('mo-series-primary-note'), style: MoText.bodySm.copyWith(color: context.mo.textTertiary)),
+        ),
+    ]);
+  }
+
+  /// 订阅的键：订了的写现在怎么样，点了都是打开订阅框。放完的番不出「订阅」，常常只剩合集，订了可能一集都不会下。
+  Widget? _subscribeKey(BuildContext context, bool hasFiles, List<MoSubscription> subs, MoEpisodeBoard board) {
+    void open() => unawaited(_openSubscribe(board));
     if (subs.isNotEmpty) {
-      return withNote(
-        MoButton(key: const ValueKey('mo-disc-view-sub'), label: MoSeriesText.viewSubscription, onTap: _goSources),
-        MoSeriesText.waitingGroups,
+      final feeds = widget.discover.subs.feeds;
+      final state = moSubShowState(MoSubShow(key: '', subs: subs), removed: (s) => feeds.loaded && moRuleStale(s.rule, feeds), updates: (_) => true);
+      return MoButton(
+        key: const ValueKey('mo-series-subscribed'),
+        label: state.on ? MoSeriesText.subscribed : state.stopped ? MoSeriesText.autoStopped : MoSeriesText.autoOff,
+        icon: state.stopped ? null : state.on ? Icons.notifications_active_rounded : Icons.notifications_outlined,
+        dot: state.stopped ? context.mo.statusWarning : null,
+        onTap: open,
       );
     }
-    return withNote(
-      MoButton(key: const ValueKey('mo-series-find-source'), label: MoSeriesText.findSource, kind: MoButtonKind.primary, onTap: _goSources),
-      MoSeriesText.noFiles,
-      icon: Icons.info_outline_rounded,
+    if (board.completion.ended) {
+      return hasFiles
+          ? null
+          : MoButton(key: const ValueKey('mo-series-find-source'), label: MoSeriesText.findSource, kind: MoButtonKind.primary, onTap: _goSources);
+    }
+    // 章节还没取到，不知道放没放完。
+    if (_loading && _episodes == null) return null;
+    final start = DateTime.tryParse(_item.date ?? '');
+    if (board.aired.isEmpty && (board.mains.isNotEmpty || (start != null && moDaysSince(start, _now()) < 0))) return null;
+    return MoButton(
+      key: const ValueKey('mo-series-subscribe'),
+      label: MoSeriesText.subscribe,
+      icon: Icons.notifications_outlined,
+      kind: hasFiles ? MoButtonKind.secondary : MoButtonKind.primary,
+      onTap: open,
     );
+  }
+
+  Future<void> _openSubscribe(MoEpisodeBoard board) async {
+    final existing = _subs;
+    await moShowSubscribe(
+      context,
+      subs: widget.discover.subs,
+      downloads: _downloads,
+      subject: _item,
+      existing: existing,
+      versions: widget.versions ?? MoDiscoverVersions.instance,
+      progress: existing.isEmpty ? '' : moEpSummary(board.aired),
+      onGoSources: _goSources,
+      onGoTasks: _openTasks,
+    );
+    _rebuild();
   }
 
   Widget _recordCard(BuildContext context) {
@@ -1421,16 +1567,17 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
 
   /// 「剧集」页签：第一行是原来的「文件」卡片（一句灰字和两个键），下面是剧集列表，「其他文件」接在后面。
   /// 有没有本机文件都列。
-  Widget _episodesTab(BuildContext context, List<_EpRow> rows, bool hasFiles) {
+  Widget _episodesTab(BuildContext context, MoEpisodeBoard board, bool hasFiles) {
     final c = context.mo;
     final files = _files;
+    final own = [for (final x in board.cells) if (x.files.isNotEmpty) x];
     String line;
     // 一个来源一个名字；两个本机文件夹名字可能一样，照样算两个。
     final sources = {for (final f in files) f.source.key: f.source}.values.toList();
     // 悬停：只有一个来源时写它在哪儿，几个来源时一行一个。
     final where = sources.length == 1 ? MoSourceName.where(sources.single) : sources.map(MoSourceName.line).join('\n');
     // 放不了的集：几个来源里都有的算别处那份，只数那几台独有的。
-    final stuck = [for (final r in rows) if (r.file != null && _down(r.file!)) r.file!];
+    final stuck = [for (final x in own) if (_pickFile(x.files) case final f? when _down(f)) f];
     final down = <String, MoPeer>{
       for (final f in stuck)
         if (MoPeerSync.instance.peerOf(f.source) case final p?) p.host.id: p,
@@ -1438,30 +1585,29 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
     if (stuck.isNotEmpty) {
       final token = down.isNotEmpty && down.values.every((p) => p.state == MoPeerState.badToken);
       line = MoSeriesText.peerDown({for (final f in stuck) MoSourceName.of(f.source)}.join('、'), stuck.length,
-          all: stuck.length == rows.where((r) => r.file != null).length, why: token ? MoSeriesText.peerTokenWrong : '连不上');
+          all: stuck.length == own.length, why: token ? MoSeriesText.peerTokenWrong : '连不上');
     } else if (hasFiles) {
-      final size = _bytes(files.fold<int>(0, (a, f) => a + f.size));
+      final size = moEpisodeFileSize(files.fold<int>(0, (a, f) => a + f.size));
       final source = sources.length > 1 ? MoSeriesText.sources(sources.length) : MoSourceName.of(sources.single);
-      line = _mains.isEmpty
-          ? MoSeriesText.localFilesLine(files.length, size, source)
-          : MoSeriesText.localLine(rows.where((r) => r.file != null).length, size, source);
+      line = board.hasChapters ? MoSeriesText.localLine(own.length, size, source) : MoSeriesText.localFilesLine(files.length, size, source);
     } else if (!_localLoaded) {
       line = '';
     } else {
-      final now = _now();
-      // 剧集资料还没取到（本机没存过、正在取或取失败）时 rows 是空的，算出来是 0：只写「本机没有文件」。
-      line = _mains.isEmpty
-          ? MoSeriesText.noLocal
-          : MoSeriesText.noLocalLine(rows.where((r) => r.airdate != null && !r.airdate!.isAfter(now)).length);
+      // 剧集资料还没取到（本机没存过、正在取或取失败）时不写「已放送 0 集」。
+      line = board.hasChapters ? MoSeriesText.noLocalLine(board.aired.length) : MoSeriesText.noLocal;
     }
-    // 「打开文件夹」只开得了这台电脑上的。
+    // 「打开位置」只开得了这台电脑上的。
     final first = files.where((f) => f.source.kind == MoSourceKind.local).firstOrNull;
-    final other = _otherSection(context);
+    final other = _otherSection(context, board);
     final lineText = Text(line,
         key: const ValueKey('mo-series-files-line'),
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: MoText.num(MoText.caption).copyWith(color: stuck.isEmpty ? c.textTertiary : c.statusWarning));
+        style: MoText.num(MoText.caption).copyWith(color: c.textTertiary));
+    Widget ghost(String key, String label, VoidCallback? onTap) => Padding(
+          padding: const EdgeInsets.only(left: MoSpace.s3),
+          child: MoButton(key: ValueKey(key), label: label, kind: MoButtonKind.ghost, small: true, onTap: onTap),
+        );
     return Column(key: const ValueKey('mo-series-episodes'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const SizedBox(height: MoSpace.s5),
       SizedBox(
@@ -1473,394 +1619,223 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
               child: where.isEmpty ? lineText : Tooltip(message: where, child: lineText),
             ),
           ),
-          if (first != null) ...[
-            const SizedBox(width: MoSpace.s4),
-            MoButton(
-              key: const ValueKey('mo-series-open-folder'),
-              label: MoSeriesText.openFolder,
-              icon: Icons.folder_open_rounded,
-              small: true,
-              onTap: () {
-                final dir = File(first.locator).parent.path;
-                unawaited(Process.run('explorer', [dir]));
-              },
-            ),
-          ],
-          if (stuck.isNotEmpty) ...[
-            const SizedBox(width: MoSpace.s3),
-            MoButton(
-              key: const ValueKey('mo-series-peer-retry'),
-              label: MoSeriesText.retry,
-              kind: MoButtonKind.ghost,
-              small: true,
-              onTap: _retryingPeers ? null : () => unawaited(_retryPeers(down.values.toList())),
-            ),
-          ] else if (hasFiles && widget.onShowFiles != null) ...[
-            const SizedBox(width: MoSpace.s3),
-            MoButton(
-              key: const ValueKey('mo-series-show-files'),
-              label: MoSeriesText.showFiles,
-              kind: MoButtonKind.ghost,
-              small: true,
-              onTap: widget.onShowFiles,
-            ),
-          ],
+          if (stuck.isNotEmpty) ghost('mo-series-peer-retry', MoSeriesText.retry, _retryingPeers ? null : () => unawaited(_retryPeers(down.values.toList()))),
+          if (hasFiles) Padding(padding: const EdgeInsets.only(left: MoSpace.s3), child: _folderButton(context, files)),
+          if (first != null)
+            ghost('mo-series-open-folder', MoEpisodePanelText.locate, () => unawaited(_locate(File(first.locator).parent.path))),
+          if (_tasks.isNotEmpty) ghost('mo-series-tasks', MoSeriesText.downloadTasks, _openTasks),
         ]),
       ),
       const SizedBox(height: MoSpace.s4),
-      if (rows.isNotEmpty)
-        LayoutBuilder(builder: (context, box) {
-          // 左列不到 760 宽时放送日期不显示
-          final showAir = box.maxWidth >= 760;
-          _epSel.setOrder([for (final r in rows) _epKey(r)]);
-          // 单击选中、双击或回车打开；点列表里的空白处取消选中
-          return MoSelectionKeys(
-            focusNode: _epListFocus,
-            selection: _epSel,
-            columns: () => 1,
-            onOpen: (key) {
-              final r = rows.where((x) => _epKey(x) == key).firstOrNull;
-              if (r != null && r.file != null) _play(r);
-            },
-            child: MoSelectionBackground(
-              selection: _epSel,
-              focusNode: _epListFocus,
-              child: Container(
-                decoration: BoxDecoration(color: c.surfaceRaised, border: Border.all(color: c.borderSubtle), borderRadius: BorderRadius.circular(MoRadius.lg)),
-                clipBehavior: Clip.antiAlias,
-                child: Column(children: [
-                  _episodeHeader(context, showAir),
-                  for (final (i, r) in rows.indexed) ...[
-                    if (i > 0) Divider(height: 1, thickness: 1, color: c.borderSubtle),
-                    _episodeRow(context, r, rows, showAir: showAir),
-                  ],
-                ]),
-              ),
-            ),
-          );
-        }),
-      // 「其他文件」接在剧集列表下面，离列表 20，只在这个页签里。
+      if (board.cells.isNotEmpty) LayoutBuilder(builder: (context, box) => _episodesCard(context, board, box.maxWidth)),
+      // 「其他文件」接在最下面，离上面 20，只在这个页签里。
       if (other != null) ...[const SizedBox(height: MoSpace.s7), other],
     ]);
   }
 
-  /// 一个文件在「…」菜单里的写法：字幕组和规格；都认不出时写文件名。
-  /// 另一台摩多上的后面加它的名字（两边常常是同一个版本，光看规格分不出来）。
-  String _fileLabel(MoSubjectFile f) {
-    final n = MoReleaseName.parse(f.name);
-    final parts = [if (n.groups.isNotEmpty) n.groups.join('&'), if (n.resolution != null) n.resolution!];
-    return [parts.isEmpty ? f.name : parts.join(' · '), if (!f.source.kind.ownedHere) MoSourceName.of(f.source)].join(' · ');
+  /// 这部番在一个来源里的文件夹：分在几个文件夹里时去文件最多的那个，一样多时去有最新一集的那个。不去它们共同的上一层：
+  /// 那里多半放着几百部番，反而找不到这一部。
+  static String _folderIn(List<MoSubjectFile> files) {
+    final by = <String, ({int count, double latest})>{};
+    for (final f in files) {
+      final dir = moRecognitionGroupDir(f.dirPath);
+      final had = by[dir] ?? (count: 0, latest: -1.0);
+      final n = f.looseNumber ?? -1;
+      by[dir] = (count: had.count + 1, latest: n > had.latest ? n : had.latest);
+    }
+    final dirs = by.entries.toList()
+      ..sort((a, b) {
+        final c = b.value.count.compareTo(a.value.count);
+        return c != 0 ? c : b.value.latest.compareTo(a.value.latest);
+      });
+    return dirs.first.key;
   }
 
-  String _epKey(_EpRow r) => 'ep:${_num(r.number)}';
+  /// 「来源目录」：只有一个来源时直接去；有几个时先出小菜单，左边来源名、右边灰字写文件夹。
+  Widget _folderButton(BuildContext context, List<MoSubjectFile> files) {
+    final by = <String, List<MoSubjectFile>>{};
+    for (final f in files) {
+      (by[f.source.key] ??= []).add(f);
+    }
+    final places = [for (final list in by.values) (source: list.first.source, dir: _folderIn(list))];
+    MoButton button(VoidCallback onTap) => MoButton(
+        key: const ValueKey('mo-series-show-files'), label: MoEpisodePanelText.folder, icon: Icons.folder_outlined, small: true, onTap: onTap);
+    if (places.length == 1) return button(() => _openFolder(places.single.source, places.single.dir));
+    return MoMenuButton(
+      alignLeft: true,
+      items: [
+        for (final (i, p) in places.indexed)
+          MoMenuButtonItem(MoSourceName.of(p.source), () => _openFolder(p.source, p.dir), key: 'mo-series-folder-$i', hint: p.dir.replaceAll('/', r'\')),
+      ],
+      builder: (context, open, onTap) => button(onTap),
+    );
+  }
 
-  /// 剧集列表最上面一行列标题：高 32，12 号 tertiary，下面一条 1px；
-  /// 每一列的标题和内容贴同一条边，章节、标题、放送日期、看完情况都左对齐；操作列不写标题；不能点着排序。
-  /// 列宽和行一样：章节 32 / 标题占剩下的 / 放送日期 112 / 看完情况 96 / 操作 84，列间 12，左右内边距 16 / 8。
-  static const double _epNumWidth = 32;
-  static const double _epAirWidth = 112;
-  static const double _epStateWidth = 96;
-
-  Widget _episodeHeader(BuildContext context, bool showAir) {
+  /// 方块、图例、选中那一集的内容在一张卡片里，「章节」在卡片下面。
+  Widget _episodesCard(BuildContext context, MoEpisodeBoard board, double width) {
     final c = context.mo;
-    final st = MoText.caption.copyWith(color: c.textTertiary);
-    return Container(
-      key: const ValueKey('mo-series-ep-header'),
-      height: 32,
-      padding: const EdgeInsets.only(left: MoSpace.s6, right: MoSpace.s4),
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.borderSubtle))),
-      child: Row(children: [
-        SizedBox(key: const ValueKey('mo-series-col-ep'), width: _epNumWidth, child: _headCell(Text(MoSeriesText.colEp, maxLines: 1, softWrap: false, style: st))),
-        const SizedBox(width: MoSpace.s5),
-        Expanded(key: const ValueKey('mo-series-col-title'), child: _headCell(Text(MoSeriesText.colTitle, style: st))),
-        if (showAir) ...[
-          const SizedBox(width: MoSpace.s5),
-          SizedBox(key: const ValueKey('mo-series-col-air'), width: _epAirWidth, child: _headCell(Text(MoSeriesText.colAir, style: st))),
-        ],
-        const SizedBox(width: MoSpace.s5),
-        SizedBox(key: const ValueKey('mo-series-col-state'), width: _epStateWidth, child: _headCell(Text(MoSeriesText.colState, style: st))),
-        const SizedBox(width: MoSpace.s5),
-        const SizedBox(width: _epActionWidth),
+    final room = width - 2 - MoSpace.s6 * 2;
+    final dense = board.mains.length > moEpDenseOver;
+    final size = dense ? MoEpTileSize.dense : MoEpTileSize.series;
+    final wide = room >= MoEpTileSize.dense.rowWidth(20);
+    final columns = dense ? (wide ? 20 : size.fit(room, 10)) : size.fit(room, 13);
+    final segments = dense ? moEpSegments(board.cells, wide ? 100 : 50) : [MoEpSegment(from: 1, to: moEpDenseOver, cells: board.cells)];
+    final selected = _selected(board);
+    final at = _segmentAt ?? (selected == null ? 1 : (selected.special ? double.infinity : selected.number));
+    var index = segments.indexWhere((s) => at <= s.to);
+    if (index < 0) index = segments.length - 1;
+    final cells = segments[index].cells;
+    final order = [for (final x in cells) x.key];
+    final legend = moEpLegendOf(cells);
+
+    void move(String key, {required bool shift}) => _select(board.of(key)!, reveal: true);
+    void open(String key) => _play(board.of(key)!);
+    // 走到这一段的头尾：接着走到前一段、后一段。
+    void edge(int columns, {required bool down, int? column}) {
+      final to = down ? index + 1 : index - 1;
+      if (to < 0 || to >= segments.length) return;
+      final next = segments[to].cells;
+      _select(next[moEpEnterAt(next.length, columns, down: down, column: column)], reveal: true);
+    }
+
+    final tiles = ListenableBuilder(
+      listenable: Listenable.merge([_tilesFocus, MoFocusVisible.keyboard]),
+      builder: (context, _) => Wrap(spacing: size.gap, runSpacing: size.gap, children: [
+        for (final x in cells)
+          MoRevealOnce(
+            key: ValueKey('mo-series-tile-${x.label}'),
+            active: _revealed == x.key,
+            child: MoEpTileButton(
+              hint: MoEpText.hint(x, now: _now()),
+              selected: x.key == selected?.key,
+              onSelect: ({required ctrl, required shift}) {
+                _tilesFocus.requestFocus();
+                _select(x);
+              },
+              onOpen: () => _play(x),
+              tile: (hovered) => MoEpTile.of(x,
+                  size: size, ring: x.key == selected?.key, focused: _tilesFocus.hasFocus && MoFocusVisible.keyboard.value, hovered: hovered),
+            ),
+          ),
       ]),
     );
-  }
-
-  /// 列标题一格自己一个无障碍节点（读屏一格一格读，不和整张卡片并成一句）。
-  static Widget _headCell(Widget text) => Semantics(container: true, child: text);
-
-  /// 行尾操作那一格：稿子写 64，放「找片源」加「…」放不下，留 84。
-  static const double _epActionWidth = 84;
-
-  Widget _episodeRow(BuildContext context, _EpRow r, List<_EpRow> rows, {bool showAir = true}) {
-    final c = context.mo;
-    final now = _now();
-    final today = DateTime(now.year, now.month, now.day);
-    final aired = r.airdate == null || !r.airdate!.isAfter(today);
-    // 正在看的那一集（看到一半）：整行背景用 accent.subtle 从左填到看到的百分比，章节号青色
-    // （代替原来的整行选中底）。
-    final current = r.file != null && !r.watched && r.started;
-    final h = r.history;
-    final progress = current && h != null && h.duration > 0 ? (h.lastPosition / h.duration).clamp(0.0, 1.0) : 0.0;
-    final down = r.file != null && _down(r.file!);
-    Color nameColor;
-    Widget status;
-    Widget? action;
-    // 读屏：行本身一个节点（集号、名字、状态都在它的说明里），加行尾的按钮（语义树）。
-    var statusText = '';
-    if (r.watched) {
-      statusText = MoSeriesText.doneFull;
-      // 看过、本机没有文件的：名字暗下去，行尾「找片源」。
-      nameColor = r.file == null ? c.textTertiary : c.textSecondary;
-      if (r.file == null && aired) action = _findSourceButton(r);
-      status = Row(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.check_rounded, size: MoSize.icon.xs, color: c.textTertiary),
-        const SizedBox(width: MoSpace.s2),
-        Text(MoSeriesText.doneFull, style: MoText.caption.copyWith(color: c.textTertiary)),
-      ]);
-    } else if (current) {
-      nameColor = c.textPrimary;
-      statusText = MoSeriesText.watchedTo(_clock(r.history!.lastPosition));
-      status = Text(MoSeriesText.watchedTo(_clock(r.history!.lastPosition)), style: MoText.num(MoText.caption).copyWith(color: c.accentText));
-    } else if (r.file != null) {
-      nameColor = c.textPrimary;
-      // 「新」只给在看的番：状态是在看、集号大于「看到」、本机已有；别的空着。
-      final rec = _record;
-      final isNew = rec != null && rec.collection == MoCollection.doing && r.number > rec.epStatus;
-      if (isNew) statusText = MoSeriesText.newTag;
-      status = isNew
-          ? Row(mainAxisSize: MainAxisSize.min, children: [
-              Container(width: 6, height: 6, decoration: BoxDecoration(color: c.accentDefault, shape: BoxShape.circle)),
-              const SizedBox(width: MoSpace.s2),
-              Text(MoSeriesText.newTag, style: MoText.caption.copyWith(color: c.accentText)),
-            ])
-          : const SizedBox.shrink();
-    } else if (aired) {
-      nameColor = c.textTertiary;
-      statusText = MoSeriesText.noFile;
-      status = Text(MoSeriesText.noFile, style: MoText.caption.copyWith(color: c.textTertiary));
-      action = _findSourceButton(r);
-    } else {
-      // 未放送：「未放送」，整行 60% 不透明；日期在放送日期那一列（窄了那一列不显示时写在这里）
-      nameColor = c.textTertiary;
-      final d = r.airdate!;
-      statusText = MoSeriesText.notAired;
-      status = Text(
-          showAir ? MoSeriesText.notAired : (d == today ? MoSeriesText.tonight : MoSeriesText.date(d)),
-          style: MoText.num(MoText.caption).copyWith(color: c.textTertiary));
-    }
-    if (r.file != null) {
-      action = MoIconButton(
-          icon: Icons.play_arrow_rounded, tooltip: MoSeriesText.play(_num(r.number)), small: true, onTap: down ? null : () => _play(r));
-    }
-    // 在连不上的那台电脑上：名字变灰；看完情况、放送日期照常。
-    if (down) nameColor = c.textTertiary;
-    final key = _epKey(r);
-    final selected = _epSel.contains(key);
-    // 单击只选中、双击（或焦点在列表上时回车）才打开；行尾的播放键单击照旧直接播
-    return MoSelectable(
-      key: ValueKey('mo-series-ep-${_num(r.number)}'),
-      selected: selected,
-      onSelect: ({required ctrl, required shift}) => _epSel.click(key, ctrl: ctrl, shift: shift),
-      onOpen: () {
-        if (r.file != null) _play(r);
-      },
-      semanticLabel: [
-        '第 ${_num(r.number)} 集',
-        if (r.title.isNotEmpty) r.title,
-        if (statusText.isNotEmpty) statusText,
-      ].join('，'),
-      builder: (context, hovered) => Opacity(
-        opacity: aired || r.file != null ? 1 : 0.6,
-        child: Container(
-        height: 40,
-        color: selected ? c.stateSelected : (!current && hovered ? c.stateHover : Colors.transparent),
-        // 撑满 40 高，一行里的字和行尾的键都上下居中
-        child: Stack(fit: StackFit.expand, children: [
-          if (current)
-            Positioned.fill(
-              child: FractionallySizedBox(
-                key: ValueKey('mo-series-ep-progress-${_num(r.number)}'),
-                alignment: Alignment.centerLeft,
-                widthFactor: progress,
-                child: ColoredBox(color: c.accentSubtle),
-              ),
+    void pick(int i) => setState(() {
+          _segmentAt = segments[i].from.toDouble();
+          _revealed = null;
+        });
+    final card = Container(
+      key: const ValueKey('mo-series-card'),
+      decoration: BoxDecoration(color: c.surfaceRaised, border: Border.all(color: c.borderSubtle), borderRadius: BorderRadius.circular(MoRadius.lg)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(MoSpace.s6, segments.length > 1 ? MoSpace.s5 : MoSpace.s6, MoSpace.s6, MoSpace.s5),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (segments.length > 1) ...[
+              if (segments.length <= MoEpSegmentChips.max)
+                MoEpSegmentChips(segments: segments, index: index, onPick: pick)
+              else
+                Row(children: [
+                  // 箭头那一格的框看不见，往左挪一点，让箭头对齐下面的方块。
+                  MoEpPager(labels: [for (final s in segments) s.label], hints: [for (final s in segments) s.percent], index: index, onPick: pick),
+                  if (segments[index].percent case final p?) ...[
+                    const SizedBox(width: MoSpace.s3),
+                    Text(p, key: const ValueKey('mo-ep-pager-percent'), style: MoText.num(MoText.caption).copyWith(color: c.textTertiary)),
+                  ],
+                ]),
+              const SizedBox(height: MoSpace.s5),
+            ],
+            MoEpGridKeys(
+              focusNode: _tilesFocus,
+              order: order,
+              current: selected?.key,
+              columns: columns,
+              onMove: move,
+              onOpen: open,
+              onEdge: ({required down, int? column}) => edge(columns, down: down, column: column),
+              child: SizedBox(width: size.rowWidth(columns), child: tiles),
             ),
-          Padding(
-        padding: const EdgeInsets.only(left: MoSpace.s6, right: MoSpace.s4),
-        child: Row(children: [
-          // 集号、标题、放送日期、看完情况按基线对齐：集号 13 等宽、标题 13、日期和状态 12；都左对齐
-          Expanded(
-            child: Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-              ExcludeSemantics(
-                  child: SizedBox(
-                      key: ValueKey('mo-series-ep-num-${_num(r.number)}'),
-                      width: _epNumWidth,
-                      child: Text(_num(r.number).padLeft(2, '0'),
-                          maxLines: 1, softWrap: false, style: MoText.num(MoText.bodySm).copyWith(color: current ? c.accentText : c.textTertiary)))),
-              const SizedBox(width: MoSpace.s5),
-              Expanded(
-                child: ExcludeSemantics(child: Text(r.title.isEmpty ? '第 ${_num(r.number)} 集' : r.title,
-                    key: ValueKey('mo-series-ep-title-${_num(r.number)}'),
-                    maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.bodySm.copyWith(color: nameColor, fontWeight: current ? MoFont.bold : null))),
-              ),
-              if (showAir) ...[
-                const SizedBox(width: MoSpace.s5),
-                SizedBox(
-                  width: _epAirWidth,
-                  child: ExcludeSemantics(
-                    child: Text(r.airdate == null ? '' : MoSeriesText.airDate(r.airdate!, now),
-                        maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.num(MoText.caption).copyWith(color: c.textTertiary)),
-                  ),
-                ),
-              ],
-              const SizedBox(width: MoSpace.s5),
-              SizedBox(
-                  key: ValueKey('mo-series-ep-state-${_num(r.number)}'),
-                  width: _epStateWidth,
-                  // heightFactor 1：这一格只和自己的内容一样高。不加的话它撑满整行，看完情况是空的时候
-                  // 没有基线，同一行的文字就贴到顶上去了。
-                  child: Align(alignment: Alignment.centerLeft, heightFactor: 1, child: ExcludeSemantics(child: status))),
-            ]),
+            if (legend != null) ...[const SizedBox(height: 14), MoEpLegend(key: const ValueKey('mo-series-legend'), groups: legend)],
+          ]),
+        ),
+        if (selected != null)
+          MoEpisodePanel(
+            cell: selected,
+            now: _now(),
+            files: _fileItems(selected),
+            onFind: () => _goSources(ep: selected.number),
+            onView: selected.task == null ? null : () => _openTasks(task: selected.task!.hash),
+            onMark: selected.chapterId == null || (!selected.aired && selected.files.isEmpty) ? null : (v) => unawaited(_markOne(selected, v)),
           ),
-          const SizedBox(width: MoSpace.s5),
-          // 行尾操作那一格：放得下「找片源」和「…」。
-          SizedBox(
-            width: _epActionWidth,
-            child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-              // 行里的键按下不改选中（MoSelectClaim）
-              if (action != null) Flexible(child: MoSelectClaim(child: action)),
-              const SizedBox(width: MoSpace.s1),
-              // 放送了的（或者本机已经有文件的）才有「…」。
-              SizedBox(width: 28, child: r.episodeId != null && (aired || r.file != null) ? MoSelectClaim(child: _episodeMenu(context, r)) : null),
-            ]),
-          ),
-        ]),
-          ),
-        ]),
-      ),
-      ),
+      ]),
     );
+    final open2 = _chaptersOpen ?? false;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      card,
+      const SizedBox(height: MoSpace.s7 - MoSpace.s4),
+      MoMiddleGroupHeader(
+        key: const ValueKey('mo-series-chapters-header'),
+        label: MoSeriesText.chapters,
+        count: board.cells.length,
+        collapsed: !open2,
+        onCollapse: (v) => _setChaptersOpen(!v),
+      ),
+      if (open2) ...[
+        const SizedBox(height: MoSpace.s4),
+        // 单击选中、双击或回车打开；只列现在这一段。
+        MoEpGridKeys(
+          focusNode: _tableFocus,
+          order: order,
+          current: selected?.key,
+          columns: 1,
+          onMove: move,
+          onOpen: open,
+          onEdge: ({required down, int? column}) => edge(1, down: down),
+          child: MoEpisodeTable(
+            cells: cells,
+            now: _now(),
+            selected: selected?.key,
+            revealed: _revealed,
+            isDown: (x) => _down(_pickFile(x.files)!),
+            onSelect: (x) {
+              _tableFocus.requestFocus();
+              _select(x);
+            },
+            onOpen: _play,
+            onPlay: _play,
+            onFind: (x) => _goSources(ep: x.number),
+            onView: (x) => _openTasks(task: x.task?.hash),
+            onMark: (x, v) => unawaited(_markOne(x, v)),
+          ),
+        ),
+      ],
+    ]);
   }
 
-  Widget _findSourceButton(_EpRow r) => MoButton(
-        key: ValueKey('mo-series-ep-find-${_num(r.number)}'),
-        label: MoSeriesText.findSource,
-        kind: MoButtonKind.ghost,
-        small: true,
-        onTap: () => _goSources(ep: r.number),
-      );
-
-  /// 剧集行的「…」：标为看过 / 未看；这一集本机不止一个文件时，分隔线下面小标题「文件」，列出每个文件（字幕组和规格，
-  /// 右边写大小），点了用那个播；默认会播的那个前面一个青色对勾。
-  Widget _episodeMenu(BuildContext context, _EpRow r) => _MoEpisodeMenu(
-        key: ValueKey('mo-series-ep-more-${_num(r.number)}'),
-        number: _num(r.number),
-        markLabel: r.watched ? MoSeriesText.markUnwatched : MoSeriesText.markWatched,
-        onMark: () => unawaited(_markOne(r, !r.watched)),
-        files: [
-          if (r.files.length > 1)
-            for (final f in r.files)
-              (
-                label: _fileLabel(f),
-                size: _bytes(f.size),
-                current: identical(f, r.file),
-                play: _down(f) ? null : () => unawaited(moPlayVideoPath(f.playablePath)),
-              ),
-        ],
-      );
-
-  /// 「片源」页签：订阅了的最上面是「订阅」（一条一行，带自动下载的开关），下面是「字幕组版本」。版本表
-  /// 只在这个页签里建，所以只在打开「片源」时才去取。找某一集时不出「订阅」那一块。
-  Widget _sourcesTab(BuildContext context, List<MoSubscription> subs) {
-    final c = context.mo;
+  /// 「片源」页签。版本表只在这个页签里建，所以只在打开「片源」时才去取。
+  Widget _sourcesTab(BuildContext context, MoEpisodeBoard board) {
     final ep = _findEp;
     return Column(key: const ValueKey('mo-series-sources'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const SizedBox(height: MoSpace.s6),
-      if (ep == null && subs.isNotEmpty) ...[
-        Text(MoSeriesText.subscription, style: MoText.titleSm.copyWith(color: c.textPrimary, fontWeight: MoFont.bold)),
-        const SizedBox(height: MoSpace.s5),
-        Container(
-          key: const ValueKey('mo-series-sub-card'),
-          decoration: BoxDecoration(color: c.surfaceRaised, border: Border.all(color: c.borderSubtle), borderRadius: BorderRadius.circular(MoRadius.lg)),
-          child: Column(children: [
-            for (final (i, sub) in subs.indexed) ...[
-              if (i > 0) Divider(height: 1, thickness: 1, color: c.borderSubtle),
-              _subscriptionRow(context, sub, first: i == 0),
-            ],
-          ]),
-        ),
-        const SizedBox(height: MoSpace.s8),
-      ],
       MoDiscoverVersionsSection(
         key: ValueKey('mo-ver-$_id'),
         subject: _item,
         versions: widget.versions,
         onOpenDownloads: widget.onOpenDownloads,
         onNetworkSettings: widget.onNetworkSettings,
-        onOpenSubscription: widget.onOpenSubscription,
         onMikanFound: widget.discover.noteOnMikan,
         onMikanMissing: widget.discover.noteNotOnMikan,
-        poster: MoDiscoverPoster(url: _item.imageUrl ?? _item.largeImageUrl, title: _item.displayName, posters: widget.posters, subjectId: _id, radius: MoRadius.sm),
         episode: ep,
         onClearEpisode: () => _setTab(MoSeriesTab.sources),
+        board: board,
+        at: _selected(board)?.number,
+        onOpenTask: (hash) => _openTasks(task: hash),
       ),
     ]);
   }
 
-  /// 打开时和下载页一样，先问要不要下载已出的几集。
-  Future<void> _toggleAuto(MoSubscription sub, bool on) async {
-    final subs = widget.discover.subs;
-    if (on) {
-      await moEnableAuto(context, subs, sub, MoAutoDownloader.instance, onTasks: widget.onOpenDownloads);
-    } else {
-      await subs.setAuto(sub, false);
-    }
-    _rebuild();
-  }
-
-  /// 「订阅」里的一条（高 56）：实心铃铛、字幕组、规格，右边「自动下载」加开关、「订阅设置」（去下载页的订阅详情）。
-  /// 开关的行为和原来右栏订阅卡片上的一样。
-  Widget _subscriptionRow(BuildContext context, MoSubscription sub, {required bool first}) {
-    final c = context.mo;
-    final group = sub.rule.groups.isEmpty ? MoSeriesText.anyGroup : sub.rule.groups.join('、');
-    final spec = [...sub.rule.resolutions, ...sub.rule.subtitleLangs].join(' · ').ifEmpty(MoSeriesText.anyGroup);
-    return Container(
-      key: ValueKey('mo-series-sub-${sub.id}'),
-      constraints: const BoxConstraints(minHeight: 56),
-      padding: const EdgeInsets.fromLTRB(MoSpace.s6, MoSpace.s4, MoSpace.s5, MoSpace.s4),
-      child: Row(children: [
-        Icon(Icons.notifications_active_rounded, size: MoSize.icon.sm, color: c.textSecondary),
-        const SizedBox(width: MoSpace.s5),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-            Text(group, maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.bodySm.copyWith(color: c.textPrimary, fontWeight: MoFont.bold)),
-            Text(spec, maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.num(MoText.caption).copyWith(color: c.textTertiary)),
-          ]),
-        ),
-        const SizedBox(width: MoSpace.s5),
-        Text(MoSeriesText.autoDownload, style: MoText.bodySm.copyWith(color: c.textSecondary)),
-        const SizedBox(width: MoSpace.s4),
-        MoSwitch(
-          key: first ? const ValueKey('mo-series-auto') : ValueKey('mo-series-auto-${sub.id}'),
-          value: sub.rule.auto,
-          semanticLabel: MoSeriesText.autoDownload,
-          onChanged: (v) => unawaited(_toggleAuto(sub, v)),
-        ),
-        const SizedBox(width: MoSpace.s5),
-        MoButton(
-          key: ValueKey('mo-series-sub-settings-${sub.id}'),
-          label: MoSeriesText.subscriptionSettings,
-          kind: MoButtonKind.ghost,
-          small: true,
-          onTap: widget.onOpenSubscription == null ? null : () => widget.onOpenSubscription!(sub.id),
-        ),
-      ]),
-    );
-  }
-
   /// 「其他文件」：可能属于这部番、但没归对的文件。默认收起，标题行写总数；没有内容时整节不出现（null）。
-  Widget? _otherSection(BuildContext context) {
-    final o = _other;
+  Widget? _otherSection(BuildContext context, MoEpisodeBoard board) {
+    final o = _withoutShown(board);
     if (o.isEmpty) return null;
     final c = context.mo;
     Widget group(String key, String title, List<MoOtherFile> files, int total) => Column(
@@ -1901,6 +1876,17 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
         if (o.maybe.isNotEmpty) group('maybe', MoSeriesText.otherMaybe, o.maybe, o.maybeTotal),
       ],
     ]);
+  }
+
+  /// 章节里没有、但是画成了方块的几集不在「其他文件」里再列一遍。
+  MoOtherFiles _withoutShown(MoEpisodeBoard board) {
+    final o = _other;
+    if (o.unmatched.isEmpty) return o;
+    final shown = {for (final x in board.cells) for (final f in x.files) '${f.source.key}|${f.relPath}'};
+    final left = [for (final f in o.unmatched) if (!shown.contains('${f.file.source.key}|${f.file.relPath}')) f];
+    if (left.length == o.unmatched.length) return o;
+    return MoOtherFiles(
+        unmatched: left, unmatchedTotal: o.unmatchedTotal - (o.unmatched.length - left.length), maybe: o.maybe, maybeTotal: o.maybeTotal);
   }
 
   /// 「其他文件」的一行：样子同「未识别的文件」的文件行。文件名，下面灰字写所在文件夹和状态，行尾「指定」。
@@ -1944,110 +1930,16 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
   Widget _credit(BuildContext context) => MoCreditFooter(url: 'https://bgm.tv/subject/$_id', moduo: MoNet.instance.sourceIsModuo);
 }
 
-extension on String {
-  String ifEmpty(String other) => isEmpty ? other : this;
-}
-
-/// 剧集行的「…」菜单（弹层：宽 200 起，项高 32）。
-class _MoEpisodeMenu extends StatefulWidget {
-  const _MoEpisodeMenu({super.key, required this.number, required this.markLabel, required this.onMark, required this.files});
-  final String number;
-  final String markLabel;
-  final VoidCallback onMark;
-  final List<({String label, String size, bool current, VoidCallback? play})> files;
-
-  @override
-  State<_MoEpisodeMenu> createState() => _MoEpisodeMenuState();
-}
-
-class _MoEpisodeMenuState extends State<_MoEpisodeMenu> {
-  final _focus = MoMenuFocus();
-
-  @override
-  void dispose() {
-    _focus.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.mo;
-    final check = MoSize.icon.sm;
-    Widget item({required String key, required String label, required VoidCallback? onTap, bool current = false, String? trailing}) => moMenuItemTheme(
-          context,
-          MenuItemButton(
-            key: ValueKey(key),
-            onPressed: onTap,
-            style: moMenuItemStyle(context, minWidth: 200 - MoSpace.s2 * 2 - 2),
-            leadingIcon: SizedBox(width: check, child: current ? Icon(Icons.check_rounded, size: check, color: c.accentDefault) : null),
-            trailingIcon: trailing == null ? null : Text(trailing, style: MoText.num(MoText.caption).copyWith(color: c.textTertiary)),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 240),
-              child: Text(label,
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.bodySm.copyWith(color: onTap == null ? c.textDisabled : c.textPrimary)),
-            ),
-          ),
-        );
-    return MenuAnchor(
-      onClose: () {
-        _focus.onClose();
-        if (mounted) setState(() {});
-      },
-      onOpen: () => setState(() {}),
-      alignmentOffset: Offset(MoSize.control.iconButtonSm - 200, MoSpace.s2),
-      style: MenuStyle(
-        backgroundColor: WidgetStatePropertyAll(c.surfaceOverlay),
-        surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-        elevation: const WidgetStatePropertyAll(0),
-        padding: const WidgetStatePropertyAll(EdgeInsets.all(MoSpace.s2)),
-        shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(MoRadius.lg), side: BorderSide(color: c.borderDefault))),
-      ),
-      menuChildren: [
-        _focus.wrap([
-          item(key: 'mo-series-ep-mark-${widget.number}', label: widget.markLabel, onTap: widget.onMark),
-          if (widget.files.isNotEmpty) ...[
-            Padding(padding: const EdgeInsets.symmetric(vertical: MoSpace.s2), child: Divider(height: 1, thickness: 1, color: c.borderSubtle)),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(MoSpace.s4, MoSpace.s2, MoSpace.s4, MoSpace.s2),
-              child: Text(MoSeriesText.menuFiles, key: ValueKey('mo-series-ep-files-${widget.number}'), style: MoText.caption.copyWith(color: c.textTertiary)),
-            ),
-            for (final (i, f) in widget.files.indexed)
-              item(key: 'mo-series-ep-file-${widget.number}-$i', label: f.label, onTap: f.play, current: f.current, trailing: f.size),
-          ],
-        ]),
-      ],
-      builder: (context, controller, _) => Focus(
-        focusNode: _focus.button,
-        skipTraversal: true,
-        child: MoIconButton(
-          icon: Icons.more_horiz_rounded,
-          small: true,
-          tooltip: '更多',
-          selected: controller.isOpen,
-          onTap: () => controller.isOpen ? controller.close() : controller.open(),
-        ),
-      ),
-    );
-  }
-}
-
 /// 离开一页番剧页时记下的页签、「找片源」的集数和滚动位置，按历史里那一条路由对象记（后退、前进回到它时还原）。
 class _MoSeriesMemory {
-  const _MoSeriesMemory(this.tab, this.findEp, this.scroll);
+  const _MoSeriesMemory(this.tab, this.findEp, this.scroll, this.episode, this.segmentAt);
   final MoSeriesTab tab;
   final double? findEp;
   final double scroll;
+
+  /// 点过的那一集和停在的那一段。
+  final String? episode;
+  final double? segmentAt;
 }
 
 final Expando<_MoSeriesMemory> _moSeriesMemory = Expando<_MoSeriesMemory>('mo-series-memory');
-
-/// 这部番本机文件的观看记录（按播放路径对上，键是 [moNormalizePathKey]）。
-@visibleForTesting
-Map<String, WatchHistoryItem> moSeriesHistoryOf(List<MoSubjectFile> files, List<WatchHistoryItem> all) {
-  try {
-    final keys = {for (final f in files) moNormalizePathKey(f.playablePath)};
-    return {for (final x in all) if (keys.contains(moNormalizePathKey(x.filePath))) moNormalizePathKey(x.filePath): x};
-  } catch (_) {
-    return const {};
-  }
-}

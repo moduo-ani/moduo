@@ -55,7 +55,7 @@ class _FakeDownloads extends MoDownloads {
   @override
   MoDownloadsConnection get connection => MoDownloadsConnection.connected;
   @override
-  Future<Set<double>> libraryEpisodesOf(int subjectId) async => library;
+  Future<Set<double>> libraryEpisodesOf(int subjectId, {bool peers = false}) async => library;
   @override
   Future<String?> add({
     String? magnet,
@@ -220,6 +220,34 @@ void main() {
       final again = MoNewEpisodeDots();
       await again.load();
       expect(again.has(568244), isTrue);
+    });
+
+    test('订的组发过哪几集：只看组、不看规格，合集展开，取最早的那一天；一次都没取到过时不知道', () async {
+      MoFeedItem at(String title, int day) => MoFeedItem(
+          title: title, guid: title, magnet: 'magnet:?xt=urn:btih:${'ab' * 20}', published: DateTime(2026, 11, day));
+      final items = [
+        at('[Group] Kusuriya no Hitorigoto - 54 [720p]', 9),
+        at('[Group] Kusuriya no Hitorigoto - 54 [1080p]', 8),
+        at('[Group] Kusuriya no Hitorigoto [49-52 合集][1080p]', 5),
+        at('[Other] Kusuriya no Hitorigoto - 55 [1080p]', 10),
+        at('[Group] Another Show - 3 [1080p]', 10),
+      ];
+      final feeds = _FakeFeeds([MoFeedView(feed: _feed('feed-a'))]);
+      final s2 = MoSubscriptions(feeds: feeds, downloads: downloads, store: () async => store, clock: () => _now);
+      final sub = await s2.create(
+          title: '药屋少女的呢喃 第三季',
+          subjectId: 568244,
+          feedIds: const ['feed-a'],
+          aliases: const ['Kusuriya no Hitorigoto'],
+          groups: const ['Group'],
+          resolutions: const ['1080p']);
+      expect(s2.releasedOf(sub, null), isNull, reason: '还没取到过');
+      feeds.views = [MoFeedView(feed: _feed('feed-a'), items: items)];
+      final r = s2.releasedOf(sub, null)!;
+      expect(r.first, {49: DateTime(2026, 11, 5), 50: DateTime(2026, 11, 5), 51: DateTime(2026, 11, 5), 52: DateTime(2026, 11, 5), 54: DateTime(2026, 11, 8)});
+      expect(identical(s2.releasedOf(sub, null), r), isTrue, reason: '条目没变就不重算');
+      feeds.views = [MoFeedView(feed: _feed('feed-a'), items: [...items, at('[Group] Kusuriya no Hitorigoto - 55 [1080p]', 12)])];
+      expect(s2.releasedOf(sub, null)!.first.keys, contains(55));
     });
 
     test('建订阅分两层：追番以条目为键，同一条目复用；规则只在本机；自动下载默认关', () async {

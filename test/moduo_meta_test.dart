@@ -110,6 +110,25 @@ void main() {
       expect((two.basic, two.detail, two.catalog!.nameCn), (false, false, '另一部'));
     });
 
+    test('一次问几部番的本篇有几集、最后一集哪天放送：SP 不算，没存章节的不在里面', () async {
+      await meta.putEpisodes(1, const [
+        MoBgmEpisode(id: 11, type: 0, sort: 13, ep: 1, airdate: '2026-07-05'),
+        MoBgmEpisode(id: 12, type: 0, sort: 14, ep: 2, airdate: '2026-07-12'),
+        MoBgmEpisode(id: 19, type: 1, sort: 99, airdate: '2027-01-01'),
+      ], source: 'bangumi', at: DateTime(2026, 11, 1));
+      await meta.putEpisodes(2, const [MoBgmEpisode(id: 21, type: 0, sort: 1, ep: 1)], source: 'bangumi', at: DateTime(2026, 11, 1));
+      await meta.putEpisodes(3, const [
+        MoBgmEpisode(id: 31, type: 0, sort: 1, ep: 1, airdate: '2026-07-05'),
+        MoBgmEpisode(id: 32, type: 0, sort: 2, ep: 2, airdate: '待定'),
+      ], source: 'bangumi', at: DateTime(2026, 11, 1));
+      expect(await meta.chapterEnds([1, 2, 3, 4]), {
+        1: (count: 2, lastDated: DateTime(2026, 7, 12), lastHasDate: true),
+        2: (count: 1, lastDated: null, lastHasDate: false),
+        3: (count: 2, lastDated: DateTime(2026, 7, 5), lastHasDate: false),
+      });
+      expect(await meta.chapterEnds(const []), isEmpty);
+    });
+
     test('剧集整份换掉；没有的条目是 null', () async {
       expect(await meta.episodes(1), isNull);
       await meta.putEpisodes(1, [const MoBgmEpisode(id: 11, type: 0, sort: 1, ep: 1), const MoBgmEpisode(id: 12, type: 0, sort: 2, ep: 2)],

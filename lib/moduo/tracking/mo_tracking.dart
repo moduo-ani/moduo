@@ -271,6 +271,20 @@ class MoTracking extends ChangeNotifier {
     );
   }
 
+  /// [chapters] 里看过的本篇（章节 id）：逐集标过的照标的；没标过的看「看到第 N 集」，和 [reconcile] 补出来的一样。
+  Future<Set<int>> watchedChapters(int subjectId, List<MoBgmEpisode> chapters) async {
+    final db = (await _store()).db;
+    final n = ((await _liveFollow(db, subjectId))?['ep_status'] as int?) ?? 0;
+    final states = {
+      for (final r in await db.query('episode_marks', columns: ['episode_id', 'state'], where: 'subject_id = ?', whereArgs: [subjectId]))
+        r['episode_id']! as int: r['state']! as int,
+    };
+    return {
+      for (final e in chapters)
+        if (e.isMain && (states.containsKey(e.id) ? states[e.id] == MoEpisodeState.watched : n > 0 && _epOf(e) <= n)) e.id,
+    };
+  }
+
   /// 全部有条目的追番（媒体库的番剧列表用）：条目、番名、状态、看到第几集。
   Future<List<({int subjectId, String title, int collection, int epStatus})>> followSummaries() async {
     final db = (await _store()).db;

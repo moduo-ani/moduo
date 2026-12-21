@@ -39,22 +39,21 @@ abstract final class MoAiredText {
     return '第 ${parts.join('、')} 集';
   }
 
-  static String local(int n) => '本机已有 $n 集';
+  static String have(int n) => '已有 $n 集';
   static String size(int bytes, {required bool about}) => '${about ? '约 ' : ''}${MoDlText.bytes(bytes)}';
   static String noSpace(int need, int usable, {required bool about}) =>
       '要${about ? '约' : ''} ${MoDlText.bytes(need)}，能用的空间只有 ${MoDlText.bytes(usable < 0 ? 0 : usable)}';
-  static String pickLater(List<double> eps) => '${episodes(eps)}有多个版本，订阅后再选';
-  static String pickAfterOpen(List<double> eps) => '${episodes(eps)}有多个版本，打开后再选';
 
   static String subscribe(int n) => '订阅并下载 $n 集';
+  static String save(int n) => '保存并下载 $n 集';
   static String subscribedToast(String name, int n) => '已订阅 $name，添加了 $n 个任务';
   static String failed(int n) => '$n 个任务添加失败';
 }
 
-/// 一次规则检查里，已出、本机没有的几集。
+/// 一次规则检查里，已出、该下的几集：已经有的、看过的不算。
 @immutable
 class MoAired {
-  const MoAired({this.entries = const [], this.picks = const [], this.local = 0});
+  const MoAired({this.entries = const [], this.have = 0});
 
   /// 不超过这么多集时默认勾上（一季的量）。
   static const int checkedUpTo = 13;
@@ -63,31 +62,39 @@ class MoAired {
     final will = [for (final c in checks) if (c.willAdd && c.entry.episode != null) c.entry]
       ..sort((a, b) => a.episode!.compareTo(b.episode!));
     final adding = {for (final e in will) e.episode!};
-    final picks = {
-      for (final c in checks)
-        if (c.skip == MoSkipReason.needsPick && c.entry.episode != null && !adding.contains(c.entry.episode)) c.entry.episode!,
-    };
-    // 合规则、但是不用再下的：库里有、下载里有、别的订阅下过。
+    // 合规则、但是不用再下的：库里有、下载里有、别的订阅下过。只是看过的不算有。
+    const not = {MoSkipReason.notMatching, MoSkipReason.noLink, MoSkipReason.watched};
     final have = {
       for (final c in checks)
-        if (c.skip != null && c.skip != MoSkipReason.notMatching && c.skip != MoSkipReason.noLink && c.entry.episode != null) c.entry.episode!,
-    }..removeWhere((e) => adding.contains(e) || picks.contains(e));
-    return MoAired(entries: will, picks: picks.toList()..sort(), local: have.length);
+        if (c.skip != null && !not.contains(c.skip) && c.entry.episode != null) c.entry.episode!,
+    }..removeWhere(adding.contains);
+    return MoAired(entries: will, have: have.length);
+  }
+
+  /// 几个组合起来：都发了的集只算一次，算在排前面的组上。[parts] 是各组还要下的。
+  static ({MoAired all, List<MoAired> parts}) merge(List<MoAired> list) {
+    final taken = <double>{};
+    final parts = [
+      for (final a in list) MoAired(entries: [for (final e in a.entries) if (taken.add(e.episode!)) e], have: a.have),
+    ];
+    return (
+      all: MoAired(
+        entries: [for (final a in parts) ...a.entries]..sort((a, b) => a.episode!.compareTo(b.episode!)),
+        have: list.fold(0, (n, a) => a.have > n ? a.have : n),
+      ),
+      parts: parts,
+    );
   }
 
   /// 要下的，集号从小到大，一集一条。
   final List<MoFeedEntry> entries;
 
-  /// 同一集有几个版本、分不出要哪个的。
-  final List<double> picks;
-
-  /// 本机已经有的集数。
-  final int local;
+  /// 已经有的集数：这台电脑和另一台摩多上的，还有正在下的。
+  final int have;
 
   int get count => entries.length;
 
-  /// 没有可下的，也没有要选版本的。
-  bool get isEmpty => entries.isEmpty && picks.isEmpty;
+  bool get isEmpty => entries.isEmpty;
 
   int get bytes => entries.fold(0, (a, e) => a + (e.item.size ?? 0));
   bool get about => entries.any((e) => e.item.size == null);
@@ -95,12 +102,14 @@ class MoAired {
   /// [usable]：能用的空间；查不到时 null，不拦。
   bool fits(int? usable) => usable == null || bytes <= usable;
 
-  /// 「第 1–10 集 · 14.2 GB · 本机已有 3 集」
-  String get line => [
+  /// 「第 1–10 集 · 14.2 GB」
+  String get brief => [
         MoAiredText.episodes([for (final e in entries) e.episode!]),
         if (bytes > 0) MoAiredText.size(bytes, about: about),
-        if (local > 0) MoAiredText.local(local),
       ].join(' · ');
+
+  /// 「第 1–10 集 · 14.2 GB · 已有 3 集」
+  String get line => [brief, if (have > 0) MoAiredText.have(have)].join(' · ');
 }
 
 /// 能拿来下载的空间：剩余空间减去设置里的「剩余空间下限」。查不到（没连上，或者 [savePath] 不在
@@ -119,19 +128,33 @@ Future<void> moDownloadAired(
   List<MoFeedEntry> entries, {
   required String Function(int n) done,
   VoidCallback? onTasks,
+}) =>
+    moDownloadAiredOf(context, subs, [(sub, entries)], done: done, onTasks: onTasks);
+
+/// 一部番的几条订阅各下各的，提示条只出一次。
+Future<void> moDownloadAiredOf(
+  BuildContext context,
+  MoSubscriptions subs,
+  List<(MoSubscription, List<MoFeedEntry>)> parts, {
+  required String Function(int n) done,
+  VoidCallback? onTasks,
 }) async {
-  if (entries.isEmpty) return;
+  final total = parts.fold(0, (a, p) => a + p.$2.length);
+  if (total == 0) return;
   var n = 0;
-  try {
-    n = await subs.download(sub, entries);
-  } catch (e) {
-    // 写订阅库失败（比如外部进程占着库超过 busy_timeout）。
-    debugPrint('[MoSubscriptions] 下载已出的几集没做完：${e.runtimeType}');
+  for (final (sub, entries) in parts) {
+    if (entries.isEmpty) continue;
+    try {
+      n += await subs.download(sub, entries);
+    } catch (e) {
+      // 写订阅库失败（比如外部进程占着库超过 busy_timeout）。
+      debugPrint('[MoSubscriptions] 下载已出的几集没做完：${e.runtimeType}');
+    }
   }
   if (!context.mounted) return;
   if (n > 0) BlurSnackBar.show(context, done(n), actionText: onTasks == null ? null : MoSubText.goTasks, onAction: onTasks);
-  if (n < entries.length && !moShowFetchFailure(context, subs)) {
-    BlurSnackBar.show(context, MoAiredText.failed(entries.length - n),
+  if (n < total && !moShowFetchFailure(context, subs)) {
+    BlurSnackBar.show(context, MoAiredText.failed(total - n),
         actionText: onTasks == null ? null : MoSubText.goTasks, onAction: onTasks);
   }
 }
@@ -204,7 +227,7 @@ class MoPickTile extends StatelessWidget {
               Text(title, style: MoText.num(MoText.bodySm).copyWith(color: on ? c.textPrimary : c.textTertiary)),
               const SizedBox(height: MoSpace.s1),
               Text(note, style: MoText.num(MoText.caption).copyWith(color: on ? c.textTertiary : c.statusWarning)),
-              for (final e in extras) ...[const SizedBox(height: MoSpace.s3), e],
+              for (final e in extras) ...[const SizedBox(height: MoSpace.s2), e],
             ]),
           ),
         ]),
@@ -213,31 +236,25 @@ class MoPickTile extends StatelessWidget {
   }
 }
 
-/// 「下载已出的 N 集」那一项；没有可下的、只有要选版本的时，只写要选版本那一句。
+/// 「下载已出的 N 集」那一项。
 class MoAiredTile extends StatelessWidget {
-  const MoAiredTile({super.key, required this.aired, required this.value, required this.usable, required this.pickNote, required this.onChanged});
+  const MoAiredTile({super.key, required this.aired, required this.value, required this.usable, required this.onChanged, this.brief = false});
   final MoAired aired;
   final bool value;
   final int? usable;
-
-  /// 分不出版本的那几集怎么写（[MoAiredText.pickLater]）。
-  final String Function(List<double> eps) pickNote;
   final ValueChanged<bool> onChanged;
+
+  /// 不写已有几集。
+  final bool brief;
 
   @override
   Widget build(BuildContext context) {
-    final c = context.mo;
-    final pick = aired.picks.isEmpty
-        ? null
-        : Text(pickNote(aired.picks), key: const ValueKey('mo-aired-picks'), style: MoText.num(MoText.caption).copyWith(color: c.textSecondary));
-    if (aired.entries.isEmpty) return Padding(padding: MoPickTile.padding, child: pick ?? const SizedBox.shrink());
     final fits = aired.fits(usable);
     return MoPickTile(
       value: value && fits,
       title: MoAiredText.title(aired.count),
-      note: fits ? aired.line : MoAiredText.noSpace(aired.bytes, usable!, about: aired.about),
+      note: fits ? (brief ? aired.brief : aired.line) : MoAiredText.noSpace(aired.bytes, usable!, about: aired.about),
       onChanged: fits ? onChanged : null,
-      extras: [if (pick != null) pick],
     );
   }
 }

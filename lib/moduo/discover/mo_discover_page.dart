@@ -133,7 +133,6 @@ class MoDiscoverPage extends StatefulWidget {
     this.posters,
     this.active = true,
     this.onOpenLibrary,
-    this.onOpenSubscription,
     this.onNetworkSettings,
     this.onOpenDownloads,
     this.versions,
@@ -159,7 +158,6 @@ class MoDiscoverPage extends StatefulWidget {
   /// 这一页现在显示着（第一次显示时才去取数据）。
   final bool active;
   final ValueChanged<int>? onOpenLibrary;
-  final ValueChanged<String>? onOpenSubscription;
   final VoidCallback? onNetworkSettings;
 
   /// 去下载页（版本表的提示条「查看」、「粘贴 RSS」）。
@@ -476,7 +474,6 @@ class _MoDiscoverPageState extends State<MoDiscoverPage> {
         onBack: _closeItem,
         backLabel: _openBack ?? MoDiscoverText.back,
         initialTab: _openTab,
-        onOpenSubscription: widget.onOpenSubscription,
         onOpenDownloads: widget.onOpenDownloads,
         onNetworkSettings: widget.onNetworkSettings,
         versions: widget.versions,

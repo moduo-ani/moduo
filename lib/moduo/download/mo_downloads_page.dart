@@ -22,8 +22,12 @@ import 'package:nipaplay/moduo/settings/mo_settings_network.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feeds.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feeds_view.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
+import 'package:nipaplay/moduo/subscribe/mo_sub_shows.dart';
+import 'package:nipaplay/moduo/subscribe/mo_subs_page.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions_view.dart';
+import 'package:nipaplay/moduo/subscribe/mo_subscribe_dialog.dart';
+import 'package:nipaplay/moduo/series/mo_episode_state.dart' show moEpSummary;
 import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
 import 'package:nipaplay/moduo/library/mo_series_index.dart';
 import 'package:nipaplay/moduo/media/mo_release_name.dart';
@@ -50,14 +54,9 @@ abstract final class MoDlText {
 
   // 中栏。
   static const groupTasks = '任务';
-  static const groupOther = '其他';
   static const allTasks = '全部任务';
+  static const oneSeries = '这部番';
   static const allSubs = '全部订阅';
-  static const noSubs = '还没有订阅';
-  static const goDiscover = '去首页找番';
-  static const subPaused = '已暂停';
-  // 订阅源删掉了、这条订阅不再更新。
-  static const subStale = '不再更新';
   static const connNotRunning = '下载器没有在运行';
   static const connLost = '下载器没有回应';
   // 只留圆点和两个速度。
@@ -66,6 +65,7 @@ abstract final class MoDlText {
   static String taskCount(int n, int active) => active == 0 ? '$n 个' : '$n 个 · $active 个在下载';
   static const noneHere = '这里没有任务';
   static const notDownloading = '未在下载';
+  static const filesGone = '文件不见了';
   static const notSeeding = '没有在做种';
   static const addedBy = '添加方式';
   static const seriesPage = '番剧页';
@@ -75,6 +75,9 @@ abstract final class MoDlText {
   static const limited = '限速中';
   static const goSettings = '去设置';
   static const retry = '重试';
+
+  /// 下完以后文件不见了的：点了才重新下，不自动下。
+  static const again = '重新下载';
   static const startQbit = '启动下载器';
   /// 进程在运行却连不上（字里不写地址）。
   static const unreachable = '下载器没有回应';
@@ -247,11 +250,8 @@ bool _matches(MoDlView v, MoQbitTorrent t) => switch (v) {
 
 enum _Sort { added, name, progress }
 
-/// 下载页的几个尺寸和开关。
+/// 下载页的几个尺寸。
 abstract final class MoDlStyle {
-  /// 中栏「订阅源」「记录」前面的小图标。装饰性强调清单还没定，要拿掉时改成 false，不用动别处。
-  static const bool otherIcons = true;
-
   /// 窗口这么宽及以上时任务详情停在右边、列表让出位置；窄了盖在列表上。
   static const double detailDockWidth = 1280;
   static const double detailWidth = 360;
@@ -269,13 +269,27 @@ String moDlTitle(MoDownloads d, MoQbitTorrent t) {
 enum _Main { none, play, open }
 
 _Main _mainOf(MoDownloads d, MoQbitTorrent t) {
-  if (!t.finished) return _Main.none;
+  if (!t.finished || t.status == MoQbitStatus.filesGone) return _Main.none;
   if (d.importOf(t).state == MoImportState.imported) return _Main.play;
   if (d.localFolderOfSync(t) != null) return _Main.open;
   return _Main.none;
 }
 
-/// 下载页：中栏是任务四行、订阅、订阅源和记录，右栏跟着
+/// 第一次打开下载页停在哪：有订阅时是「全部订阅」，一条都没有时是「全部任务」。同一次运行里再来，停在上次那一项。
+///
+/// 刚启动时订阅可能还没读出来：先停在「全部订阅」（[MoDownloadsRoute.undecided]），由下载页读完再定。
+MoDownloadsRoute moDownloadsStart(MoSubscriptions subs) => subs.subscriptions.isEmpty && subs.loaded
+    ? const MoDownloadsRoute()
+    : MoDownloadsRoute(view: MoDlView.subscriptions, undecided: !subs.loaded);
+
+/// 去一部番的番剧页：媒体库里有这部番时带着中栏开，没有时开番剧详情页（不带中栏，进历史）。没认出是哪部番时 null。
+MoRoute? moShowRoute(int? id, String title, {String name = '', String? back}) {
+  if (id == null) return null;
+  final inLibrary = MoSeriesIndex.instance.entries.any((e) => e.subjectId == id);
+  return inLibrary ? MoRoute.library(subjectId: id) : MoRoute.subject(MoBgmCatalogItem(id: id, name: name, nameCn: title), back: back);
+}
+
+/// 下载页：中栏上面一组是订阅（全部订阅、订阅源、记录），下面一组是任务（全部、下载中、做种中、出错）；右栏跟着
 /// [MoRoute.downloads] 换。外框外面（测试）用页面自己的路由。
 class MoDownloadsPage extends StatefulWidget {
   const MoDownloadsPage({
@@ -284,7 +298,6 @@ class MoDownloadsPage extends StatefulWidget {
     this.downloads,
     this.feeds,
     this.subs,
-    this.onOpenInDiscover,
     this.addAction,
   });
 
@@ -298,8 +311,6 @@ class MoDownloadsPage extends StatefulWidget {
   /// 「订阅」「记录」的数据（测试注入）；默认 [MoSubscriptions.instance]。
   final MoSubscriptions? subs;
 
-  /// 从找番建的订阅的「番剧页」。
-  final ValueChanged<MoSubscription>? onOpenInDiscover;
 
   /// 外框的 `Ctrl N`：页面把「添加下载」登记在这里，连不上 qBittorrent 时清掉。
   final ValueNotifier<VoidCallback?>? addAction;
@@ -323,14 +334,12 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
       });
 
   /// 外框外面（测试）的路由；外框里看 [MoNav]，离开下载页时记住最后一个。
-  MoDownloadsRoute _local = const MoDownloadsRoute();
+  MoDownloadsRoute? _local;
   MoDownloadsRoute? _lastRoute;
   bool _addFeedPending = false;
 
-  /// 每条订阅「还没下」的条数（中栏行尾的「新 N」）。
-  final Map<String, int> _newCounts = {};
-  int _newGen = 0;
-  String _torrentSig = '';
+  /// 「全部订阅」里每部番的集。一直留着，切走再回来马上就有。
+  late final MoSubBoards _boards = MoSubBoards(subs: _subs, downloads: _d, library: MoSeriesIndex.instance);
 
   /// 「已重新连接下载器」点过 × 了。
   bool _repairNoticeClosed = false;
@@ -347,10 +356,41 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
     _subs.addListener(_subsChanged);
     MoAntiLeech.instance.addListener(_subsChanged);
     // 中栏的订阅要先有；打不开库时（比如测试里）就算了。
-    if (!_subs.loaded) unawaited(_subs.load().catchError((Object _) {}));
+    unawaited(_readSubs());
     _d.setVisible(widget.active);
-    unawaited(_recomputeNew());
     _takeDiagnosisRequest();
+  }
+
+  /// 订阅读完了（读不出来也算，按没有订阅）。
+  bool _subsRead = false;
+
+  Future<void> _readSubs() async {
+    try {
+      if (!_subs.loaded) await _subs.load();
+    } catch (_) {}
+    _subsRead = true;
+    _rebuildIfShown();
+  }
+
+  /// 打开时还没读出有没有订阅（[MoDownloadsRoute.undecided]）：读完有订阅就留在「全部订阅」，一条都没有才换到「全部任务」。
+  /// 换不算一步历史。等的时候用户点了别的，路由已经不是这一条了，不会走到这里。
+  bool _stay = false;
+
+  MoDownloadsRoute _decided(MoDownloadsRoute r) {
+    if (!r.undecided || _stay || !(_subsRead || _subs.loaded)) return r;
+    if (_stay = _subs.subscriptions.isNotEmpty) return r;
+    const all = MoDownloadsRoute();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _lastRoute = all;
+      final nav = MoNav.maybeOf(context);
+      if (nav == null) {
+        _local = all;
+      } else if (identical(nav.current, r)) {
+        nav.replace(all);
+      }
+    });
+    return all;
   }
 
   /// 设置 → 连接页头的「连接诊断」：回到这一页并打开诊断侧栏。
@@ -377,6 +417,8 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
     _subs.removeListener(_subsChanged);
     MoAntiLeech.instance.removeListener(_subsChanged);
     _d.setVisible(false);
+    _boards.dispose();
+    _tableScroll.dispose();
     super.dispose();
   }
 
@@ -386,45 +428,16 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
     if (mounted && widget.active) setState(() {});
   }
 
-  void _downloadsChanged() {
-    if (!mounted) return;
-    _rebuildIfShown();
-    // 任务多了、少了，订阅的「还没下」可能跟着变；只看任务的集合，不跟着 2 秒一次的进度重算。
-    final sig = (_d.torrents.map((t) => t.hash).toList()..sort()).join(',');
-    if (sig != _torrentSig) {
-      _torrentSig = sig;
-      unawaited(_recomputeNew());
-    }
-  }
+  void _downloadsChanged() => _rebuildIfShown();
 
-  void _subsChanged() {
-    if (!mounted) return;
-    _rebuildIfShown();
-    unawaited(_recomputeNew());
-  }
-
-  Future<void> _recomputeNew() async {
-    final gen = ++_newGen;
-    final out = <String, int>{};
-    for (final s in [..._subs.subscriptions]) {
-      try {
-        final r = await _subs.evaluate(s);
-        out[s.id] = r.checks.where((c) => c.willAdd).length;
-      } catch (_) {}
-    }
-    if (!mounted || gen != _newGen) return;
-    _newCounts
-      ..clear()
-      ..addAll(out);
-    _rebuildIfShown();
-  }
+  void _subsChanged() => _rebuildIfShown();
 
   MoDownloadsRoute get _route {
     final nav = MoNav.maybeOf(context);
-    if (nav == null) return _local;
+    if (nav == null) return _decided(_local ??= moDownloadsStart(_subs));
     final current = nav.current;
     if (current is MoDownloadsRoute) _lastRoute = current;
-    return _lastRoute ?? const MoDownloadsRoute();
+    return _decided(_lastRoute ?? moDownloadsStart(_subs));
   }
 
   void _go(MoDownloadsRoute r) {
@@ -543,13 +556,11 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
   }
 
   /// 任务详情里的「番剧页」：媒体库里有这部番时带着中栏开，没有时开番剧详情页（不带中栏，进历史）。
-  void _openSeries(MoBgmSubject s) {
-    final nav = MoNav.maybeOf(context);
-    if (nav == null) return;
-    final inLibrary = MoSeriesIndex.instance.entries.any((e) => e.subjectId == s.id);
-    nav.go(inLibrary
-        ? MoRoute.library(subjectId: s.id)
-        : MoRoute.subject(MoBgmCatalogItem(id: s.id, name: s.name, nameCn: s.displayName), back: MoRouteText.backDownloads));
+  void _openSeries(MoBgmSubject s) => _openShow(s.id, s.displayName, name: s.name);
+
+  void _openShow(int? id, String title, {String name = ''}) {
+    final to = moShowRoute(id, title, name: name, back: MoRouteText.backDownloads);
+    if (to != null) MoNav.maybeOf(context)?.go(to);
   }
 
   List<MoQbitTorrent> _visible(List<MoQbitTorrent> all, MoDlView view) {
@@ -591,10 +602,9 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
     final add = widget.active && _d.connection == MoDownloadsConnection.connected ? _addFromShortcut : null;
     if (widget.addAction != null && widget.addAction!.value != add) widget.addAction!.value = add;
     final all = _d.torrents;
-    final rightKey = r.subscriptionId != null ? 'sub-${r.subscriptionId}' : r.view.name;
     return MoSplitView(
       middle: _middle(context, r, all),
-      right: KeyedSubtree(key: ValueKey('mo-dl-right-$rightKey'), child: _right(context, r, all)),
+      right: KeyedSubtree(key: ValueKey('mo-dl-right-${r.view.name}'), child: _right(context, r, all)),
     );
   }
 
@@ -602,8 +612,6 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
 
   Widget _middle(BuildContext context, MoDownloadsRoute r, List<MoQbitTorrent> all) {
     final c = context.mo;
-    final subs = _subs.subscriptions;
-    final onTasks = r.subscriptionId == null && r.view.index <= MoDlView.error.index;
     int count(MoDlView v) => all.where((t) => _matches(v, t)).length;
     final errors = count(MoDlView.error);
     Widget taskRow(MoDlView v, String label, String key) {
@@ -611,7 +619,7 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
       return MoMiddleRow(
         key: ValueKey(key),
         label: label,
-        selected: onTasks && r.view == v,
+        selected: r.view == v,
         onTap: () => _go(MoDownloadsRoute(view: v)),
         // 「出错」的数字是红的。
         trailing: v == MoDlView.error
@@ -625,6 +633,7 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
     }
 
     final feedsCount = _feeds.loaded ? _feeds.feeds.length : 0;
+    final shows = moSubShows(_subs.subscriptions).length;
     return MoMiddleColumn(
       title: MoDlText.title,
       toolbar: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -644,6 +653,15 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
         if (MoAntiLeech.instance.reminderFor(hasTasks: all.isNotEmpty)) MoAlReminderRow(antiLeech: MoAntiLeech.instance),
       ],
       children: [
+        // 订阅只有一行，不一部番一行：订得多时「任务」会被挤到下面。每部番下到哪了在右栏的表里。
+        MoMiddleGroup(label: MoSubText.tabSubs, count: shows == 0 ? null : shows, children: [
+          for (final (v, label, key, text) in [
+            (MoDlView.subscriptions, MoDlText.allSubs, 'mo-dl-tab-subs', null),
+            (MoDlView.feeds, MoSubText.tabFeeds, 'mo-dl-tab-feeds', feedsCount > 0 ? '$feedsCount' : null),
+            (MoDlView.records, MoSubText.tabRecords, 'mo-dl-tab-records', null),
+          ])
+            MoMiddleRow(key: ValueKey(key), label: label, selected: r.view == v, trailingText: text, onTap: () => _go(MoDownloadsRoute(view: v))),
+        ]),
         MoMiddleGroup(label: MoDlText.groupTasks, children: [
           taskRow(MoDlView.all, MoDlText.all, 'mo-dl-tab-tasks'),
           taskRow(MoDlView.downloading, MoDlText.downloading, 'mo-dl-filter-downloading'),
@@ -651,61 +669,7 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
           // 「出错」是 0 时不显示这一行。
           if (errors > 0) taskRow(MoDlView.error, MoDlText.error, 'mo-dl-filter-error'),
         ]),
-        MoMiddleGroup(label: MoSubText.tabSubs, count: subs.isEmpty ? null : subs.length, children: [
-          if (_subs.loaded && subs.isEmpty) ...[
-            Padding(
-              key: const ValueKey('mo-dl-subs-empty'),
-              padding: const EdgeInsets.fromLTRB(MoSpace.s4, MoSpace.s3, MoSpace.s4, MoSpace.s1),
-              child: Text(MoDlText.noSubs, style: MoText.bodySm.copyWith(color: c.textTertiary)),
-            ),
-            MoMiddleRow(
-              key: const ValueKey('mo-dl-subs-go-discover'),
-              label: MoDlText.goDiscover,
-              onTap: () => MoNav.maybeOf(context)?.go(const MoRoute.home()),
-            ),
-          ] else ...[
-            MoMiddleRow(
-              key: const ValueKey('mo-dl-tab-subs'),
-              label: MoDlText.allSubs,
-              selected: r.subscriptionId == '' || (r.subscriptionId == null && r.view == MoDlView.subscriptions),
-              onTap: () => _go(const MoDownloadsRoute(view: MoDlView.subscriptions)),
-            ),
-            for (final s in subs) _subRow(context, s, r),
-          ],
-        ]),
-        MoMiddleGroup(label: MoDlText.groupOther, children: [
-          MoMiddleRow(
-            key: const ValueKey('mo-dl-tab-feeds'),
-            label: MoSubText.tabFeeds,
-            icon: MoDlStyle.otherIcons ? Icons.rss_feed_rounded : null,
-            selected: r.subscriptionId == null && r.view == MoDlView.feeds,
-            trailingText: feedsCount > 0 ? '$feedsCount' : null,
-            onTap: () => _go(const MoDownloadsRoute(view: MoDlView.feeds)),
-          ),
-          MoMiddleRow(
-            key: const ValueKey('mo-dl-tab-records'),
-            label: MoSubText.tabRecords,
-            icon: MoDlStyle.otherIcons ? Icons.history_rounded : null,
-            selected: r.subscriptionId == null && r.view == MoDlView.records,
-            onTap: () => _go(const MoDownloadsRoute(view: MoDlView.records)),
-          ),
-        ]),
       ],
-    );
-  }
-
-  /// 一条订阅：行尾有还没下的集时青色的数（悬停和读屏都说「N 集未下载」），被防护停了自动下载的写「已暂停」。
-  Widget _subRow(BuildContext context, MoSubscription s, MoDownloadsRoute r) {
-    final paused = !s.rule.auto && s.rule.pausedReason != null;
-    final stale = moRuleStale(s.rule, _feeds);
-    final n = _newCounts[s.id] ?? 0;
-    return MoMiddleRow(
-      key: ValueKey('mo-dl-sub-${s.id}'),
-      label: s.follow.title,
-      selected: r.subscriptionId == s.id,
-      trailing: !paused && !stale && n > 0 ? _SubCountTag(n) : null,
-      trailingText: stale ? MoDlText.subStale : (paused ? MoDlText.subPaused : null),
-      onTap: () => _go(MoDownloadsRoute(subscriptionId: s.id)),
     );
   }
 
@@ -777,28 +741,19 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
           padding: EdgeInsets.fromLTRB(px, MoSize.layout.contentPaddingTop, px, MoSpace.s6),
           child: child,
         );
-    final id = r.subscriptionId;
-    if (id != null || r.view == MoDlView.subscriptions) {
-      final open = id == null || id.isEmpty ? null : id;
-      final n = _subs.subscriptions.length;
-      return padded(Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (open == null) ...[_pageHeader(context, MoDlText.allSubs, n == 0 ? null : '$n'), const SizedBox(height: MoSpace.s6)],
-        Expanded(
-          child: MoSubscriptionsPanel(
-            subs: _subs,
-            downloads: _d,
-            openId: open,
-            onOpenChanged: (next) {
-              if (next == open) return;
-              _go(next == null ? const MoDownloadsRoute(view: MoDlView.subscriptions) : MoDownloadsRoute(subscriptionId: next));
-            },
-            onGoFeeds: () => _go(const MoDownloadsRoute(view: MoDlView.feeds)),
-            onOpenInDiscover: widget.onOpenInDiscover,
-          ),
-        ),
-      ]));
-    }
     switch (r.view) {
+      case MoDlView.subscriptions:
+        return padded(MoSubsPage(
+          subs: _subs,
+          downloads: _d,
+          boards: _boards,
+          active: widget.active,
+          onOpen: (show) => show.subjectId == null
+              ? unawaited(_openSubscription(show.subs.first.id))
+              : _openShow(show.subjectId, show.title),
+          onGoFeeds: () => _go(const MoDownloadsRoute(view: MoDlView.feeds)),
+          onGoTasks: () => _go(const MoDownloadsRoute()),
+        ));
       case MoDlView.feeds:
         // 订阅源的空状态里已经有主按钮，页头就不再放一个。
         final feedsLoaded = _feeds.loaded && _feeds.feeds.isNotEmpty;
@@ -820,11 +775,13 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
               downloads: _d,
               subs: _subs,
               banner: _dimmed ? _banner(context, _d.connection) : null,
-              onSubscribe: (g) => unawaited(moShowSubscribeDialog(context, _subs, _d,
+              onSubscribe: (g) => unawaited(moShowSubscribe(context,
+                  subs: _subs,
+                  downloads: _d,
                   work: g,
                   onGoSee: () => _go(const MoDownloadsRoute(view: MoDlView.subscriptions)),
                   onGoTasks: () => _go(const MoDownloadsRoute()))),
-              onOpenSub: (id) => _go(MoDownloadsRoute(subscriptionId: id)),
+              onOpenSub: (id) => unawaited(_openSubscription(id)),
             ),
           ),
         ]));
@@ -835,8 +792,22 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
           Expanded(child: MoRecordsPanel(subs: _subs)),
         ]));
       default:
-        return _tasks(context, r.view, all, padded);
+        return _tasks(context, r, all, padded);
     }
+  }
+
+  /// 打开一条订阅那部番的订阅框。
+  Future<void> _openSubscription(String id) async {
+    MoSubShow? show() => moSubShows(_subs.subscriptions).where((x) => x.subs.any((s) => s.id == id)).firstOrNull;
+    String progress() => switch (show()) { final s? => moEpSummary(_boards.boardOf(s)?.aired ?? const []), _ => '' };
+    final s = show();
+    if (s == null) return;
+    await moOpenSubscription(context, id,
+        subs: _subs,
+        downloads: _d,
+        // 这一页还没读过下到哪了：读一遍。
+        progress: s.subjectId == null || _boards.boardOf(s) != null ? progress() : _boards.reload().then((_) => progress()),
+        onGoTasks: () => _go(const MoDownloadsRoute()));
   }
 
   /// 右栏的页头：标题、灰字，右边这一项自己的操作。
@@ -872,12 +843,50 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
         _ => MoDlText.allTasks,
       };
 
-  Widget _tasks(BuildContext context, MoDlView view, List<MoQbitTorrent> all, Widget Function(Widget) padded) {
+  /// 从番剧页来的：只列一部番的任务，筛选片点 × 回到全部。
+  Widget _subjectChip(MoDownloadsRoute r) => Align(
+        alignment: Alignment.centerLeft,
+        child: MoFilterChip(
+          key: const ValueKey('mo-dl-subject'),
+          label: r.subjectName.isEmpty ? MoDlText.oneSeries : r.subjectName,
+          trailingIcon: Icons.close_rounded,
+          selected: true,
+          onTap: () => _go(MoDownloadsRoute(view: r.view)),
+        ),
+      );
+
+  final ScrollController _tableScroll = ScrollController();
+
+  /// 已经照着打开过详情的那一次路由；同一次只开一次，关掉以后不会又弹回来。
+  MoDownloadsRoute? _openedFor;
+
+  /// 「查看」带着任务来的：打开它的详情，滚到看得见。任务还没读到时等读到。
+  void _openRouteTask(MoDownloadsRoute r, List<MoQbitTorrent> list) {
+    final hash = r.task;
+    if (hash == null || identical(_openedFor, r)) return;
+    final i = list.indexWhere((t) => t.hash == hash);
+    if (i < 0) return;
+    _openedFor = r;
+    _selected = hash;
+    _diagOpen = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_tableScroll.hasClients) return;
+      final p = _tableScroll.position;
+      final top = i * _MoTaskRow.height;
+      if (top >= p.pixels && top + _MoTaskRow.height <= p.pixels + p.viewportDimension) return;
+      p.jumpTo((top - (p.viewportDimension - _MoTaskRow.height) / 2).clamp(0.0, p.maxScrollExtent));
+    });
+  }
+
+  Widget _tasks(BuildContext context, MoDownloadsRoute r, List<MoQbitTorrent> every, Widget Function(Widget) padded) {
     final c = context.mo;
+    final view = r.view;
+    final all = r.subjectId == null ? every : [for (final t in every) if (t.subjectId == r.subjectId) t];
     final conn = _d.connection;
     final connected = conn == MoDownloadsConnection.connected;
     final server = _d.server;
     final list = _visible(all, view);
+    _openRouteTask(r, list);
     final active = list.where((t) => t.status == MoQbitStatus.downloading).length;
     final selected = list.where((t) => t.hash == _selected).firstOrNull;
     final panelOpen = selected != null || _showDiag;
@@ -941,6 +950,7 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
         const SizedBox(height: MoSpace.s5),
       ],
       if (_dimmed) ...[_banner(context, conn), const SizedBox(height: MoSpace.s5)],
+      if (r.subjectId != null) ...[_subjectChip(r), const SizedBox(height: MoSpace.s5)],
       Expanded(child: _table(context, list, compact: panelOpen && docked)),
     ]));
     if (!panelOpen) return page;
@@ -961,7 +971,7 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
             onStart: () => unawaited(_run(() => _d.start(selected))),
             onDelete: (files) => unawaited(_delete(selected, files: files)),
             onOpenSeries: MoNav.maybeOf(context) == null ? null : _openSeries,
-            onOpenSubscription: (id) => _go(MoDownloadsRoute(subscriptionId: id)),
+            onOpenSubscription: (id) => unawaited(_openSubscription(id)),
           );
     final box = Container(
       key: const ValueKey('mo-dl-panel'),
@@ -1175,6 +1185,7 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
             // 几十个任务时下载页一直在出 20～30 毫秒的帧；切「下载中 / 全部」时也是）。
             Expanded(
               child: ListView.builder(
+                controller: _tableScroll,
                 itemCount: list.length,
                 itemBuilder: (context, i) {
                   final t = list[i];
@@ -1391,6 +1402,7 @@ class _MoTaskRow extends StatelessWidget {
     required this.onDelete,
   });
 
+  static const double height = 60;
   static const double speedWidth = 96;
 
   /// 「任务」那一列占表格宽的 38%（含左边距）。
@@ -1426,10 +1438,11 @@ class _MoTaskRow extends StatelessWidget {
     }
     // 连不上时不出点了只会报错的「暂停」「继续」「重试」。
     if (downloads.connection != MoDownloadsConnection.connected) return null;
-    if (t.finished) return null;
-    if (t.status == MoQbitStatus.error) {
-      return MoButton(label: MoDlText.retry, kind: MoButtonKind.ghost, small: true, onTap: onStart);
+    if (t.status == MoQbitStatus.error || t.status == MoQbitStatus.filesGone) {
+      return MoButton(
+          label: t.status == MoQbitStatus.filesGone ? MoDlText.again : MoDlText.retry, kind: MoButtonKind.ghost, small: true, onTap: onStart);
     }
+    if (t.finished) return null;
     if (t.status == MoQbitStatus.paused || t.status == MoQbitStatus.queued) {
       return MoButton(key: ValueKey('mo-dl-resume-${t.hash}'), label: MoDlText.resume, kind: MoButtonKind.ghost, small: true, onTap: onStart);
     }
@@ -1452,7 +1465,7 @@ class _MoTaskRow extends StatelessWidget {
     final eta = !live || t.finished ? '—' : MoDlText.eta(t.eta);
     // 读屏：一行只有行本身和右边的按钮两个节点，海报、两行字、状态、速度、剩余时间都写进行的说明（语义树：
     // 切到下载页那一帧给每个节点算位置，一行原来七八个节点）。
-    final status = t.finished ? () {
+    final status = t.finished && t.status != MoQbitStatus.filesGone ? () {
       final (tag, seed) = moDlFinishedTexts(downloads, t);
       return '$tag · $seed';
     }() : moDlProgressLine(downloads, t);
@@ -1468,7 +1481,7 @@ class _MoTaskRow extends StatelessWidget {
       selected: selected,
       semanticLabel: a11y,
       builder: (context, state) => Container(
-        height: 60,
+        height: height,
         padding: const EdgeInsets.symmetric(horizontal: MoSpace.s5),
         decoration: BoxDecoration(
           color: selected ? c.stateSelected : (state.hovered ? c.stateHover : Colors.transparent),
@@ -1549,12 +1562,13 @@ String moDlProgressLine(MoDownloads downloads, MoQbitTorrent t) {
   final live = downloads.connection == MoDownloadsConnection.connected;
   final pct = '${(t.progress * 100).floor()}%';
   return switch (t.status) {
-    MoQbitStatus.error => '出错：${t.state == 'missingFiles' ? '文件不见了' : '下载器报告错误'}',
+    MoQbitStatus.error => '出错：${t.state == 'missingFiles' ? MoDlText.filesGone : '下载器报告错误'}',
+    MoQbitStatus.filesGone => MoDlText.filesGone,
     MoQbitStatus.paused => '$pct · 暂停',
     MoQbitStatus.queued => '$pct · 排队',
     MoQbitStatus.checking => '$pct · 校验中',
-    _ when !live => '${MoDlText.notDownloading} · $pct · ${MoDlText.bytes(t.downloaded)} / ${MoDlText.bytes(t.size)}',
-    _ => '$pct · ${MoDlText.bytes(t.downloaded)} / ${MoDlText.bytes(t.size)}',
+    _ when !live => '${MoDlText.notDownloading} · $pct · ${MoDlText.bytes(t.have)} / ${MoDlText.bytes(t.size)}',
+    _ => '$pct · ${MoDlText.bytes(t.have)} / ${MoDlText.bytes(t.size)}',
   };
 }
 
@@ -1572,7 +1586,7 @@ class _MoStatusCell extends StatelessWidget {
     final t = torrent;
     // qBittorrent 没在运行：进度条变灰，「下载中」写成「未在下载」、「做种中」写成「没有在做种」。
     final live = downloads.connection == MoDownloadsConnection.connected;
-    if (t.finished) {
+    if (t.finished && t.status != MoQbitStatus.filesGone) {
       final imp = downloads.importOf(t);
       final (tag, seed) = moDlFinishedTexts(downloads, t);
       // 第二行只在入库有问题时出：黄字「没有入库：…」、红字「没能入库：…」。
@@ -1829,9 +1843,14 @@ class _MoDownloadDetailState extends State<_MoDownloadDetail> {
     final actions = <Widget>[
       if (main == _Main.play)
         MoButton(key: const ValueKey('mo-dl-detail-play'), label: MoDlText.play, icon: Icons.play_arrow_rounded, small: true, onTap: widget.onPlay),
-      if (!t.finished && live)
-        if (t.status == MoQbitStatus.error)
-          MoButton(key: const ValueKey('mo-dl-detail-retry'), label: MoDlText.retry, icon: Icons.refresh_rounded, small: true, onTap: widget.onStart)
+      if ((!t.finished || t.status == MoQbitStatus.filesGone) && live)
+        if (t.status == MoQbitStatus.error || t.status == MoQbitStatus.filesGone)
+          MoButton(
+              key: const ValueKey('mo-dl-detail-retry'),
+              label: t.status == MoQbitStatus.filesGone ? MoDlText.again : MoDlText.retry,
+              icon: t.status == MoQbitStatus.filesGone ? Icons.download_rounded : Icons.refresh_rounded,
+              small: true,
+              onTap: widget.onStart)
         else if (t.status == MoQbitStatus.paused || t.status == MoQbitStatus.queued)
           MoButton(key: const ValueKey('mo-dl-detail-resume'), label: MoDlText.resume, icon: Icons.play_arrow_rounded, small: true, onTap: widget.onStart)
         else
@@ -2484,34 +2503,6 @@ class MoDownloadSpeedChip extends StatelessWidget {
           onTap: onTap,
         );
       },
-    );
-  }
-}
-
-/// 订阅行尾：青色的数，悬停和读屏是「N 集未下载」（和订阅列表、详情一个说法）。
-class _SubCountTag extends StatelessWidget {
-  const _SubCountTag(this.count);
-  final int count;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.mo;
-    final text = MoSubText.notYet(count);
-    return Tooltip(
-      message: text,
-      child: Semantics(
-        label: text,
-        excludeSemantics: true,
-        child: Container(
-          height: 20,
-          padding: const EdgeInsets.symmetric(horizontal: MoSpace.s3),
-          decoration: BoxDecoration(color: c.accentSubtle, borderRadius: BorderRadius.circular(MoRadius.sm)),
-          child: Center(
-            widthFactor: 1,
-            child: Text('$count', maxLines: 1, softWrap: false, style: moMicroCentered.copyWith(color: c.accentText)),
-          ),
-        ),
-      ),
     );
   }
 }
