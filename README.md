@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.webp" alt="摩多，Windows 上的番剧应用。所看过的，在追的，都有归处。">
+  <img src="docs/images/banner.webp" alt="摩多。所看过的，在追的，都有归处。夏风吹向晚，番话夜未央。">
 </p>
 
 <p align="center">
