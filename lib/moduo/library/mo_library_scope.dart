@@ -7,6 +7,7 @@ import 'package:nipaplay/moduo/library/mo_library_store.dart';
 import 'package:nipaplay/providers/service_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 设置里「扫描范围」一行：一个来源和它勾选的目录。
 @immutable
@@ -126,9 +127,10 @@ class MoLibraryScope extends ChangeNotifier {
   /// 读来源和勾选（只读数据库和连接列表，不读来源里的目录）。
   Future<void> load() async {
     final store = await _storeOf();
-    final sources = await _sourcesOf();
+    // 另一台摩多扫哪些文件夹在那台上改，这里不列。
+    final sources = [for (final s in await _sourcesOf()) if (s.kind.ownedHere) s];
     await _ensureWholeConnections(store, sources);
-    final roots = await store.roots();
+    final roots = [for (final r in await store.roots()) if (r.source.kind.ownedHere) r];
     final suspects = {for (final d in await store.suspectDirs()) d.source};
     final rows = <MoScopeSourceRow>[];
     final seen = <MoSourceRef>{};
@@ -214,7 +216,7 @@ class MoLibraryScope extends ChangeNotifier {
   Future<MoScopeFolder?> rootFolder(MoSourceRef source) async {
     final lister = await _listerFor(source);
     if (lister == null) return null;
-    return MoScopeFolder(relPath: '', name: source.label, locator: lister.rootLocator);
+    return MoScopeFolder(relPath: '', name: MoSourceName.outline(source), locator: lister.rootLocator);
   }
 
   /// 保存一个来源勾选的目录。去掉的目录连同已扫到的视频一起从库里删（不读来源）。

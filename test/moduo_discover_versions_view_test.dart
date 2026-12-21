@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_repository.dart';
 import 'package:nipaplay/moduo/discover/mikan/mo_mikan_client.dart';
+import 'package:nipaplay/moduo/discover/mo_discover.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions_view.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
@@ -17,6 +18,7 @@ import 'package:nipaplay/moduo/platform/mo_secret_store.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
 import 'package:nipaplay/utils/app_theme.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// 番剧页的版本表和选集（界面）。蜜柑用页面样本，qBittorrent 是假的。
 String _f(String name) => File('test/fixtures/mikan/$name').readAsStringSync();
@@ -56,7 +58,7 @@ void main() {
   late Map<String, String> pages;
   late bool down;
 
-  MoDiscoverVersions versions({Map<int, int> data = const {537738: 4061, 137722: 641}}) {
+  MoDiscoverVersions versions({Map<int, int> data = const {537738: 4061, 137722: 641}, bool Function()? enabled}) {
     final client = MockClient((r) async {
       requests.add('${r.url.path}${r.url.hasQuery ? '?${r.url.query}' : ''}');
       if (down) throw const SocketException('down');
@@ -70,7 +72,8 @@ void main() {
       return http.Response.bytes(utf8.encode(p), 200);
     });
     final cache = MoMemoryBangumiCache();
-    final mikan = MoMikanClient(client: () => client, host: () => 'mikan.example.test', cache: cache, clock: () => now, delay: (_) async {});
+    final mikan = MoMikanClient(
+        client: () => client, host: () => 'mikan.example.test', cache: cache, enabled: enabled, clock: () => now, delay: (_) async {});
     return MoDiscoverVersions(
       client: mikan,
       matcher: MoMikanMatcher(client: mikan, data: () async => MoBangumiData(data), cache: cache, clock: () => now),
@@ -110,6 +113,9 @@ void main() {
 
   const toaru = MoBgmCatalogItem(id: 537738, name: 'x', nameCn: '某暗部的少女共栖', eps: 12);
 
+  /// 4128 那一页的内容，页上的条目链接换成 [toaru] 的（不然会当成对照表指错了）。
+  String emptyPage() => _f('bangumi-empty-4128.html').replaceAll('bgm.tv/subject/502499', 'bgm.tv/subject/537738');
+
   testWidgets('版本表：一个字幕组一张卡片，来源和时间在标题右边；行里有规格标签、更新到哪、「下载」', (tester) async {
     await pump(tester, versions(), toaru);
     expect(find.text('字幕组版本'), findsOneWidget);
@@ -118,6 +124,25 @@ void main() {
     expect(find.text('喵萌奶茶屋'), findsOneWidget);
     expect(find.textContaining(RegExp(r'^更新到第 \d+ 集$|^全 12 集$')), findsWidgets);
     expect(find.text('下载'), findsWidgets);
+    expect(requests, ['/Home/Bangumi/4061']);
+  });
+
+  testWidgets('找番关着：不留空，写「找番已关闭」和「开启」，不发请求；点了就去查', (tester) async {
+    SharedPreferences.setMockInitialValues({MoDiscoverSettings.enabledKey: false, MoDiscoverSettings.defaultOnKey: true});
+    final settings = MoDiscoverSettings();
+    await settings.load();
+    MoDiscoverSettings.debugInstance = settings;
+    addTearDown(() => MoDiscoverSettings.debugInstance = null);
+    await pump(tester, versions(enabled: () => settings.enabled), toaru);
+    expect(find.text('字幕组版本'), findsOneWidget);
+    expect(find.text('找番已关闭，查不到片源'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mo-ver-group-382')), findsNothing);
+    expect(requests, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('mo-ver-discover-on')));
+    await tester.pumpAndSettle();
+    expect(settings.enabled, isTrue);
+    expect(find.text('找番已关闭，查不到片源'), findsNothing);
+    expect(find.byKey(const ValueKey('mo-ver-group-382')), findsOneWidget);
     expect(requests, ['/Home/Bangumi/4061']);
   });
 
@@ -271,7 +296,7 @@ void main() {
 
   testWidgets('暂无字幕组发布：有「刷新」，站点上有了以后点一下就出来（这个结果会存 30 分钟，不用干等）', (tester) async {
     // 没有字幕组的页面（从真样本里删掉组改出来的）。4128 原样是剧场版的三条发布：现在不再丢掉（下一条测试）。
-    pages['/Home/Bangumi/4061'] = _f('bangumi-empty-4128.html')
+    pages['/Home/Bangumi/4061'] = emptyPage()
         .replaceAll(RegExp(r'<li class="leftbar-item">[\s\S]*?</li>'), '')
         .replaceAll(RegExp(r'<div class="subgroup-text"[\s\S]*?</table>\s*</div>'), '');
     final v = versions();
@@ -287,7 +312,7 @@ void main() {
   });
 
   testWidgets('没有集数的发布不再丢掉：TV 番放进最下面「其他发布」，剧场版条目直接列成版本', (tester) async {
-    pages['/Home/Bangumi/4061'] = _f('bangumi-empty-4128.html');
+    pages['/Home/Bangumi/4061'] = emptyPage();
     await pump(tester, versions(), toaru);
     expect(find.text('蜜柑计划上暂无字幕组发布'), findsNothing);
     expect(find.text('其他发布'), findsOneWidget);

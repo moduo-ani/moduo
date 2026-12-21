@@ -39,4 +39,12 @@ void main(List<String> args) {
     'mikan': map,
   }));
   stdout.writeln('${map.length} 条 → ${out.path}（${out.lengthSync()} 字节）');
+  // 一个蜜柑页对着几个条目的，列出来给人看一眼：同一季分成两个条目是对的，指到别的季就是表错了。
+  final byPage = <Object, List<String>>{};
+  for (final e in map.entries) {
+    (byPage[e.value.first] ??= []).add('${e.key}（${e.value.last}）');
+  }
+  for (final e in byPage.entries) {
+    if (e.value.length > 1) stdout.writeln('同一页：蜜柑 ${e.key} ← ${e.value.join('、')}');
+  }
 }

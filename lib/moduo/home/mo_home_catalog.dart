@@ -581,8 +581,8 @@ class MoHomeBrowseEntry extends StatelessWidget {
   }
 }
 
-/// 首页上番剧目录的那几块。番剧目录的联网开关没开时只给「开启」那张卡片，其余都是 null：
-/// 首页一个请求都不发（全新安装、默认设置下启动没有任何外部请求）。
+/// 首页上番剧目录的那几块。番剧目录的联网开关关着时只给「开启」那张卡片，其余都是 null：
+/// 首页一个请求都不发。
 typedef MoHomeCatalogParts = ({Widget? search, Widget? results, Widget? daily, Widget? browse, Widget? offCard});
 
 MoHomeCatalogParts moHomeCatalogParts({

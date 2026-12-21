@@ -37,9 +37,10 @@ import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 import 'package:nipaplay/providers/dandanplay_remote_provider.dart';
 import 'package:nipaplay/providers/emby_provider.dart';
 import 'package:nipaplay/providers/jellyfin_provider.dart';
-import 'package:nipaplay/providers/shared_remote_library_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 媒体库的文字。
 abstract final class MoLibraryText {
@@ -133,7 +134,7 @@ class MoLibraryPage extends StatefulWidget {
 
   final bool active;
 
-  /// 远程媒体库：底座原来的媒体库页（另一台摩多、Jellyfin、Emby、弹弹play 远程库都在里面）。
+  /// 远程媒体库：底座原来的媒体库页（Jellyfin、Emby、弹弹play 远程库在里面）。
   final Widget? legacyPage;
   final MoSeriesIndex? index;
   final MoBangumiSync? sync;
@@ -277,7 +278,7 @@ class MoLibraryPageState extends State<MoLibraryPage> {
     _folders.attach();
     unawaited(_loadPrefs());
     // 打开媒体库：网络来源补问在追的番和顶层两级（离上次不到 10 分钟的不问）。
-    if (widget.active) MoRemoteChecks.instance.libraryOpened();
+    if (widget.active) _opened();
     // 中栏的红点：订阅的新一集下完入库时冒出来，点开这部番时消失。
     MoNewEpisodeDots.instance.addListener(_dotsChanged);
     unawaited(MoNewEpisodeDots.instance.load());
@@ -344,10 +345,16 @@ class MoLibraryPageState extends State<MoLibraryPage> {
     });
   }
 
+  /// 进了媒体库：网络来源该检查的检查，另外几台摩多隔了一阵没问的问一次。
+  void _opened() {
+    MoRemoteChecks.instance.libraryOpened();
+    MoPeerSync.instance.refreshStale();
+  }
+
   @override
   void didUpdateWidget(MoLibraryPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.active && widget.active) MoRemoteChecks.instance.libraryOpened();
+    if (!oldWidget.active && widget.active) _opened();
     if (oldWidget.index != widget.index) {
       _index.attach();
       _groupedFrom = null;
@@ -495,7 +502,6 @@ class MoLibraryPageState extends State<MoLibraryPage> {
       }
     }
 
-    if (connected<SharedRemoteLibraryProvider>((p) => p.hasActiveHost)) n++;
     if (connected<JellyfinProvider>((p) => p.isConnected)) n++;
     if (connected<EmbyProvider>((p) => p.isConnected)) n++;
     if (connected<DandanplayRemoteProvider>((p) => p.isConnected)) n++;
@@ -872,12 +878,19 @@ class MoLibraryPageState extends State<MoLibraryPage> {
           },
           child: MoMiddleRow(
             key: ValueKey('mo-lib-tree-${node.key}'),
-            label: node.name,
+            label: node.isSource ? MoSourceName.outline(node.source) : node.name,
             subtitle: subtitle,
-            tooltip: node.isSource ? moSourceLabel(node.source) : moFolderFullPath(node.source, node.rel),
+            tooltip: node.isSource ? MoSourceName.line(node.source) : moFolderFullPath(node.source, node.rel),
+            semanticLabel: node.isSource ? MoSourceName.of(node.source) : null,
             indent: depth * 12.0,
             leading: toggle,
-            icon: node.isSource ? (node.source.kind == MoSourceKind.local ? Icons.laptop_rounded : Icons.dns_outlined) : null,
+            icon: !node.isSource
+                ? null
+                : switch (node.source.kind) {
+                    MoSourceKind.local => Icons.laptop_rounded,
+                    MoSourceKind.moduo => Icons.devices_outlined,
+                    _ => Icons.dns_outlined,
+                  },
             selected: r.folder == node.key,
             // 行尾只在来源连不上时写黄字「连不上」（不写未识别）。
             trailing: down
@@ -934,7 +947,8 @@ class MoLibraryPageState extends State<MoLibraryPage> {
         ]),
         onTap: () => _setFiles(!r.folderView),
       ),
-      // 远程媒体库：连了几个；一个都没连时不显示。点了是底座原来的媒体库页。
+      // 远程媒体库：Jellyfin、Emby、弹弹play 远程访问连了几个；一个都没连时不显示。点了是底座原来的媒体库页。
+      // 另一台摩多在「来源目录」和番剧列表里。
       if (remote > 0 && widget.legacyPage != null)
         MoMiddleRow(
           key: const ValueKey('mo-lib-remote'),

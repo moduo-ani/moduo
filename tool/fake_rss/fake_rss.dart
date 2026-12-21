@@ -118,7 +118,7 @@ class FakeRss {
         ..writeln('<item>')
         ..writeln('<title>${_esc(i.title)}</title>')
         ..writeln('<guid isPermaLink="false">${_esc(i.guid)}</guid>')
-        ..writeln('<pubDate>${_rfc822(i.published)}</pubDate>');
+        ..writeln(i.dated ? '<pubDate>${_rfc822(i.published)}</pubDate>' : '');
       if (i.magnet) b.writeln('<link>${_esc(_magnet(i))}</link>');
       if (i.torrent) {
         b.writeln('<enclosure url="${_esc('$torrentBase/dl/${i.hash}.torrent?key=$key')}" '
@@ -282,7 +282,11 @@ class FakeRssItem {
     this.magnet = true,
     this.torrent = true,
     this.infoHashElement = true,
+    this.dated = true,
   });
+
+  /// RSS 里写不写发布时间。
+  final bool dated;
   final String title;
   final String guid;
   final String hash;

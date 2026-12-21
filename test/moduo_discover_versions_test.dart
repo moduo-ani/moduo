@@ -178,23 +178,23 @@ void main() {
             service: service,
             clock: () => now,
           );
-      expect(await withService((_) async => 9999).mikanIdFor(537738, nameCn: 'x', name: 'y'), 9999);
-      expect(await withService((_) async => null).mikanIdFor(537738, nameCn: 'x', name: 'y'), 4061);
-      expect(await withService((_) async => throw const SocketException('x')).mikanIdFor(537738, nameCn: 'x', name: 'y'), 4061);
+      expect((await withService((_) async => 9999).match(537738, nameCn: 'x', name: 'y')).id, 9999);
+      expect((await withService((_) async => null).match(537738, nameCn: 'x', name: 'y')).id, 4061);
+      expect((await withService((_) async => throw const SocketException('x')).match(537738, nameCn: 'x', name: 'y')).id, 4061);
       expect(m.requests, isEmpty);
     });
 
     test('先查 bangumi-data：查到了不发请求', () async {
-      expect(await matcher({537738: 4061}).mikanIdFor(537738, nameCn: 'x', name: 'y'), 4061);
+      expect((await matcher({537738: 4061}).match(537738, nameCn: 'x', name: 'y')).id, 4061);
       expect(m.requests, isEmpty);
     });
 
     test('查不到：搜蜜柑，逐个打开候选页，页里的 bgm.tv 链接对得上才算；结果存下来', () async {
       final mt = matcher({});
       // 搜「葬送的芙莉莲」命中 3141（404）和 3821（页里是 bgm 616694）。
-      expect(await mt.mikanIdFor(616694, nameCn: '葬送的芙莉莲', name: 'Sousou no Frieren'), 3821);
+      expect((await mt.match(616694, nameCn: '葬送的芙莉莲', name: 'Sousou no Frieren')).id, 3821);
       final n = m.requests.length;
-      expect(await mt.mikanIdFor(616694, nameCn: '葬送的芙莉莲', name: 'x'), 3821);
+      expect((await mt.match(616694, nameCn: '葬送的芙莉莲', name: 'x')).id, 3821);
       expect(m.requests.length, n, reason: '第二次直接用存下来的');
     });
 
@@ -203,19 +203,19 @@ void main() {
       await mt.pin(616694, 3821);
       expect(await mt.manualFor(616694), 3821);
       now = now.add(const Duration(days: 400));
-      expect(await mt.mikanIdFor(616694, nameCn: 'x', name: 'y'), 3821);
+      expect((await mt.match(616694, nameCn: 'x', name: 'y')).id, 3821);
       expect(m.requests, isEmpty);
       expect(await mt.manualFor(537738), isNull);
     });
 
     test('都对不上：返回 null，6 小时内不再搜', () async {
       final mt = matcher({});
-      expect(await mt.mikanIdFor(1, nameCn: '没有这部番', name: 'nothing here'), isNull);
+      expect((await mt.match(1, nameCn: '没有这部番', name: 'nothing here')).id, isNull);
       final n = m.requests.length;
-      expect(await mt.mikanIdFor(1, nameCn: '没有这部番', name: 'nothing here'), isNull);
+      expect((await mt.match(1, nameCn: '没有这部番', name: 'nothing here')).id, isNull);
       expect(m.requests.length, n);
       now = now.add(const Duration(hours: 7));
-      await mt.mikanIdFor(1, nameCn: '没有这部番', name: 'nothing here');
+      await mt.match(1, nameCn: '没有这部番', name: 'nothing here');
       expect(m.requests.length, greaterThan(n));
     });
 
@@ -228,6 +228,143 @@ void main() {
       expect(d.length, greaterThan(3000));
       expect(d.mikanOf(537738), 4061);
       expect(d.mikanOf(137722), 641);
+      expect(d.startOf(425587), DateTime(2024, 5, 4));
+      expect(d.startOf(1), isNull);
+    });
+  });
+
+  group('核对对照表', () {
+    late _Mikan m;
+    late MoMemoryBangumiCache cache;
+    var now = DateTime(2026, 11, 14, 12);
+    setUp(() {
+      m = _Mikan();
+      cache = MoMemoryBangumiCache();
+      now = DateTime(2026, 11, 14, 12);
+    });
+
+    MoDiscoverVersions versions(Map<int, int> data, {Map<int, String> starts = const {}, Future<int?> Function(int)? service}) {
+      final c = MoMikanClient(client: () => m.client, host: () => 'mikan.example.test', cache: cache, clock: () => now, delay: (_) async {});
+      return MoDiscoverVersions(
+        client: c,
+        matcher: MoMikanMatcher(
+            client: c, data: () async => MoBangumiData(data, starts: starts), cache: cache, service: service, clock: () => now),
+        downloads: _Dl(),
+        subs: _Subs(),
+      );
+    }
+
+    const frieren = MoBgmCatalogItem(id: 616694, name: 'Sousou no Frieren', nameCn: '葬送的芙莉莲');
+    List<String> pagesOf(Iterable<String> r) => [for (final x in r) if (x.contains('/Home/Bangumi/')) x.split('/').last];
+
+    test('对得上、或者页上没有链接：照表的用，只取那一页', () async {
+      final r = await versions({616694: 3821}).versions(frieren);
+      expect((r.state, r.mikanId, r.mappedMissing), (MoVersionsState.ok, 3821, false));
+      expect(m.requests, ['mikan.example.test/Home/Bangumi/3821']);
+      m.requests.clear();
+      m.pages['/Home/Bangumi/4121'] = _f('bangumi-single-4121.html').replaceAll('bgm.tv/subject/', 'bgm.tv/x/');
+      final noLink = await versions({7: 4121}).versions(const MoBgmCatalogItem(id: 7, name: 'x', nameCn: '没有这部番'));
+      expect((noLink.state, noLink.mikanId), (MoVersionsState.ok, 4121));
+      expect(m.requests, ['mikan.example.test/Home/Bangumi/4121']);
+    });
+
+    test('页上是别的番：改走搜索，搜到就用搜到的；7 天里不再取那一页', () async {
+      final v = versions({616694: 4061});
+      final r = await v.versions(frieren);
+      expect((r.state, r.mikanId, r.mappedMissing), (MoVersionsState.ok, 3821, false));
+      expect(pagesOf(m.requests), containsAllInOrder(['4061', '3821']));
+      m.requests.clear();
+      now = now.add(const Duration(days: 6));
+      expect((await v.versions(frieren)).mikanId, 3821);
+      expect(m.requests, ['mikan.example.test/Home/Bangumi/3821']);
+    });
+
+    test('判错的满 7 天重新核对：蜜柑改好了链接就又用表的', () async {
+      final v = versions({616694: 4061});
+      await v.versions(frieren);
+      m.pages['/Home/Bangumi/4061'] = m.pages['/Home/Bangumi/3821']!;
+      m.requests.clear();
+      now = now.add(const Duration(days: 7, minutes: 1));
+      expect((await v.versions(frieren)).mikanId, 4061);
+      expect(pagesOf(m.requests), ['4061']);
+    });
+
+    test('表换了 id：马上用新的，不等 7 天', () async {
+      await versions({616694: 4061}).versions(frieren);
+      m.requests.clear();
+      expect((await versions({616694: 4121}).versions(frieren)).mikanId, 4121);
+      expect(pagesOf(m.requests), ['4121']);
+    });
+
+    test('搜不到：蜜柑没有，记作「对照取不到」；6 小时里再开不发请求，过了再搜一次，判错的时间不往后延', () async {
+      const other = MoBgmCatalogItem(id: 999, name: 'qq', nameCn: '没有这部番');
+      final v = versions({999: 4061});
+      final r = await v.versions(other);
+      expect((r.state, r.mappedMissing, r.mikanId), (MoVersionsState.notOnMikan, true, null));
+      m.requests.clear();
+      final again = await v.versions(other);
+      expect((again.state, again.mappedMissing), (MoVersionsState.notOnMikan, true));
+      expect(m.requests, isEmpty);
+      now = now.add(const Duration(days: 4));
+      await v.versions(other);
+      expect(m.requests, isNotEmpty);
+      expect(pagesOf(m.requests), isEmpty);
+      m.requests.clear();
+      now = now.add(const Duration(days: 4));
+      await v.versions(other);
+      expect(pagesOf(m.requests), ['4061']);
+    });
+
+    test('表里的 id 蜜柑上没有（404）：也走搜索', () async {
+      final r = await versions({616694: 9999}).versions(frieren);
+      expect((r.state, r.mikanId, r.mappedMissing), (MoVersionsState.ok, 3821, false));
+    });
+
+    test('搜索时连不上：写连不上，不退回去用错的那一页，也不记成判错', () async {
+      final v = versions({616694: 4061});
+      await v.mikanClient().then((c) => c.bangumi(4061));
+      m.down = true;
+      final r = await v.versions(frieren);
+      expect(r.state, MoVersionsState.unavailable);
+      expect(await cache.read('mikan_map', '616694'), isNull);
+    });
+
+    test('手动指定的不核对', () async {
+      final v = versions({616694: 3821});
+      await v.pin(616694, 4061);
+      final r = await v.versions(frieren);
+      expect((r.mikanId, r.manual), (4061, true));
+      expect(pagesOf(m.requests), ['4061']);
+    });
+
+    group('一页对着两个条目', () {
+      MoMikanBangumi page(int id, int bgm) => MoMikanBangumi(id: id, title: 'x', bgmId: bgm);
+      MoMikanMatcher matcher(MoBangumiData data, {Future<int?> Function(int)? service}) => MoMikanMatcher(
+          client: MoMikanClient(client: () => m.client, host: () => 'mikan.example.test', delay: (_) async {}), data: () async => data, service: service);
+
+      test('随应用的表里现有的几对都算对', () async {
+        final mt = matcher(MoBangumiData.parse(File('assets/moduo/bangumi_data_mikan.json').readAsStringSync()));
+        for (final (id, a, b) in const [(3343, 488960, 425587), (3464, 425998, 510728), (3712, 519956, 519958)]) {
+          expect(await mt.isPageOf(a, id, page(id, b)), isTrue, reason: '$a');
+          expect(await mt.isPageOf(b, id, page(id, a)), isTrue, reason: '$b');
+        }
+      });
+
+      test('差一年的不算：第二季指到了第一季的页；开播日期表里没有时用条目自己的', () async {
+        const first = {100: '2025-10-01'};
+        expect(await matcher(MoBangumiData(const {100: 50, 200: 50}, starts: const {...first, 200: '2026-10-01'})).isPageOf(200, 50, page(50, 100)), isFalse);
+        final mt = matcher(MoBangumiData(const {100: 50}, starts: first), service: (_) async => 50);
+        expect(await mt.isPageOf(200, 50, page(50, 100), date: '2026-10-01'), isFalse);
+        expect(await mt.isPageOf(200, 50, page(50, 100), date: '2025-11-01'), isTrue);
+        expect(await mt.isPageOf(200, 50, page(50, 100)), isTrue, reason: '不知道日期时不比');
+      });
+
+      test('那个条目指到别的页、或者哪儿都没有：不算；随应用的表里没有时问摩多服务', () async {
+        expect(await matcher(MoBangumiData(const {100: 51})).isPageOf(200, 50, page(50, 100)), isFalse);
+        expect(await matcher(MoBangumiData(const {})).isPageOf(200, 50, page(50, 100)), isFalse);
+        expect(await matcher(MoBangumiData(const {}), service: (id) async => id == 100 ? 50 : null).isPageOf(200, 50, page(50, 100)), isTrue);
+        expect(await matcher(MoBangumiData(const {}), service: (_) async => throw const SocketException('x')).isPageOf(200, 50, page(50, 100)), isFalse);
+      });
     });
   });
 

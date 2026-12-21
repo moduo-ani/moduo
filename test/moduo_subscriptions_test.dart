@@ -98,7 +98,7 @@ void main() {
       _e('[Sub] Frieren - 30 [1080p]', hoursAgo: 5),
     ];
 
-    test('先到先下、v2 只标出来、不合规则写哪一项、别的作品不列', () {
+    test('先到先下、都没下过时要修正版、不合规则写哪一项、别的作品不列', () {
       final checks = moEvaluateRule(_rule(), entries);
       MoRuleCheck find(String title) => checks.firstWhere((c) => c.entry.item.title == title);
       expect(checks.any((c) => c.entry.item.title.contains('Frieren')), isFalse);
@@ -108,12 +108,30 @@ void main() {
       expect(other.skip, MoSkipReason.notMatching);
       expect(other.detail, 'group');
       expect(find('[Group] Kusuriya no Hitorigoto - 53 [1080p]').willAdd, isTrue);
-      expect(find('[Group] Kusuriya no Hitorigoto - 52 [1080p]').willAdd, isTrue);
-      expect(find('[Group] Kusuriya no Hitorigoto - 52v2 [1080p]').skip, MoSkipReason.v2);
+      expect(find('[Group] Kusuriya no Hitorigoto - 52v2 [1080p]').willAdd, isTrue);
+      expect(find('[Group] Kusuriya no Hitorigoto - 52 [1080p]').skip, MoSkipReason.otherVersion);
       expect(find('[Group] Kusuriya no Hitorigoto - 51 [1080p]').skip, MoSkipReason.noLink);
       expect(find('[Group] Kusuriya no Hitorigoto - 01-12 [1080p]').detail, 'batch');
       // 按集号从大到小排。
       expect(checks.first.entry.episode, 54);
+    });
+
+    test('修正版：要版本号最高的；分辨率不同、版本对不上的不算；下过旧的就不换', () {
+      List<MoRuleCheck> run(List<MoFeedEntry> list, {Set<double> added = const {}, MoRule? rule}) =>
+          moEvaluateRule(rule ?? _rule(), list, addedEpisodes: added);
+      String will(List<MoRuleCheck> checks) => checks.singleWhere((c) => c.willAdd).entry.item.title;
+      final v1 = _e('[Group] Kusuriya no Hitorigoto - 55 [1080p][HEVC]', hoursAgo: 30);
+      final v2 = _e('[Group] Kusuriya no Hitorigoto - 55v2 [1080p][HEVC]', hoursAgo: 20);
+      final v3 = _e('[Group] Kusuriya no Hitorigoto - 55v3 [1080p][HEVC]', hoursAgo: 10);
+      expect(will(run([v1, v2])), v2.item.title);
+      expect(will(run([v3, v1, v2])), v3.item.title);
+      expect(will(run([v2])), v2.item.title, reason: '只有修正版的照下');
+      final out = run([v1, v2]).singleWhere((c) => c.willAdd);
+      expect(out.outAt, v1.item.published, reason: '这一集是 v1 那时候出的');
+      final any = _rule().copyWith(resolutions: const []);
+      final small = _e('[Group] Kusuriya no Hitorigoto - 55v2 [720p][HEVC]', hoursAgo: 20);
+      expect(will(run([v1, small], rule: any)), v1.item.title);
+      expect([for (final c in run([v1, v2], added: {55})) c.skip], [MoSkipReason.v2, MoSkipReason.otherVersion]);
     });
 
     test('库里已有、qBittorrent 里已有这个种子或同一集、摩多加过的', () {

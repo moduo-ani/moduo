@@ -2593,6 +2593,7 @@ extension VideoPlayerStatePreferences on VideoPlayerState {
 
       if (_currentVideoPath != null &&
           !_currentVideoPath!.startsWith('http') &&
+          !MoPeerPaths.isPeerPath(_currentVideoPath!) &&
           !_currentVideoPath!.startsWith('jellyfin://') &&
           !_currentVideoPath!.startsWith('emby://')) {
         localFontsFolder = await _detectLocalFontsFolder(_currentVideoPath!);

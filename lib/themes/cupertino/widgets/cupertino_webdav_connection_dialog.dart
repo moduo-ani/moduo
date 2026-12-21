@@ -4,6 +4,7 @@ import 'package:nipaplay/themes/cupertino/cupertino_imports.dart';
 import 'package:nipaplay/l10n/l10n.dart';
 import 'package:nipaplay/themes/cupertino/widgets/cupertino_bottom_sheet.dart';
 import 'package:nipaplay/services/webdav_service.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 class CupertinoWebDAVConnectionDialog {
   static Future<bool?> show(
@@ -97,30 +98,17 @@ class _CupertinoWebDAVConnectionSheetState
     return null;
   }
 
-  String _resolveConnectionName() {
-    final input = _nameController.text.trim();
-    if (input.isNotEmpty) return input;
-    try {
-      final lanUrl = _urlController.text.trim();
-      final primaryAddress =
-          lanUrl.isNotEmpty ? lanUrl : _wanUrlController.text.trim();
-      final uri = Uri.parse(primaryAddress);
-      final username = _usernameController.text.trim();
-      if (uri.host.isNotEmpty) {
-        return username.isNotEmpty ? '${uri.host}@$username' : uri.host;
-      }
-    } catch (_) {}
-    return context.l10n.webdavConnection;
-  }
-
   WebDAVConnection _buildConnection() {
-    return WebDAVConnection(
-      id: widget.editConnection?.id,
-      name: _resolveConnectionName(),
-      url: _urlController.text.trim(),
-      wanUrl: _wanUrlController.text.trim(),
-      username: _usernameController.text.trim(),
-      password: _passwordController.text.trim(),
+    return MoSourceName.webdavNameToSave(
+      WebDAVConnection(
+        id: widget.editConnection?.id,
+        name: _nameController.text.trim(),
+        url: _urlController.text.trim(),
+        wanUrl: _wanUrlController.text.trim(),
+        username: _usernameController.text.trim(),
+        password: _passwordController.text.trim(),
+      ),
+      was: widget.editConnection,
     );
   }
 

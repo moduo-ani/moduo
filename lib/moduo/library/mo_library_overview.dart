@@ -26,6 +26,7 @@ import 'package:nipaplay/moduo/shell/mo_split_view.dart';
 import 'package:nipaplay/moduo/theme/mo_theme.dart';
 import 'package:nipaplay/moduo/tracking/mo_tracking.dart';
 import 'package:nipaplay/services/playback_service.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
 
 /// 概览的文字。
 abstract final class MoOverviewText {
@@ -168,6 +169,8 @@ class _MoLibraryOverviewState extends State<MoLibraryOverview> {
   void initState() {
     super.initState();
     _airing.settings.addListener(_settingsChanged);
+    _peersDown = _downNow;
+    MoPeerSync.instance.addListener(_peersChanged);
     unawaited(_load());
     unawaited(_loadCalendar());
   }
@@ -175,7 +178,20 @@ class _MoLibraryOverviewState extends State<MoLibraryOverview> {
   @override
   void dispose() {
     _airing.settings.removeListener(_settingsChanged);
+    MoPeerSync.instance.removeListener(_peersChanged);
     super.dispose();
+  }
+
+  String _peersDown = '';
+  String get _downNow => [for (final p in MoPeerSync.instance.peers) if (p.unreachable) p.host.id].join(',');
+
+  /// 另一台摩多连不上了、又连上了：「接着看」重挑放哪个文件。
+  void _peersChanged() {
+    final now = _downNow;
+    if (now == _peersDown) return;
+    _peersDown = now;
+    _loadedFor = null;
+    unawaited(_load());
   }
 
   void _settingsChanged() {
@@ -237,7 +253,7 @@ class _MoLibraryOverviewState extends State<MoLibraryOverview> {
     final picked = <({MoSeriesEntry entry, MoSubjectFile file, MoProgressRow? row, bool isNext, DateTime at})>[];
     for (final entry in entries) {
       final p = progress[entry.subjectId];
-      final r = p == null ? null : moSubjectResume(p);
+      final r = p == null ? null : moSubjectResume(p, down: MoPeerSync.instance.unreachableFile);
       if (r != null) picked.add((entry: entry, file: r.file, row: r.row, isNext: r.isNext, at: r.at));
     }
     picked.sort((a, b) => b.at.compareTo(a.at));

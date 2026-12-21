@@ -36,6 +36,12 @@ import 'package:nipaplay/moduo/tracking/mo_tracking.dart';
 import 'package:nipaplay/utils/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:nipaplay/moduo/media/mo_media_display_name.dart';
+import 'package:nipaplay/moduo/media/mo_source_names.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
+import 'package:nipaplay/moduo/shell/mo_primitives.dart';
+import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 
 /// 番剧详情页和个人中心。不联网。
 Map<String, Object?> _subject({String summary = '猫猫是一名药师。'}) => {
@@ -252,13 +258,32 @@ void main() {
     expect(bar.widthFactor, lessThan(1));
     expect(find.byKey(const ValueKey('mo-series-ep-progress-1')), findsNothing, reason: '看完的不画背景进度');
     // 「剧集」页签第一行就是原来的「文件」卡片；页签栏两个页签，默认停在「剧集」，没订阅时「片源」后面没有「已订阅」。
-    expect(find.text('本机有 3 集 · 3.0 GB · 本机'), findsOneWidget);
+    expect(find.text('3 集 · 3.0 GB · 本机 · Anime'), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-series-tab-episodes')), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-series-tab-sources')), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-series-tab-subscribed')), findsNothing);
     expect(find.text('查看版本'), findsNothing, reason: '「查看版本」键去掉了');
     expect(find.byKey(const ValueKey('mo-ver-1')), findsNothing, reason: '版本表只在「片源」页签里建（打开时才取）');
     expect(find.byKey(const ValueKey('mo-disc-credit')), findsOneWidget);
+  });
+
+  testWidgets('剧集一行里的字和行尾的键上下居中：看完情况那一格空着也一样', (tester) async {
+    // 1～3 集有文件、没看过、没标在看：看完情况空着；4 集没有文件，写「没有文件」、行尾「找片源」
+    await pump(tester, files: [_file(1), _file(2), _file(3)]);
+    expect(find.text('没有文件'), findsOneWidget);
+    for (final n in [1, 4]) {
+      final row = tester.getRect(find.byKey(ValueKey('mo-series-ep-$n')));
+      expect(row.height, 40, reason: '第 $n 集行高');
+      for (final k in ['num', 'title']) {
+        final cell = find.descendant(of: find.byKey(ValueKey('mo-series-ep-$k-$n')), matching: find.byType(RichText));
+        expect(tester.getRect(cell).center.dy, closeTo(row.center.dy, 1.5), reason: '第 $n 集 $k');
+      }
+    }
+    final row1 = tester.getRect(find.byKey(const ValueKey('mo-series-ep-1')));
+    final play = find.descendant(of: find.byKey(const ValueKey('mo-series-ep-1')), matching: find.byIcon(Icons.play_arrow_rounded));
+    expect(tester.getRect(play).center.dy, closeTo(row1.center.dy, 1), reason: '播放键');
+    final row4 = tester.getRect(find.byKey(const ValueKey('mo-series-ep-4')));
+    expect(tester.getRect(find.byKey(const ValueKey('mo-series-ep-find-4'))).center.dy, closeTo(row4.center.dy, 1), reason: '找片源');
   });
 
   testWidgets('「文件」卡片多一个幽灵键「查看文件」，在「打开文件夹」旁边；点了切到文件夹看法（回调）', (tester) async {
@@ -438,11 +463,103 @@ void main() {
     expect(find.text('Bangumi 上仍是「在看」'), findsOneWidget);
   });
 
+  group('在另一台摩多上的集', () {
+    const pc = MoSourceRef(MoSourceKind.moduo, 'pc');
+    MoSubjectFile remote(int ep) => MoSubjectFile(
+          source: pc,
+          relPath: '番剧/Kusuriya/$ep.mkv',
+          dirPath: '番剧/Kusuriya',
+          name: '$ep.mkv',
+          locator: '/D:/番剧/Kusuriya/$ep.mkv',
+          playablePath: 'moduo://pc/D:/番剧/Kusuriya/$ep.mkv',
+          size: 1 << 30,
+          episodeId: 100 + ep,
+          episodeNumber: ep.toDouble(),
+        );
+    late MoPeerSync peers;
+    final played = <String>[];
+    void state(MoPeerState s) => peers.debugSet([
+          MoPeer(host: (id: 'h', name: '客厅电脑', baseUrl: 'http://127.0.0.1:1'), sourceId: 'pc', state: s),
+        ]);
+    setUp(() {
+      played.clear();
+      MoPeerSync.debugInstance = peers = MoPeerSync();
+      moInstallConnectionNames();
+      MoSeriesPage.debugPlay = played.add;
+      state(MoPeerState.online);
+    });
+    tearDown(() {
+      MoPeerSync.debugInstance = null;
+      MoPeerPaths.debugClear();
+      MoMediaDisplayName.connectionNameOf = null;
+      MoSeriesPage.debugPlay = null;
+    });
+    String line(WidgetTester t) => t.widget<Text>(find.byKey(const ValueKey('mo-series-files-line'))).data!;
+    MoIconButton playOf(WidgetTester t, int ep) => t.widget(find.descendant(
+        of: find.byKey(ValueKey('mo-series-ep-$ep')), matching: find.byWidgetPredicate((w) => w is MoIconButton && w.icon == Icons.play_arrow_rounded)));
+    bool primaryOn(WidgetTester t) => t.widget<MoButton>(find.byKey(const ValueKey('mo-series-play'))).onTap != null;
+
+    testWidgets('只在那台上：来源写它的名字，没有「打开文件夹」；连不上时换成提示和「重试」，那几集放不了；连上了恢复', (tester) async {
+      await pump(tester, files: [remote(1), remote(2)], onShowFiles: () {});
+      expect(line(tester), '2 集 · 2.0 GB · 客厅电脑');
+      expect(find.byTooltip(MoPeerSync.instance.peers.single.source!.address), findsOneWidget, reason: '悬停写它的地址');
+      expect(find.byKey(const ValueKey('mo-series-open-folder')), findsNothing);
+      expect(find.byKey(const ValueKey('mo-series-show-files')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('mo-series-play')));
+      expect(played, ['moduo://pc/D:/番剧/Kusuriya/1.mkv']);
+
+      state(MoPeerState.offline);
+      await tester.pump();
+      expect(line(tester), '客厅电脑连不上，这 2 集暂时播不了');
+      expect(find.byKey(const ValueKey('mo-series-show-files')), findsNothing);
+      expect(find.byKey(const ValueKey('mo-series-peer-retry')), findsOneWidget);
+      expect(primaryOn(tester), isFalse);
+      expect(playOf(tester, 1).onTap, isNull);
+
+      state(MoPeerState.badToken);
+      await tester.pump();
+      expect(line(tester), '客厅电脑的访问令牌不对，这 2 集暂时播不了');
+
+      state(MoPeerState.online);
+      await tester.pump();
+      expect(primaryOn(tester), isTrue);
+      expect(playOf(tester, 1).onTap, isNotNull);
+    });
+
+    testWidgets('两边都有：写「2 个来源」，同一集放本机的；连不上时只数那台独有的', (tester) async {
+      await pump(tester, files: [remote(1), remote(2), remote(3), _file(1), _file(2)], onShowFiles: () {});
+      expect(line(tester), '3 集 · 5.0 GB · 2 个来源');
+      expect(find.byTooltip('客厅电脑\n${r'D:\Anime'}'), findsOneWidget, reason: '一行一个，本机的写完整路径');
+      expect(find.byKey(const ValueKey('mo-series-open-folder')), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('mo-series-play')));
+      expect(played, [r'D:\Anime\Kusuriya\1.mkv']);
+      state(MoPeerState.offline);
+      await tester.pump();
+      expect(line(tester), '客厅电脑连不上，有 1 集暂时播不了');
+      expect(primaryOn(tester), isTrue);
+      expect((playOf(tester, 2).onTap == null, playOf(tester, 3).onTap == null), (false, true));
+    });
+
+    testWidgets('只有一个本机文件夹：写「本机 · Anime」，悬停写完整路径', (tester) async {
+      await pump(tester, files: [_file(1), _file(2)], onShowFiles: () {});
+      expect(line(tester), '2 集 · 2.0 GB · 本机 · Anime');
+      expect(find.byTooltip(r'D:\Anime'), findsOneWidget);
+    });
+
+    testWidgets('那台的集本机都有：连不上也照常写', (tester) async {
+      await pump(tester, files: [remote(1), _file(1), _file(2)], onShowFiles: () {});
+      state(MoPeerState.offline);
+      await tester.pump();
+      expect(line(tester), '2 集 · 3.0 GB · 2 个来源');
+      expect(find.byKey(const ValueKey('mo-series-peer-retry')), findsNothing);
+    });
+  });
+
   testWidgets('资料没取到：一行原因加重试；剧集按文件名排；同步那一行写「取到资料后同步」', (tester) async {
     metaDown = true;
     await pump(tester, files: [_file(2), _file(1)], noEpisodes: true);
     expect(find.byKey(const ValueKey('mo-series-meta-failed')), findsOneWidget);
-    expect(find.text('本机有 2 个文件 · 2.0 GB · 本机'), findsOneWidget);
+    expect(find.text('2 个文件 · 2.0 GB · 本机 · Anime'), findsOneWidget);
     expect(find.text('第 1 集'), findsOneWidget);
     expect(find.text('取到资料后同步'), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-series-play')), findsOneWidget, reason: '能播放');

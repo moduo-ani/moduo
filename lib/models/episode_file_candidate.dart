@@ -5,6 +5,8 @@ import 'package:nipaplay/services/webdav_service.dart';
 import 'package:nipaplay/utils/media_identity_resolver.dart';
 import 'package:nipaplay/utils/media_source_utils.dart';
 import 'package:nipaplay/utils/shared_remote_history_helper.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 class EpisodeFileCandidate {
   const EpisodeFileCandidate(this.history);
@@ -16,6 +18,9 @@ class EpisodeFileCandidate {
     final path = history.filePath;
     if (MediaSourceUtils.isSmbPath(path)) return 'SMB';
     if (MediaSourceUtils.isWebDavPath(path)) return 'WebDAV';
+    if (MoPeerPaths.isPeerPath(path)) {
+      return MoPeerPaths.nameOf(path) ?? '另一台摩多';
+    }
     if (path.startsWith('jellyfin://')) return 'Jellyfin';
     if (path.startsWith('emby://')) return 'Emby';
     if (history.isDandanplayRemote) return '弹弹play远程媒体库';
@@ -33,19 +38,27 @@ class EpisodeFileCandidate {
   /// Presentation only: never use this decoded text as a playback URL or key.
   String get displayPath {
     final path = history.filePath;
+    final peer = MoPeerPaths.parse(path);
+    if (peer != null) {
+      return '${MoPeerPaths.nameOf(path) ?? '另一台摩多'}：'
+          '${MoPeerPaths.absoluteOf(peer.locator)}';
+    }
     final webDav = MediaSourceUtils.parseWebDavPath(path);
     if (webDav != null) {
-      final name =
-          WebDAVService.instance.resolveMediaPath(path)?.connection.name ??
-              webDav.connectionName;
+      final connection =
+          WebDAVService.instance.resolveMediaPath(path)?.connection;
+      final name = connection == null
+          ? webDav.connectionName
+          : MoSourceName.webdavShort(connection);
       return 'webdav://$name${_decode(webDav.relativePath)}';
     }
     final smb = MediaSourceUtils.parseSmbMediaPath(path);
     if (smb != null) {
-      final name = SMBService.instance
-              .getConnectionByIdOrName(smb.connectionName)
-              ?.name ??
-          smb.connectionName;
+      final connection =
+          SMBService.instance.getConnectionByIdOrName(smb.connectionName);
+      final name = connection == null
+          ? smb.connectionName
+          : MoSourceName.smbShort(connection);
       // Proxy query parameters are already decoded by Uri.queryParameters.
       final relative = MediaSourceUtils.isNewSmbPath(path)
           ? _decode(smb.relativePath)

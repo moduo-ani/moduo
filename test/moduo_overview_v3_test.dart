@@ -247,6 +247,18 @@ void main() {
       expect(moRecentEpisodes([null]), isNull);
     });
 
+    test('播放键放最早那一集：这台自己有就放自己的，不然挑连得上的', () {
+      final at = DateTime(2026, 11, 19);
+      final peer1 = _file('X/1.mkv', at, subject: 1, ep: 1, kind: MoSourceKind.moduo);
+      final peer2 = _file('Y/1.mkv', at, subject: 1, ep: 1, kind: MoSourceKind.moduo);
+      final mine = _file('A/1.mkv', at, subject: 1, ep: 1);
+      final ep2 = _file('A/2.mkv', at, subject: 1, ep: 2);
+      MoRecentCard card(List<MoRecentFile> f) => moRecentCards(f).single;
+      expect(card([ep2, peer1, mine]).playable((f) => false).relPath, 'A/1.mkv');
+      expect(card([ep2, peer1, peer2]).playable((f) => f.relPath == 'X/1.mkv').relPath, 'Y/1.mkv');
+      expect(card([ep2, peer1]).playable((f) => true).relPath, 'X/1.mkv');
+    });
+
     test('字幕组：只有一个时写它；不止一个、或者有文件名里没有的，只写集数', () {
       final at = DateTime(2026, 11, 19);
       MoRecentCard card(List<MoRecentFile> f) => moRecentCards(f).single;
@@ -326,7 +338,7 @@ void main() {
     final posters = MoDiscoverPosters(dir: () async => Directory.systemTemp, enabled: () => false);
 
     setUp(() {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({MoDiscoverSettings.enabledKey: false, MoDiscoverSettings.defaultOnKey: true});
       bgm = _Bgm();
       settings = MoDiscoverSettings();
       cache = MoMemoryBangumiCache();
@@ -360,7 +372,7 @@ void main() {
           posters: posters,
         );
 
-    testWidgets('概览·默认设置（联网开关没开）：今日放送只有追的番，一个请求都不发', (tester) async {
+    testWidgets('概览·联网开关关着：今日放送只有追的番，一个请求都不发', (tester) async {
       await pump(tester, overview(discover()));
       expect(find.byKey(const ValueKey('mo-air-card-1')), findsOneWidget);
       expect(find.byKey(const ValueKey('mo-air-card-400')), findsNothing);
@@ -628,7 +640,7 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mo-lib-overview')));
       await tester.pumpAndSettle();
       expect(page.route.view, isNull);
-      expect(bgm.requests, isEmpty, reason: '默认设置下这三处一个请求都不发');
+      expect(bgm.requests, isEmpty, reason: '开关关着时这三处一个请求都不发');
     });
     testWidgets('媒体库页·开关开着：概览取一次放送表，进每日放送页不再请求（同一份缓存，6 小时内）', (tester) async {
       SharedPreferences.setMockInitialValues({MoDiscoverSettings.enabledKey: true});

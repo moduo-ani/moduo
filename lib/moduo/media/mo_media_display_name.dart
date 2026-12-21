@@ -270,11 +270,11 @@ bool moHasOwnEpisodeMetadata(String path) {
       lower.contains('/api/media/local/share/stream');
 }
 
-/// 区分两个版本时写的来源：本机写「本机」；WebDAV / SMB 写连接的名字，没起名字
-/// 才写类型。
+/// 区分两个版本时写的来源：本机写「本机」；Windows 共享、WebDAV、SMB 写起过的名字或主机，
+/// 查不到才写类型。
 String moMediaSourceName(String path) {
   final type = moMediaSourceLabel(path);
-  if (type == 'WebDAV' || type == 'SMB') {
+  if (type == 'WebDAV' || type == 'SMB' || type == moPeerSourceLabel || type == '本机') {
     final name = MoMediaDisplayName.connectionNameOf?.call(path)?.trim() ?? '';
     if (name.isNotEmpty) return name;
   }
@@ -289,12 +289,16 @@ bool moHasCjk(String text) =>
 bool moIsLatinOnly(String text) =>
     RegExp(r'[A-Za-z]').hasMatch(text) && !moHasCjk(text);
 
-/// 「本机」「WebDAV」「SMB」「网络」。
+/// 另一台电脑上的摩多，没有名字时这么写。
+const String moPeerSourceLabel = '另一台摩多';
+
+/// 「本机」「WebDAV」「SMB」「另一台摩多」「网络」。
 String moMediaSourceLabel(String path) {
   final lower = path.trim().toLowerCase();
   if (lower.isEmpty) return '';
   if (lower.startsWith('webdav://') || lower.startsWith('dav://')) return 'WebDAV';
   if (lower.startsWith('smb://')) return 'SMB';
+  if (lower.startsWith('moduo://')) return moPeerSourceLabel;
   if (lower.contains('/webdav/stream')) return 'WebDAV';
   if (lower.contains('/smb/stream')) return 'SMB';
   if (lower.startsWith('jellyfin://')) return 'Jellyfin';

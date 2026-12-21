@@ -328,7 +328,7 @@ class MoItemRecord {
         size: e.item.size,
         infoHash: infoHash ?? e.item.infoHash,
         work: e.release.title,
-        episode: e.release.episode,
+        episode: e.episode,
         episodeEnd: e.release.episodeEnd,
         group: e.group,
         resolution: e.resolution,
@@ -469,7 +469,7 @@ enum MoSkipReason {
 
 /// 试运行里的一条：会加，或者跳过和原因。
 class MoRuleCheck {
-  const MoRuleCheck({required this.entry, this.skip, this.detail, this.versions = const [], this.waitUntil});
+  const MoRuleCheck({required this.entry, this.skip, this.detail, this.versions = const [], this.waitUntil, this.firstOut});
   final MoFeedEntry entry;
   final MoSkipReason? skip;
 
@@ -482,7 +482,16 @@ class MoRuleCheck {
 
   /// 「在等偏好版本」时等到什么时候。
   final DateTime? waitUntil;
+
+  /// 这一集最早那一版的发布时间（要下的是修正版时，和 [entry] 自己的不一样）。
+  final DateTime? firstOut;
+
+  /// 这一集是什么时候出的。自动下载按它判断是不是打开以后出的：打开以前就出了的旧集，不因为补了修正版又去下。
+  DateTime? get outAt => firstOut ?? entry.item.published;
   bool get willAdd => skip == null;
+
+  /// 别的都合规则，只因为是合集不自动加；用户可以自己勾上整包下。
+  bool get isBatch => skip == MoSkipReason.notMatching && detail == 'batch';
 }
 
 /// 媒体库里这部番已有的集（比章节）。
@@ -542,7 +551,8 @@ String moNormalizeWork(String s) => s.trim().toLowerCase().replaceAll(RegExp(r'\
 ///
 /// 顺序：不合规则 → 没有链接 → qBittorrent 里已有这个种子 → 摩多加过这一条 → 媒体库已有这一集
 /// → 同一集已有别的版本（qBittorrent 里同条目同一集、摩多加过同一集，或这一批里更早发布的）。
-/// 同一集只留最早发布的那一条（先到先下）；后来的写「同一集已有别的版本」，是 v2 的写「v2」。
+/// 同一集只留最早发布的那一条（先到先下）；后来的写「同一集已有别的版本」，是 v2 的写「v2」。都还没下、
+/// 同一个版本又出了修正版的，直接要修正版号最高的那条。
 /// 集号用文件里的数。结果按集号从大到小、同一集按发布时间从新到旧排。
 List<MoRuleCheck> moEvaluateRule(
   MoRule rule,
@@ -635,6 +645,7 @@ List<MoRuleCheck> moEvaluateRule(
     }
     final ambiguous = <String, List<MoVersionSig>>{};
     MoFeedEntry? chosen;
+    DateTime? firstOut;
     for (final MapEntry(key: g, value: all) in byGroup.entries) {
       final good = [for (final e in all) if (preferred(e)) e];
       final items = good.isNotEmpty ? good : all;
@@ -653,7 +664,8 @@ List<MoRuleCheck> moEvaluateRule(
         ambiguous[g] = list;
         continue;
       }
-      chosen = items.first;
+      chosen = _latestRevision(items);
+      firstOut = items.first.item.published;
       break;
     }
     // 自动下载：挑中的不合偏好（这一集还没有合偏好的版本），从这一集第一条发布起先等一段时间；合偏好的
@@ -672,9 +684,9 @@ List<MoRuleCheck> moEvaluateRule(
       final isV2 = (e.release.version ?? 1) >= 2;
       final versions = ambiguous[_groupKey(e)];
       if (identical(e, chosen) && waitUntil != null) {
-        out.add(MoRuleCheck(entry: e, skip: MoSkipReason.waitingPreferred, waitUntil: waitUntil));
+        out.add(MoRuleCheck(entry: e, skip: MoSkipReason.waitingPreferred, waitUntil: waitUntil, firstOut: firstOut));
       } else if (identical(e, chosen)) {
-        out.add(MoRuleCheck(entry: e));
+        out.add(MoRuleCheck(entry: e, firstOut: firstOut));
       } else if (chosen == null && versions != null) {
         out.add(MoRuleCheck(entry: e, skip: MoSkipReason.needsPick, versions: versions));
       } else {
@@ -692,6 +704,18 @@ List<MoRuleCheck> moEvaluateRule(
     return 0;
   });
   return out;
+}
+
+/// [items]（从早到晚）里最早那条的最高修正版。分辨率不同、版本对不上的不算同一个版本的修正版。
+MoFeedEntry _latestRevision(List<MoFeedEntry> items) {
+  final first = items.first;
+  final sig = MoVersionSig.of(first.release);
+  var best = first;
+  for (final e in items.skip(1)) {
+    if (e.resolution != first.resolution || MoVersionSig.of(e.release).conflicts(sig)) continue;
+    if ((e.release.version ?? 1) > (best.release.version ?? 1)) best = e;
+  }
+  return best;
 }
 
 String? _mismatch(MoRule rule, MoFeedEntry e) {
@@ -722,7 +746,7 @@ String? _mismatch(MoRule rule, MoFeedEntry e) {
   for (final w in rule.mustContain) {
     if (w.trim().isNotEmpty && !title.contains(w.trim().toLowerCase())) return 'mustContain:${w.trim()}';
   }
-  if (r.episodeEnd != null && r.episodeEnd != r.episode) return 'batch';
+  if (e.isBatch) return 'batch';
   if (r.episode == null) return 'noEpisode';
   return null;
 }

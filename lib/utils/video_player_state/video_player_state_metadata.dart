@@ -138,6 +138,7 @@ extension VideoPlayerStateMetadata on VideoPlayerState {
     }
     if (filePath.startsWith('http://') ||
         filePath.startsWith('https://') ||
+        MoPeerPaths.isPeerPath(filePath) ||
         MediaSourceUtils.isContentUri(filePath) ||
         filePath.startsWith('jellyfin://') ||
         filePath.startsWith('emby://')) {

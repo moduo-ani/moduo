@@ -901,8 +901,7 @@ class _PlaylistMenuState extends State<PlaylistMenu> {
           final isHttpStream =
               uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
           final isStableRemotePath =
-              MediaSourceUtils.isNewWebDavPath(filePath) ||
-                  MediaSourceUtils.isNewSmbPath(filePath);
+              MediaSourceUtils.isStableRemotePath(filePath);
           final cachedHistory = _remoteHistoryCache[filePath];
 
           if (isHttpStream || isStableRemotePath) {

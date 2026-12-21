@@ -260,7 +260,6 @@ void main() {
   group('C：设置里直接添加来源', () {
     testWidgets('「添加来源」那一行的按钮直接打开添加来源的弹窗，不跳到媒体库', (tester) async {
       var opened = 0;
-      var wentLibrary = 0;
       tester.view.physicalSize = const Size(1280, 900);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
@@ -270,7 +269,6 @@ void main() {
           body: SingleChildScrollView(
             child: MoScanScopeSection(
               scope: scope,
-              onGoLibrary: () => wentLibrary++,
               addSource: (c) async {
                 opened++;
                 return null;
@@ -285,7 +283,6 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('mo-scope-add-source')));
       await tester.pumpAndSettle();
       expect(opened, 1);
-      expect(wentLibrary, 0);
     });
   });
 

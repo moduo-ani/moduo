@@ -56,6 +56,8 @@ import 'package:provider/provider.dart';
 import 'package:nipaplay/moduo/platform/mo_autostart.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nipaplay/moduo/library/mo_library_recognition.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_client.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
 
 /// 播放设置的替身：getter 从 [values] 里取，`setXxx(v)` 记进 [calls]。
 class _FakeVideoState extends ChangeNotifier implements MoPlayerSettings {
@@ -139,6 +141,12 @@ class _MemoryShortcuts extends ChangeNotifier implements MoShortcutStore {
     _map[action] = shortcut;
     notifyListeners();
   }
+}
+
+/// 对方不认这个令牌。
+class _WrongTokenClient extends MoPeerClient {
+  @override
+  Future<({int libraryApi, String version})> info(String baseUrl) async => throw const MoPeerException(MoPeerFault.badToken, '401');
 }
 
 class _Env {
@@ -763,16 +771,63 @@ void main() {
       if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
     });
 
+    testWidgets('每台一行：名称、地址、状态；键跟着状态换', (tester) async {
+      await _size(tester, const Size(1280, 1800));
+      const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
+      SharedPreferences.setMockInitialValues({
+        'shared_remote_hosts': jsonEncode([
+          for (final (i, id) in ids.indexed) {'id': id, 'displayName': '电脑$id', 'baseUrl': 'http://192.168.1.2$i:1280'},
+        ]),
+      });
+      // 不排下次什么时候再问。
+      final sync = MoPeerSync(client: _WrongTokenClient(), store: () async => throw StateError('不读库'));
+      MoPeerSync.debugInstance = sync;
+      addTearDown(() => MoPeerSync.debugInstance = null);
+      final env = _Env();
+      await tester.pumpWidget(env.wrap(const MoSettingsPage(initialPage: MoSettingsPageIds.sources)));
+      await tester.pumpAndSettle();
+      MoPeer peer(int i, MoPeerState s, {bool legacy = false, bool scanning = false}) => MoPeer(
+          host: (id: ids[i], name: '电脑${ids[i]}', baseUrl: 'http://192.168.1.2$i:1280'),
+          state: s, legacy: legacy, scanning: scanning, folders: 2, videos: 214);
+      sync.debugSet([
+        peer(0, MoPeerState.online),
+        peer(1, MoPeerState.offline),
+        peer(2, MoPeerState.badToken),
+        peer(3, MoPeerState.online, scanning: true),
+        peer(4, MoPeerState.online, legacy: true),
+        peer(5, MoPeerState.self),
+      ]);
+      await tester.pump();
+      Finder row(String id) => find.byKey(ValueKey('mo-host-$id'));
+      Finder inRow(String id, String text) => find.descendant(of: row(id), matching: find.text(text));
+      expect(tester.getSize(row('a')).height, 78);
+      expect(inRow('a', '192.168.1.20:1280'), findsOneWidget, reason: '不写 http://');
+      for (final (id, state, keys) in [
+        ('a', '已连接 · 2 个文件夹 · 214 个视频', ['重新扫描', '删除', '编辑']),
+        ('b', '连不上', ['重试', '删除', '编辑']),
+        ('c', '访问令牌不对', ['重试', '删除', '编辑']),
+        ('d', '正在扫描 · 2 个文件夹 · 214 个视频', ['重新扫描', '删除', '编辑']),
+        ('e', '已连接 · 版本较旧，更新后番剧才会并进列表', ['删除', '编辑']),
+        ('f', '就是这台电脑，不用添加', ['删除', '编辑']),
+      ]) {
+        expect(inRow(id, state), findsOneWidget, reason: id);
+        final labels = tester.widgetList<MoButton>(find.descendant(of: row(id), matching: find.byType(MoButton))).map((b) => b.label);
+        expect(labels, keys, reason: id);
+      }
+      MoButton rescan(String id) => tester.widget(find.byKey(ValueKey('mo-host-rescan-$id')));
+      expect(rescan('a').onTap, isNotNull);
+      expect(rescan('d').onTap, isNull, reason: '已经在扫了');
+      for (final gone in ['使用', '刷新', '去媒体库', '浏览共享的媒体库']) {
+        expect(find.descendant(of: find.byKey(const ValueKey('mo-sources-hosts')), matching: find.text(gone)), findsNothing);
+      }
+      expect(find.text('那台电脑要先打开「设置 → 远程访问」'), findsOneWidget);
+    });
+
     testWidgets('对方回 401：令牌框变红、对话框不关、不留下这条', (tester) async {
       await _size(tester);
       final env = _Env();
-      env.shared = SharedRemoteLibraryProvider(
-        clientFactory: (_) => MockClient((request) async => http.Response(
-              jsonEncode({'success': false, 'message': 'x'}),
-              401,
-              headers: {'content-type': 'application/json'},
-            )),
-      );
+      MoPeerSync.debugInstance = MoPeerSync(client: _WrongTokenClient(), store: () async => throw StateError('不读库'));
+      addTearDown(() => MoPeerSync.debugInstance = null);
       await tester.pumpWidget(env
           .wrap(const MoSettingsPage(initialPage: MoSettingsPageIds.sources)));
       await tester.pumpAndSettle();

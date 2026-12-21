@@ -22,6 +22,7 @@ import 'package:nipaplay/providers/watch_history_provider.dart';
 import 'package:nipaplay/utils/tab_change_notifier.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nipaplay/moduo/moduo_services.dart';
 
 const _dynamicSection = UnifiedMediaLibrarySection(
   id: 'future-media-source',
@@ -56,6 +57,9 @@ const _sections = <UnifiedMediaLibrarySection>[
 ];
 
 void main() {
+  setUp(() => ModuoServices.debugOldLibraryTabsAllowed = true);
+  tearDown(() => ModuoServices.debugOldLibraryTabsAllowed = null);
+
   setUp(() => SharedPreferences.setMockInitialValues({}));
   test('saved section order ignores stale ids and appends new media sources',
       () {

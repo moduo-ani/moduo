@@ -35,7 +35,7 @@ import 'package:provider/provider.dart';
 ///
 /// 继续观看、每日放送、分类浏览三块，页头搜索框；搜索结果（带搜索词的 [MoHomeRoute]）也画在这里。
 /// 继续观看只读本机（观看记录 `WatchHistoryProvider`，「下一集」从媒体库文件夹找，见 [MoHomeLibraryIndex]）。
-/// 每日放送、分类浏览和搜索受番剧目录的联网开关管（[MoDiscoverSettings]，默认关）：关着时只有一张「开启」的卡片，
+/// 每日放送、分类浏览和搜索受番剧目录的联网开关管（[MoDiscoverSettings]，默认开）：关着时只有一张「开启」的卡片，
 /// 一个请求都不发。不弹启动问候（底座在 `DashboardHomePage` 里排的，这一页不排）。
 class MoHomePage extends StatefulWidget {
   const MoHomePage({

@@ -952,7 +952,11 @@ class MoDialogFrame extends StatelessWidget {
     this.onSubmit,
     this.autofocus = true,
     this.showClose = false,
+    this.titleOneLine = false,
   });
+
+  /// 标题只写一行，写不下时末尾省略。
+  final bool titleOneLine;
 
   /// 标题右边放关闭键（tooltip「关闭  Esc」）。
   final bool showClose;
@@ -1010,6 +1014,8 @@ class MoDialogFrame extends StatelessWidget {
                     Expanded(
                       child: Text(
                         title,
+                        maxLines: titleOneLine ? 1 : null,
+                        overflow: titleOneLine ? TextOverflow.ellipsis : null,
                         style: MoText.title.copyWith(
                             color: c.textPrimary, fontWeight: MoFont.bold),
                       ),

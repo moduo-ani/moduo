@@ -212,7 +212,7 @@ class MoLibraryRoute extends MoRoute {
   /// 「未识别的文件」：文件夹看法、打开「只看有未识别文件的」。
   final bool unrecognized;
 
-  /// 右栏是远程媒体库（底座原来的媒体库页：另一台摩多、Jellyfin、Emby、弹弹play 远程库）。
+  /// 右栏是远程媒体库（底座原来的媒体库页：Jellyfin、Emby、弹弹play 远程库）。
   final bool remote;
 
   /// 右栏是概览。

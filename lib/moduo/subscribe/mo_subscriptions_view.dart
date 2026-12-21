@@ -6,7 +6,6 @@ import 'package:nipaplay/moduo/discover/sites/mo_release_site.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
 import 'package:nipaplay/moduo/download/mo_downloads_page.dart';
-import 'package:nipaplay/moduo/download/mo_torrent_fetch.dart';
 import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/media/mo_release_name.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_forms.dart';
@@ -28,6 +27,8 @@ import 'package:nipaplay/settings/unified_settings_entries.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/widgets/in_view_dialog.dart';
 import 'package:nipaplay/moduo/net/mo_net.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
+import 'package:nipaplay/moduo/subscribe/mo_aired.dart';
 
 /// 文案。
 /// 一条订阅的来源（订阅详情「规则」第二行、编辑规则里只读的「来源」一行）：
@@ -144,7 +145,6 @@ abstract final class MoSubText {
   static const mustContainHint = '空格分隔，需全部包含';
   static const mustNot = '标题排除';
   static const mustNotHint = '空格分隔，包含任一即排除';
-  static const noAutoNote = '订阅后默认不自动下载';
   static String editNote(int matched, int notYet) => '匹配 $matched 条，其中 $notYet 集未下载';
   static const cancel = '取消';
   static const ok = '订阅';
@@ -175,6 +175,7 @@ abstract final class MoSubText {
   static const stInQbit = '下载里已有';
   static const stV2 = '修正版，本集已有';
   static const stOther = '本集已有其他版本';
+  static const stBatch = '合集';
 
   /// 同组同集有几个版本、按偏好分不出。
   static const needsPick = '有多个版本，待选择';
@@ -203,10 +204,8 @@ abstract final class MoSubText {
   static const waitingPreferred = '等待选中的版本';
 
   // 从找番订阅
-  static const autoTitle = '自动下载';
-  static const autoOffNote = '只下载之后发布的集';
-  static String autoOnNote(int minutes, int perRule, int cap) => '只下载之后发布的集；每 $minutes 分钟检查，每轮最多 $perRule 条，累计最多 $cap 条';
-  static const autoGlobalOff = '总开关已关闭，在「下载 → 订阅」打开后生效';
+  static String autoNote(int minutes, int perRule, int cap) => '每 ${MoAutoText.intervalText(minutes)}检查，每轮最多 $perRule 条，累计最多 $cap 条';
+  static const autoGlobalOff = MoAutoText.globalOff;
   static String otherSubsNote(int n) => '这部番已有 $n 条订阅，同一集只下载一份';
   static const source = '来源';
   static String siteSource(String group) => '蜜柑计划 · $group';
@@ -291,7 +290,7 @@ String _detailText(String? d) {
   if (d == 'bitDepth') return '位深';
   if (d == 'script') return '简繁';
   if (d == 'pack') return '字幕封装';
-  if (d == 'batch') return '合集';
+  if (d == 'batch') return MoSubText.stBatch;
   if (d == 'noEpisode') return '无法识别集号';
   if (d.startsWith('mustNot:')) return '标题有「${d.substring(8)}」';
   if (d.startsWith('mustContain:')) return '标题里没有「${d.substring(12)}」';
@@ -312,6 +311,9 @@ class MoSubSummary {
   List<MoRuleCheck> get matched =>
       [for (final c in checks) if (c.skip != MoSkipReason.notMatching && c.skip != MoSkipReason.noLink) c];
   int get notYet => checks.where((c) => c.willAdd).length;
+
+  /// 合集：列在匹配的条目下面，不算进条数，要下自己勾。
+  List<MoRuleCheck> get batches => [for (final c in checks) if (c.isBatch && c.entry.item.downloadUrl != null) c];
 
   /// 分不出版本、要你挑的集（从小到大）。
   List<double> get pickEpisodes =>
@@ -721,6 +723,13 @@ class _MoSubscriptionsPanelState extends State<MoSubscriptionsPanel> {
     return switch (ch.skip) {
       null when st == MoAddedState.missing => (MoSubText.stMissing, true),
       null => (MoSubText.stNotYet, false),
+      MoSkipReason.notMatching => switch (st) {
+          null => (MoSubText.stBatch, false),
+          MoAddedState.missing => (MoSubText.stMissing, true),
+          MoAddedState.stuck => (MoSubText.stStuck, true),
+          MoAddedState.removed => (MoSubText.stDownloaded, false),
+          _ => (MoSubText.stInQbit, false),
+        },
       MoSkipReason.inLibrary => (MoSubText.stInLibrary, false),
       MoSkipReason.inQbit when st == MoAddedState.stuck => (MoSubText.stStuck, true),
       MoSkipReason.inQbit => (MoSubText.stInQbit, false),
@@ -855,17 +864,7 @@ class _MoSubscriptionsPanelState extends State<MoSubscriptionsPanel> {
       _picked.clear();
     });
     if (n > 0) BlurSnackBar.show(context, MoSubText.addedToast(n));
-    // 取种子文件失败：提示条写原因，连不上的带「网络设置」。
-    final err = _s.lastDownloadError;
-    if (n < picked.length && err != null && err.error is MoTorrentFetchException) {
-      final e = err.error as MoTorrentFetchException;
-      BlurSnackBar.show(
-        context,
-        MoDlText.torrentFetchToast(e, err.host),
-        actionText: MoDlText.torrentFetchNeedsSettings(e) ? MoNetText.networkSettings : null,
-        onAction: MoDlText.torrentFetchNeedsSettings(e) ? () => MoSettingsRouter.open(UnifiedSettingEntryIds.network) : null,
-      );
-    }
+    if (n < picked.length) moShowFetchFailure(context, _s);
   }
 
   Widget _detail(BuildContext context, MoSubscription s) {
@@ -874,7 +873,8 @@ class _MoSubscriptionsPanelState extends State<MoSubscriptionsPanel> {
     final matched = sum?.matched ?? const <MoRuleCheck>[];
     final notYet = sum?.notYet ?? 0;
     final connected = widget.downloads.connection == MoDownloadsConnection.connected;
-    final pickedEntries = [for (final ch in matched) if (_picked.contains(ch.entry.item.keyHash)) ch.entry];
+    final batches = sum?.batches ?? const <MoRuleCheck>[];
+    final pickedEntries = [for (final ch in [...matched, ...batches]) if (_picked.contains(ch.entry.item.keyHash)) ch.entry];
     final waits = {for (final ch in matched) if (ch.skip == MoSkipReason.waitingPreferred) ch.entry.episode}.length;
     final feedsDown = s.rule.feedIds.isNotEmpty &&
         s.rule.feedIds.every((id) {
@@ -968,6 +968,7 @@ class _MoSubscriptionsPanelState extends State<MoSubscriptionsPanel> {
   Widget _matchedSection(BuildContext context, MoSubscription s, MoSubSummary? sum, List<MoRuleCheck> matched, int notYet,
       bool connected, List<MoFeedEntry> pickedEntries, int waits, bool feedsDown) {
     final c = context.mo;
+    final rows = [...matched, ...?sum?.batches];
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.only(bottom: MoSpace.s4),
@@ -1017,7 +1018,7 @@ class _MoSubscriptionsPanelState extends State<MoSubscriptionsPanel> {
           borderRadius: BorderRadius.circular(MoRadius.lg),
         ),
         clipBehavior: Clip.antiAlias,
-        child: matched.isEmpty
+        child: rows.isEmpty
             ? Padding(
                 padding: const EdgeInsets.all(MoSpace.s6),
                 child: Text(MoSubText.noMatched, style: MoText.bodySm.copyWith(color: c.textTertiary)),
@@ -1025,8 +1026,8 @@ class _MoSubscriptionsPanelState extends State<MoSubscriptionsPanel> {
             // 窄了不写发布时间（右边有「规则」「最近记录」时这一栏只有 400 多宽）。
             : LayoutBuilder(
                 builder: (context, box) => Column(children: [
-                  for (var i = 0; i < matched.length; i++)
-                    _matchRow(context, s, matched[i], sum?.states ?? const {}, first: i == 0, compact: box.maxWidth < 640),
+                  for (var i = 0; i < rows.length; i++)
+                    _matchRow(context, s, rows[i], sum?.states ?? const {}, first: i == 0, compact: box.maxWidth < 640),
                 ]),
               ),
       ),
@@ -1081,7 +1082,10 @@ class _MoSubscriptionsPanelState extends State<MoSubscriptionsPanel> {
           child: Row(children: [
             MoCheckBox(value: picked),
             const SizedBox(width: MoSpace.s5),
-            SizedBox(width: 96, child: Text(_ep(r) ?? '', style: MoText.bodySm.copyWith(color: c.textPrimary))),
+            // 合集只写认得出的一段集号。
+            SizedBox(
+                width: 96,
+                child: Text((e.isBatch && r.episodeEnd == null ? null : _ep(r)) ?? '', style: MoText.bodySm.copyWith(color: c.textPrimary))),
             // 这一格写字幕组名：从找番建的订阅，订阅源本身就是这个组，用它的组名（标题里的写法常常
             // 认不准）；别的订阅用解析出来的。完整标题只在悬停提示里。规格标签放不下就裁掉，不压到后面的大小上。
             Expanded(
@@ -1360,32 +1364,41 @@ Future<MoSubscription?> moShowSubscribeDialog(
   MoFeedGroup? work,
   MoSubscription? existing,
   VoidCallback? onGoSee,
+  VoidCallback? onGoTasks,
 }) async {
-  final r = await showInViewDialog<MoSubscription>(
+  final r = await showInViewDialog<MoSubscribeResult>(
     context: context,
     barrierColor: context.mo.scrimModal,
     builder: (_) => MoSubscribeDialog(subs: subs, downloads: downloads, work: work, existing: existing),
   );
   if (r != null && existing == null && context.mounted) {
-    BlurSnackBar.show(context, MoSubText.subscribedToast(r.follow.title), actionText: MoSubText.goSee, onAction: onGoSee);
+    final name = r.sub.follow.title;
+    BlurSnackBar.show(context, MoSubText.subscribedToast(name), actionText: MoSubText.goSee, onAction: onGoSee);
+    unawaited(moDownloadAired(context, subs, r.sub, r.aired, done: (n) => MoAiredText.subscribedToast(name, n), onTasks: onGoTasks));
   }
-  return r;
+  return r?.sub;
 }
+
+/// 订阅框的结果：建好（或改好）的订阅，和要一起下载的已出的几集（关掉对话框以后再下，不让人等）。
+typedef MoSubscribeResult = ({MoSubscription sub, List<MoFeedEntry> aired});
 
 /// 从找番的番剧页订阅要的东西：番剧、字幕组、点的那一行的规格（先填进版本偏好）。
 /// 番剧、字幕组、订阅源都是定的，框里没有「更换」、字幕组多选和订阅源勾选。
 class MoSiteSubscribe {
   const MoSiteSubscribe({
+    required this.subjectId,
     required this.title,
     this.poster,
     required this.groupName,
     required this.sourceLine,
-    this.releases = const [],
+    this.entries = const [],
+    this.loadAll,
     this.resolution,
     this.sig = const MoVersionSig(),
     this.otherSubs = 0,
     required this.create,
   });
+  final int subjectId;
   final String title;
   final Widget? poster;
   final String groupName;
@@ -1393,8 +1406,11 @@ class MoSiteSubscribe {
   /// 第二行灰字「蜜柑计划 · 更新到第 9 集」。
   final String sourceLine;
 
-  /// 这个字幕组的发布（下拉里列出现过的写法用）。
-  final List<MoReleaseName> releases;
+  /// 这个字幕组的发布（下拉里列出现过的写法、算已出哪几集用）。
+  final List<MoFeedEntry> entries;
+
+  /// 页上只显示了一部分发布时，取全部。取不到时照 [entries]。
+  final Future<List<MoFeedEntry>> Function()? loadAll;
   final String? resolution;
   final MoVersionSig sig;
 
@@ -1481,8 +1497,24 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
     return [for (final e in _s.entriesForRule(rule)) if (m.matches(moSiteReleaseOfEntry(e.entry))) e];
   }
 
-  /// 框里的「自动下载」开关（只在从找番新订阅时有），默认关。
-  bool _auto = false;
+  /// 「自动下载之后的新集」（新订阅时有，编辑规则时没有），默认勾上。
+  bool _auto = true;
+
+  /// 「下载已出的 N 集」勾没勾；null：还没点过，照集数定（换了版本集数会变）。点过以后不再替用户改。
+  bool? _airedChoice;
+  late List<MoFeedEntry> _siteEntries = widget.site?.entries ?? const [];
+
+  /// 按框里现在填的算；本机有什么还没读出来时是空的。
+  MoAired get _airedNow {
+    final ctx = _ctx;
+    if (_editing || ctx == null) return const MoAired();
+    return MoAired.of(_siteNew ? _s.checkEntries(_draft, _siteEntries, ctx) : _s.check(_draft, ctx));
+  }
+
+  int? get _usable => moUsableBytes(widget.downloads,
+      savePath: _savePath.text.trim(), defaultPath: _defaultPath, minFreeBytes: MoAutoDownloader.instance.settings.minFreeBytes);
+
+  bool _airedOn(MoAired a) => a.count > 0 && a.fits(_usable) && (_airedChoice ?? a.count <= MoAired.checkedUpTo);
 
   /// 这部作品在各订阅源里的条目（含订阅源 id）。
   List<({MoFeedEntry entry, String feedId})> get _workEntries {
@@ -1540,6 +1572,12 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
       }
     } else if (widget.site != null) {
       final site = widget.site!;
+      if (site.loadAll case final load?) {
+        // 这时正在搭界面，取的那边要刷新版本表，等搭完再去。
+        unawaited(Future.microtask(load).then((all) {
+          if (mounted && all.isNotEmpty) setState(() => _siteEntries = all);
+        }));
+      }
       _workTitle = site.title;
       _aliases = const [];
       _resolution = site.resolution;
@@ -1595,6 +1633,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
       _unreachable = g == null && online && widget.downloads.lastGuessUnreachable;
       if (g != null) _workTitle = g.subject.displayName;
     });
+    await _loadContext();
   }
 
   Future<void> _pickSubject() async {
@@ -1612,7 +1651,17 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
         _workTitle = g.subject.displayName;
         _offline = false;
       });
+      await _loadContext();
     }
+  }
+
+  int? get _subjectId => _siteNew ? widget.site!.subjectId : _subject?.id ?? widget.existing?.follow.subjectId;
+
+  /// 这部番本机有哪几集、下载里有什么。换了番剧要重读。
+  Future<void> _loadContext() async {
+    final id = _subjectId;
+    final ctx = await _s.contextFor(subjectId: id, ruleId: widget.existing?.id);
+    if (mounted && _subjectId == id) setState(() => _ctx = ctx);
   }
 
   Future<void> _initPath() async {
@@ -1623,7 +1672,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
       final saved = await widget.downloads.settings.savePath();
       _savePath.text = saved.isNotEmpty ? saved : _defaultPath;
     }
-    _ctx = await _s.contextFor(subjectId: widget.existing?.follow.subjectId, ruleId: widget.existing?.id);
+    await _loadContext();
     await _checkPath();
   }
 
@@ -1647,7 +1696,8 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
 
   MoRule get _draft {
     final now = DateTime.now();
-    final base = widget.existing?.rule ?? MoRule(id: 'draft', followId: 'draft', createdAt: now, updatedAt: now);
+    // 从番剧页订阅的条目就是这部番、这个字幕组的，不再比作品名和组名。
+    final base = widget.existing?.rule ?? MoRule(id: 'draft', followId: 'draft', feedScoped: _siteNew, createdAt: now, updatedAt: now);
     return base.copyWith(
       feedIds: _feedIds.toList(),
       aliases: _aliases,
@@ -1688,6 +1738,8 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
 
   Future<void> _saveNow() async {
     final d = _draft;
+    final a = _airedNow;
+    final aired = _airedOn(a) ? a.entries : const <MoFeedEntry>[];
     MoSubscription result;
     if (_siteNew) {
       result = await widget.site!.create(d, auto: _auto);
@@ -1714,8 +1766,12 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
         totalCap: _capValue ?? MoAutoDownloader.instance.settings.defaultTotalCap,
         strictVersions: d.strictVersions,
       );
+      if (_auto) {
+        await _s.setAuto(result, true);
+        result = _s.byId(result.id) ?? result;
+      }
     }
-    if (mounted) Navigator.of(context).pop(result);
+    if (mounted) Navigator.of(context).pop<MoSubscribeResult>((sub: result, aired: aired));
   }
 
   Future<void> _unsubscribe() async {
@@ -1846,47 +1902,30 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
     );
   }
 
-  /// 从找番订阅时的「自动下载」小卡片（默认关；打开但总开关关着时写黄点，不替用户动总开关）。
-  Widget _autoCard(BuildContext context) {
-    final c = context.mo;
+  /// 新订阅时最下面的两个勾选：下载已出的、自动下载之后的。总开关暂停着时写一句，不替用户动总开关。
+  Widget _pickCard(BuildContext context, MoAired aired, bool airedOn) {
     final st = MoAutoDownloader.instance.settings;
-    return Container(
-      key: const ValueKey('mo-sub-auto-card'),
-      margin: const EdgeInsets.only(top: MoSpace.s6),
-      padding: const EdgeInsets.symmetric(horizontal: MoSpace.s5, vertical: MoSpace.s4),
-      decoration: BoxDecoration(border: Border.all(color: c.borderSubtle), borderRadius: BorderRadius.circular(MoRadius.md)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(MoSubText.autoTitle, style: MoText.bodySm.copyWith(color: c.textPrimary)),
-              const SizedBox(height: MoSpace.s1),
-              Text(
-                _auto ? MoSubText.autoOnNote(st.interval.inMinutes, st.perRule, st.defaultTotalCap) : MoSubText.autoOffNote,
-                key: const ValueKey('mo-sub-auto-note'),
-                style: MoText.num(MoText.caption).copyWith(color: c.textTertiary),
-              ),
-            ]),
+    return Padding(
+      key: const ValueKey('mo-sub-picks'),
+      padding: const EdgeInsets.only(top: MoSpace.s6),
+      child: MoPickCard(children: [
+        if (!aired.isEmpty)
+          MoAiredTile(
+            key: const ValueKey('mo-sub-aired'),
+            aired: aired,
+            value: airedOn,
+            usable: _usable,
+            pickNote: MoAiredText.pickLater,
+            onChanged: (v) => setState(() => _airedChoice = v),
           ),
-          const SizedBox(width: MoSpace.s5),
-          MoSwitch(
-            key: const ValueKey('mo-sub-auto'),
-            value: _auto,
-            semanticLabel: MoSubText.autoTitle,
-            onChanged: (v) => setState(() => _auto = v),
-          ),
-        ]),
-        if (_auto && !st.enabled) ...[
-          const SizedBox(height: MoSpace.s3),
-          Row(children: [
-            Container(width: 8, height: 8, decoration: BoxDecoration(color: c.statusWarning, shape: BoxShape.circle)),
-            const SizedBox(width: MoSpace.s3),
-            Flexible(
-              child: Text(MoSubText.autoGlobalOff,
-                  key: const ValueKey('mo-sub-auto-global-off'), style: MoText.caption.copyWith(color: c.textSecondary)),
-            ),
-          ]),
-        ],
+        MoPickTile(
+          key: const ValueKey('mo-sub-auto'),
+          value: _auto,
+          title: MoAiredText.autoTitle,
+          note: MoSubText.autoNote(st.interval.inMinutes, st.perRule, _capValue ?? st.defaultTotalCap),
+          onChanged: (v) => setState(() => _auto = v),
+          extras: [if (_auto && !st.enabled) const MoAutoPausedNote(MoSubText.autoGlobalOff, key: ValueKey('mo-sub-auto-global-off'))],
+        ),
       ]),
     );
   }
@@ -1957,7 +1996,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
             : _workEntries;
     // 下拉里的写法：从找番订阅时用这个组的发布；编辑从找番建的订阅时用它的订阅源里的条目。
     final releases = _siteNew
-        ? widget.site!.releases
+        ? [for (final e in _siteEntries) e.release]
         : _siteRule
             ? [for (final e in _s.entriesForRule(widget.existing!.rule)) e.entry.release]
             : [for (final e in entries) e.entry.release];
@@ -1979,7 +2018,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
     final packs = byCount<MoSubPack>(sigs.map((v) => v.pack), _pack);
     final feedsWithWork = {..._feedsWithWork, ..._feedIds};
     final titles = moFeedTitles([for (final v in _s.feeds.feeds) v.feed]);
-    String? note = _siteNew ? null : MoSubText.noAutoNote;
+    String? note;
     if (_siteNew && widget.site!.otherSubs > 0) note = MoSubText.otherSubsNote(widget.site!.otherSubs);
     if (_editing && _ctx != null) {
       final checks = _s.check(_draft, _ctx!);
@@ -1987,6 +2026,8 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
       note = MoSubText.editNote(sum.matched.length, sum.notYet);
     }
     final t = _target;
+    final aired = _airedNow;
+    final airedOn = _airedOn(aired);
     _checkScrolls();
     return MoDialogFrame(
       width: MoSize.layout.dialogWidthMd,
@@ -2109,7 +2150,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
                   child: Text(
                     t.state == 'inScope'
                         ? MoSubText.willImport(
-                            '${t.source!.label.isNotEmpty ? t.source!.label : t.source!.id}${t.relPath.isEmpty ? '' : ' · ${t.relPath}'}')
+                            '${MoSourceName.of(t.source!)}${t.relPath.isEmpty ? '' : ' · ${t.relPath}'}')
                         : t.state == 'notInScope'
                             ? MoSubText.notInScope
                             : MoSubText.unmapped,
@@ -2130,7 +2171,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
               const SizedBox(height: MoSpace.s2),
               Text(MoSubText.otherDisk, key: const ValueKey('mo-sub-other-disk'), style: MoText.caption.copyWith(color: c.textTertiary)),
             ],
-            if (_siteNew) _autoCard(context),
+            if (!_editing) _pickCard(context, aired, airedOn),
             const SizedBox(height: MoSpace.s5),
             // 从找番订阅时「更多条件」是左下角的幽灵键。
             if (!_siteNew)
@@ -2238,7 +2279,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
         MoButton(label: MoSubText.cancel, kind: MoButtonKind.ghost, onTap: () => Navigator.of(context).pop()),
         MoButton(
           key: const ValueKey('mo-sub-save'),
-          label: _editing ? MoSubText.save : MoSubText.ok,
+          label: _editing ? MoSubText.save : airedOn ? MoAiredText.subscribe(aired.count) : MoSubText.ok,
           kind: MoButtonKind.primary,
           onTap: _saving || (!_siteRule && _feedIds.isEmpty) ? null : () => unawaited(_save()),
         ),

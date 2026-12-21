@@ -209,7 +209,12 @@ void moQbitNoxDefaults(MoQbitIni ini) {
   ini
     ..set('BitTorrent', r'Session\SaveResumeDataInterval', '5')
     ..set('Preferences', r'Connection\ResolvePeerCountries', 'false');
+  moQbitEnglishLog(ini);
 }
+
+/// 日志固定写英文：摩多要从里面认「端口有没有打开」（`MoPortLog`），而译文会随系统语言变。
+/// 自带的这一份没有界面，用户看不到这里的语言。
+void moQbitEnglishLog(MoQbitIni ini) => ini.set('Preferences', r'General\Locale', 'en');
 
 /// 浏览器打开 WebUI 的端口时只看到一页空白：用 qBittorrent 自带的「替代网页界面」，指到摩多带的
 /// 空白页目录（目录里只有 `public/index.html`）。WebAPI 不受影响。目录里不能没有 index.html：
@@ -238,17 +243,20 @@ void moQbitLoopbackOnly(MoQbitIni ini) {
 ///   启动时按老用户默认写进去的）。调用方保证只做一次，之后用户自己打开不再覆盖。
 /// - [keys]：没有文件关联那个键时补上；WebUI 的键只有一处有时，抄到另一处（两处都有时不动）。
 /// - [noxDefaults]：[moQbitNoxDefaults]（只做一次）。
-/// - [blankUiDir]、[loopbackOnly]：每次启动前都写（见 [moQbitBlankWebUi]、[moQbitLoopbackOnly]）。
+/// - [englishLog]、[blankUiDir]、[loopbackOnly]：每次启动前都写（见 [moQbitEnglishLog]、[moQbitBlankWebUi]、
+///   [moQbitLoopbackOnly]）。
 String moQbitPatchDedicatedIni(
   String text, {
   bool queueingOff = true,
   bool keys = true,
   bool noxDefaults = false,
+  bool englishLog = false,
   String? blankUiDir,
   bool loopbackOnly = false,
 }) {
   final ini = MoQbitIni.parse(text);
   if (noxDefaults) moQbitNoxDefaults(ini);
+  if (englishLog) moQbitEnglishLog(ini);
   if (blankUiDir != null) moQbitBlankWebUi(ini, blankUiDir);
   if (loopbackOnly) moQbitLoopbackOnly(ini);
   if (queueingOff) ini.set('BitTorrent', r'Session\QueueingSystemEnabled', 'false');

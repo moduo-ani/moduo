@@ -92,6 +92,7 @@ void main() {
       expect(MoProfile.suffixed('Moduo'), 'Moduo');
       expect(MoProfile.defaultWebServerPort, 1280);
       expect(MoProfile.lanDiscoveryEnabled, isTrue);
+      expect(MoProfile.remoteAccessLoopbackOnly, isFalse);
     });
 
     test('数据目录仍是 Documents/moduo，应用数据目录不变', () async {
@@ -145,6 +146,7 @@ void main() {
       expect(MoProfile.windowTitle('摩多'), '摩多 [test]');
       expect(MoProfile.defaultWebServerPort, 1290);
       expect(MoProfile.lanDiscoveryEnabled, isFalse);
+      expect(MoProfile.remoteAccessLoopbackOnly, isTrue);
     });
 
     test('不同配置的锁文件名互不相同', () {

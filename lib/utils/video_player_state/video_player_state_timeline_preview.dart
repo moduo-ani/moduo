@@ -479,7 +479,7 @@ extension VideoPlayerStateTimelinePreview on VideoPlayerState {
       return true;
     }
 
-    if (MediaSourceUtils.isSmbPath(path)) {
+    if (MediaSourceUtils.isSmbPath(path) || MoPeerPaths.isPeerPath(path)) {
       return true;
     }
 

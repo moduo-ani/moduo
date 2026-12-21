@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 import 'package:nipaplay/moduo/discover/mikan/mo_mikan_client.dart';
 import 'package:nipaplay/moduo/discover/mikan/mo_mikan_parser.dart';
+import 'package:nipaplay/moduo/discover/mo_discover.dart';
+import 'package:nipaplay/moduo/discover/mo_discover_page.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions.dart';
 import 'package:nipaplay/moduo/discover/sites/mo_release_site.dart';
 import 'package:nipaplay/moduo/discover/sites/mo_site_versions.dart';
@@ -22,6 +24,7 @@ import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 import 'package:nipaplay/settings/unified_settings_entries.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/widgets/in_view_dialog.dart';
+import 'package:nipaplay/moduo/subscribe/mo_aired.dart';
 
 /// 文案。
 abstract final class MoVersionText {
@@ -113,6 +116,7 @@ abstract final class MoVersionText {
   static const noneTitle = '没有找到这部番的版本';
   static String noneBody(String names) => '$names 上都没有找到。可在蜜柑计划里手动找，或粘贴字幕组的 RSS 地址';
   static const allOff = '没有打开的版本来源';
+  static const discoverOff = '找番已关闭，查不到片源';
   static const miscTitle = '其他发布';
   static const miscNote = '标题里没有集数，比如 BD、Vol 包和跨季全集，只能手动下载';
   static String miscAll(int n) => '显示全部 $n 条';
@@ -248,7 +252,18 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     _dl.addListener(_dlChanged);
     _v.subs.addListener(_subsChanged);
     _v.feeds.addListener(_subsChanged);
+    _discoverSettings.addListener(_discoverChanged);
     unawaited(_load());
+  }
+
+  final MoDiscoverSettings _discoverSettings = MoDiscoverSettings.instance;
+
+  /// 找番的开关关着（不是网络问题）：只出一块「开启」。
+  bool get _discoverOff =>
+      _r?.state == MoVersionsState.disabled || _sites.values.any((v) => v.state == MoSiteVersionsState.disabled);
+
+  void _discoverChanged() {
+    if (mounted && _discoverOff && _discoverSettings.enabled) unawaited(_load());
   }
 
   void _subsChanged() {
@@ -273,6 +288,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     _dl.removeListener(_dlChanged);
     _v.subs.removeListener(_subsChanged);
     _v.feeds.removeListener(_subsChanged);
+    _discoverSettings.removeListener(_discoverChanged);
     super.dispose();
   }
 
@@ -425,21 +441,30 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     final site = siteKind == null ? null : _sites[siteKind];
     if (g.siteOnly ? site == null : mikanId == null) return;
     final s = widget.subject;
-    final full = _groupView(g);
-    final sub = await showInViewDialog<MoSubscription>(
+    final entries = await _v.feedEntriesOf(_groupView(g));
+    if (!mounted) return;
+    final r = await showInViewDialog<MoSubscribeResult>(
       context: context,
       barrierColor: context.mo.scrimModal,
       builder: (_) => MoSubscribeDialog(
         subs: _v.subs,
         downloads: _dl,
         site: MoSiteSubscribe(
+          subjectId: s.id,
           title: s.displayName,
           poster: widget.poster,
           groupName: g.name,
           sourceLine: site != null
               ? MoVersionText.siteSourceLine(MoVersionText.siteLabel(site.site.id), site.keyword!, _upTo(row))
               : MoVersionText.sourceLine(_upTo(row)),
-          releases: [for (final r in full.rows) for (final e in r.episodes) e.release],
+          entries: entries,
+          // 蜜柑的页上只列最近的几条，更早的另取（同展开那一行）。
+          loadAll: _groupView(g).hasMore && !g.siteOnly
+              ? () async {
+                  await _fetchFull(g);
+                  return _v.feedEntriesOf(_groupView(g));
+                }
+              : null,
           resolution: row.resolution,
           sig: row.sig,
           otherSubs: _v.subscriptionsOf(s.id).length,
@@ -448,10 +473,13 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
         ),
       ),
     );
-    if (sub == null || !mounted) return;
+    if (r == null || !mounted) return;
     setState(() {});
     BlurSnackBar.show(context, MoVersionText.subscribedToast(s.displayName, g.name),
-        actionText: MoVersionText.view, onAction: () => widget.onOpenSubscription?.call(sub.id));
+        actionText: MoVersionText.view, onAction: () => widget.onOpenSubscription?.call(r.sub.id));
+    await moDownloadAired(context, _v.subs, r.sub, r.aired,
+        done: (n) => MoAiredText.subscribedToast(s.displayName, n), onTasks: () => widget.onOpenDownloads?.call());
+    if (mounted) setState(() {});
   }
 
   // ------------------------------------------------------------------ 找某一集
@@ -617,16 +645,16 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
 
   @override
   Widget build(BuildContext context) {
-    final r = _r;
-    if (r?.state == MoVersionsState.disabled) return const SizedBox.shrink();
     return Column(
       key: const ValueKey('mo-ver'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (widget.episode != null) _findBar(context),
-        _head(context),
-        ..._body(context),
-      ],
+      children: _discoverOff
+          ? [_headRow(context, const []), _offBlock(context)]
+          : [
+              if (widget.episode != null) _findBar(context),
+              _head(context),
+              ..._body(context),
+            ],
     );
   }
 
@@ -893,7 +921,6 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
 
   List<Widget> _body(BuildContext context) {
     final r = _r;
-    if (r?.state == MoVersionsState.disabled) return const [];
     if (_mikanOnly) {
       if (r == null || (_loading && r.state != MoVersionsState.ok)) return [_skeleton(context)];
       return _mikanEmpty(context, r);
@@ -921,7 +948,6 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
 
   /// 一个版本都没有时的那一块（说明「一个版本都没有时」）。
   Widget _emptyBlock(BuildContext context) {
-    final c = context.mo;
     final active = _activeSources;
     final down = [for (final s in active) if (_stOf(s) == _SiteSt.down) s];
     final none = [for (final s in active) if (_stOf(s) == _SiteSt.none) s];
@@ -955,6 +981,36 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
         MoButton(key: const ValueKey('mo-ver-paste'), label: MoVersionText.pasteRss, kind: MoButtonKind.ghost, onTap: _pasteRss),
       ];
     }
+    return _emptyBox(context, icon: icon, title: title, body: body, actions: actions);
+  }
+
+  /// 找番的开关关着时代替版本表的那一行。点「开启」就在原地开始查。
+  Widget _offBlock(BuildContext context) {
+    final c = context.mo;
+    return Container(
+      key: const ValueKey('mo-ver-discover-off'),
+      padding: const EdgeInsets.symmetric(horizontal: MoSpace.s6, vertical: MoSpace.s4),
+      decoration: BoxDecoration(
+        color: c.surfaceRaised,
+        border: Border.all(color: c.borderSubtle),
+        borderRadius: BorderRadius.circular(MoRadius.md),
+      ),
+      child: Row(children: [
+        Expanded(child: Text(MoVersionText.discoverOff, style: MoText.bodySm.copyWith(color: c.textPrimary))),
+        const SizedBox(width: MoSpace.s5),
+        MoButton(
+          key: const ValueKey('mo-ver-discover-on'),
+          label: MoDiscoverText.offEnable,
+          small: true,
+          onTap: () => unawaited(_discoverSettings.setEnabled(true)),
+        ),
+      ]),
+    );
+  }
+
+  Widget _emptyBox(BuildContext context,
+      {required IconData icon, required String title, required String body, required List<Widget> actions}) {
+    final c = context.mo;
     return Container(
       key: const ValueKey('mo-ver-empty'),
       margin: const EdgeInsets.only(top: MoSpace.s5),

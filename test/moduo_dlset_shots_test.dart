@@ -14,6 +14,7 @@ import 'package:nipaplay/moduo/download/mo_downloads_settings.dart';
 import 'package:nipaplay/moduo/download/mo_local_apps.dart';
 import 'package:nipaplay/moduo/download/mo_managed_qbit.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_client.dart';
+import 'package:nipaplay/moduo/download/mo_qbit_inbound.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_prefs.dart';
 import 'package:nipaplay/moduo/library/mo_library_source.dart';
@@ -112,6 +113,12 @@ class _Downloads extends MoDownloads {
       : super(settings: MoDownloadsSettings(secrets: MoSecretStore.memory()), managed: managed);
   MoDownloadsConnection conn;
   bool missing;
+
+  /// 连入状态：外网连不进来，路由器没有回应。
+  static const _blocked = MoInbound(MoInboundState.blocked, reason: MoInboundReason.routerSilent);
+  @override
+  MoInbound inboundWith({bool? portForwarding}) =>
+      conn == MoDownloadsConnection.connected ? _blocked : const MoInbound(MoInboundState.notRunning);
   @override
   MoDownloadsConnection get connection => conn;
   @override

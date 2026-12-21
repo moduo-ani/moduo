@@ -252,6 +252,15 @@ void main() {
       expect(await store.feeds(), hasLength(1));
     });
 
+    test('正在拉时又要拉：等正在拉的那一次，不另发请求', () async {
+      final f = await feeds.add(fake.url('/rss').toString());
+      final again = MoFeeds(secrets: secrets, store: () async => store, clock: () => now);
+      await again.load();
+      final before = fake.requests.length;
+      await Future.wait([again.refresh(f.id), again.refresh(f.id).then((_) => expect(again.view(f.id)!.items, isNotNull))]);
+      expect(fake.requests.length, before + 1);
+    });
+
     test('刷新：没变时走 304 保留条目；出错时留着上次的条目，记下原因和次数；成功后清零', () async {
       final f = await feeds.add(fake.url('/rss').toString());
       now = now.add(const Duration(minutes: 5));

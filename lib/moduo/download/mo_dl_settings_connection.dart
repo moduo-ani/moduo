@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:nipaplay/app/app_page_ids.dart';
+import 'package:nipaplay/moduo/download/mo_conn_text.dart';
 import 'package:nipaplay/moduo/download/mo_dl_settings_common.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
+import 'package:nipaplay/moduo/download/mo_qbit_diagnosis.dart';
+import 'package:nipaplay/moduo/download/mo_qbit_inbound.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_managed_section.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_prefs.dart';
 import 'package:nipaplay/moduo/download/mo_tracker_settings_section.dart';
@@ -16,70 +19,7 @@ import 'package:nipaplay/moduo/shell/mo_primitives.dart';
 import 'package:nipaplay/moduo/theme/mo_theme.dart';
 import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 
-/// 文案。
-abstract final class MoConnText {
-  static const title = '连接';
-  static const diagnosis = '连接诊断';
-  static const gPort = '端口';
-  static const listenPort = '监听端口';
-  static const listenPortDesc = '别人通过这个端口连到你';
-  static const random = '随机';
-  static const upnp = '自动在路由器上打开端口';
-  static const upnpDesc = 'UPnP 和 NAT-PMP，路由器支持时生效';
-  static const gConn = '连接数';
-  static const maxConn = '连接数上限';
-  static const total = '全部任务合计';
-  static const maxConnPer = '每个任务的连接数上限';
-  static const maxUp = '同时上传的人数上限';
-  static const maxUpPer = '每个任务同时上传的人数上限';
-  static const unitConn = '个';
-  static const unitPeople = '人';
-  static const connNote = '留空为不限';
-  static const gFind = '找到其他下载者';
-  static const dht = 'DHT';
-  static const dhtDesc = '没有 Tracker 也能找到人，私有种子不使用';
-  static const pex = '用户交换（PeX）';
-  static const pexDesc = '向已经连上的人打听更多人，私有种子不使用';
-  static const lsd = '本地发现';
-  static const lsdDesc = '在局域网里找同一个种子的人';
-  static const gProto = '协议和隐私';
-  static const protocol = '连接协议';
-  static const protocolDesc = '其中一种被运营商限速时，可以只用另一种';
-  static const protocolOptions = ['TCP 和 μTP', '只用 TCP', '只用 μTP'];
-  static const encryption = '加密';
-  static const encryptionDesc = '只连加密的会少连上一些人';
-  static const encryptionOptions = ['优先加密', '只连加密的', '不加密'];
-  static const anonymous = '匿名模式';
-  static const anonymousDesc = '不报出客户端的名称和版本，有的 Tracker 会因此拒绝';
-  static const gIface = '网卡';
-  static const iface = '使用的网卡';
-  static const ifaceDesc = '只走选中的网卡，比如只走 VPN';
-  static const ifaceAll = '所有网卡';
-  static const ifaceNotRunning = '下载器启动后才能选';
-  static const ifaceGone = '这块网卡现在不在，下载和做种都连不上';
-  static const address = '地址';
-  static const addressAll = '所有地址';
-  static const gProxy = '代理';
-  static const proxyNone = '不用代理';
-  static const proxyNoneDesc = '直接连接';
-  static const proxyModuo = '和摩多用同一个';
-  static String proxyModuoIs(String hp) => '设置 → 在线服务里的代理：$hp';
-  static const proxyModuoNone = '摩多现在没有用代理';
-  static const proxyModuoPac = '读不了系统的自动配置脚本，现在没有走代理';
-  static const proxyCustom = '单独填写';
-  static const proxyCustomDesc = 'HTTP、SOCKS5 或 SOCKS4';
-  static const kind = '类型';
-  static const host = '主机';
-  static const port = '端口';
-  static const user = '用户名（可选）';
-  static const password = '密码（可选）';
-  static const passwordKept = '已保存，不改就留空';
-  static const incomplete = '还没填完，现在没有走代理';
-  static const httpUdp = 'HTTP 代理带不了 UDP 的 Tracker，能用 SOCKS5 时选 SOCKS5';
-  static const peers = '和其他下载者的连接也走代理';
-  static const peersDesc = '关着时只有 Tracker 走代理。打开后通常更慢，别人也连不上你';
-  static const proxyNote = '摩多不提供代理。走代理后，Tracker 记下的是代理的地址，别人可能连不上你';
-}
+export 'package:nipaplay/moduo/download/mo_conn_text.dart';
 
 /// 设置 → 连接。从连接诊断的「连接设置」来时滚到对应的组（[MoDlSettingsAnchor]）。
 class MoConnectionSettingsPage extends StatefulWidget {
@@ -125,6 +65,8 @@ class _MoConnectionSettingsPageState extends State<MoConnectionSettingsPage> wit
   void initState() {
     super.initState();
     downloads.addListener(_changed);
+    // 开着这一页时也同步下载器的状态、读它的日志（连入状态）。
+    downloads.setWatchingInbound(true);
     qbitPrefs.addListener(_changed);
     _net.addListener(_changed);
     if (!qbitPrefs.loaded) {
@@ -139,6 +81,7 @@ class _MoConnectionSettingsPageState extends State<MoConnectionSettingsPage> wit
   @override
   void dispose() {
     downloads.removeListener(_changed);
+    downloads.setWatchingInbound(false);
     qbitPrefs.removeListener(_changed);
     _net.removeListener(_changed);
     for (final c in [_host, _proxyPort, _user, _pass]) {
@@ -250,6 +193,7 @@ class _MoConnectionSettingsPageState extends State<MoConnectionSettingsPage> wit
   @override
   Widget build(BuildContext context) {
     final p = qbitPrefs;
+    final inbound = downloads.inboundWith(portForwarding: p.flag('upnp'));
     return MoSetBody(
       title: MoConnText.title,
       action: MoButton(
@@ -289,7 +233,9 @@ class _MoConnectionSettingsPageState extends State<MoConnectionSettingsPage> wit
             },
           ),
           _switchRow('upnp', MoConnText.upnp, MoConnText.upnpDesc),
+          MoInboundRow(inbound: inbound),
         ]),
+        if (inbound.state == MoInboundState.blocked) const MoCardNote(MoConnText.inboundNote),
         const MoSetGroup(MoConnText.gConn),
         MoSetCard(children: [
           _countRow('max_connec', MoConnText.maxConn, MoConnText.unitConn, description: MoConnText.total),
@@ -582,5 +528,39 @@ abstract final class MoDlDiagnosisRequest {
     final p = pending;
     pending = false;
     return p;
+  }
+}
+
+/// 「连入状态」那一行：左边说明或原因，右边圆点加状态。只显示，不能点。
+class MoInboundRow extends StatelessWidget {
+  const MoInboundRow({super.key, required this.inbound});
+  final MoInbound inbound;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.mo;
+    final off = inbound.state == MoInboundState.notRunning || inbound.state == MoInboundState.unknown;
+    final color = switch (inbound.dot) {
+      MoDiagDot.ok => c.statusSuccess,
+      MoDiagDot.warning => c.statusWarning,
+      MoDiagDot.neutral => c.textTertiary,
+    };
+    final row = MoSetRow(
+      key: const ValueKey('mo-dlset-inbound'),
+      title: MoConnText.inbound,
+      description: MoConnText.inboundDetail(inbound),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          key: const ValueKey('mo-dlset-inbound-dot'),
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: MoSpace.s4),
+        Text(MoConnText.inboundTitle(inbound), style: MoText.bodySm.copyWith(color: off ? c.textTertiary : c.textPrimary)),
+      ]),
+    );
+    final raw = inbound.routerMessage;
+    return raw == null || raw.isEmpty ? row : Tooltip(message: raw, child: row);
   }
 }

@@ -6,6 +6,7 @@ import 'package:nipaplay/moduo/bangumi/mo_bangumi_repository.dart';
 import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/library/mo_library_store.dart';
 import 'package:nipaplay/moduo/library/mo_recognizer.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Bangumi 缓存存在 `moduo_library.db` 的 `bgm_cache` 表里。
@@ -190,7 +191,8 @@ extension MoLibraryRecognitionStore on MoLibraryStore {
   /// 只有一部的照旧一组。整个文件夹人工指定过（含「不是番剧」）的不拆。拆的时候连找不到了的文件一起算，免得文件暂时
   /// 不见、又回来时组的键变来变去。
   Future<List<({MoSourceRef source, MoRecGroup group})>> recognitionGroups({bool includeMissing = false}) async {
-    final rows = await database.query('files', columns: ['source_kind', 'source_id', 'rel_path', 'dir_path', 'parsed', 'missing_since']);
+    final rows = await database.query('files',
+        columns: ['source_kind', 'source_id', 'rel_path', 'dir_path', 'parsed', 'missing_since'], where: moOwnedHereSql);
     final groups = <String, ({MoSourceRef source, String dir, List<MoRecFile> files})>{};
     final present = <String>{};
     for (final r in rows) {
@@ -278,7 +280,7 @@ extension MoLibraryRecognitionStore on MoLibraryStore {
   Future<List<({MoSourceRef source, int subjectId, MoRecFile file})>> filesWithoutEpisode() async {
     final rows = await database.query('files',
         columns: ['source_kind', 'source_id', 'rel_path', 'parsed', 'subject_id'],
-        where: 'subject_id IS NOT NULL AND episode_id IS NULL');
+        where: 'subject_id IS NOT NULL AND episode_id IS NULL AND $moOwnedHereSql');
     final out = <({MoSourceRef source, int subjectId, MoRecFile file})>[];
     for (final r in rows) {
       final kind = MoSourceKind.tryParse(r['source_kind']! as String);
@@ -664,6 +666,8 @@ extension MoLibraryRecognitionStore on MoLibraryStore {
     String? sourceId;
     String locator;
     final lower = path.toLowerCase();
+    // 另一台摩多上的文件在那台上认、在那台上指定。
+    if (MoPeerPaths.isPeerPath(path)) return null;
     if (lower.startsWith('webdav://') || lower.startsWith('smb://')) {
       kind = lower.startsWith('webdav://') ? MoSourceKind.webdav : MoSourceKind.smb;
       final rest = path.substring(path.indexOf('://') + 3);
@@ -879,9 +883,9 @@ extension MoLibraryRecognitionStore on MoLibraryStore {
   }
 
   /// 媒体库里认成这个条目的文件，文件名里的集号（文件里的数）。订阅试运行判断
-  /// 「库里已有这一集」用，不联网。
+  /// 「库里已有这一集」用，不联网。另一台摩多上的不算：订阅要下到这台电脑上。
   Future<Set<double>> fileEpisodesOfSubject(int subjectId) async {
-    final rows = await database.query('files', columns: ['parsed'], where: 'subject_id = ? AND $moPresentSql', whereArgs: [subjectId]);
+    final rows = await database.query('files', columns: ['parsed'], where: 'subject_id = ? AND $moPresentSql AND $moOwnedHereSql', whereArgs: [subjectId]);
     final out = <double>{};
     for (final r in rows) {
       try {
@@ -902,10 +906,10 @@ extension MoLibraryRecognitionStore on MoLibraryStore {
   }
 
   /// 媒体库里认成这个条目的文件对上的 Bangumi 章节 id（识别时对集写的 `episode_id`）。订阅判断
-  /// 「库里已有这一集」比章节用，不联网。
+  /// 「库里已有这一集」比章节用，不联网。另一台摩多上的不算。
   Future<Set<int>> fileEpisodeIdsOfSubject(int subjectId) async {
     final rows = await database.query('files',
-        columns: ['episode_id'], where: 'subject_id = ? AND episode_id IS NOT NULL AND $moPresentSql', whereArgs: [subjectId]);
+        columns: ['episode_id'], where: 'subject_id = ? AND episode_id IS NOT NULL AND $moPresentSql AND $moOwnedHereSql', whereArgs: [subjectId]);
     return {for (final r in rows) r['episode_id']! as int};
   }
 

@@ -303,8 +303,10 @@ extension VideoPlayerStateDanmaku on VideoPlayerState {
       if (!canContinue() || _countLocalDanmakuComments(jsonData) <= 0) {
         return false;
       }
-      final name = _dedupeLocalTrackName(Uri.decodeComponent(
-          p.basenameWithoutExtension(sourcePath.split('/').last)));
+      // WebDAV 的路径带百分号编码；另一台摩多的就是原来的文件名。
+      final base = p.basenameWithoutExtension(sourcePath.split('/').last);
+      final name = _dedupeLocalTrackName(
+          MoPeerPaths.isPeerPath(sourcePath) ? base : Uri.decodeComponent(base));
       await loadDanmakuFromLocal(
         jsonData,
         trackName: name,

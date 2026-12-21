@@ -18,6 +18,8 @@ import 'package:nipaplay/services/smb_service.dart';
 import 'package:nipaplay/services/webdav_service.dart';
 import 'package:nipaplay/utils/webdav_file_sorter.dart';
 import 'package:nipaplay/utils/media_source_utils.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
+import 'package:nipaplay/moduo/home/mo_home_library_index.dart';
 /// 剧集导航结果
 class EpisodeNavigationResult {
 
@@ -902,6 +904,10 @@ class EpisodeNavigationService {
       if (MediaSourceUtils.isWebDavPath(currentFilePath)) {
         return await _getAdjacentEpisodeFromWebDav(currentFilePath, -1);
       }
+      // 摩多：另一台摩多上的文件，查它给的清单。
+      if (MoPeerPaths.isPeerPath(currentFilePath)) {
+        return await _getAdjacentEpisodeFromPeer(currentFilePath, -1);
+      }
 
       // SMB 代理流媒体：按目录文件名排序导航
       if (_isSmbProxyStreamUrl(currentFilePath)) {
@@ -967,6 +973,10 @@ class EpisodeNavigationService {
     try {
       if (MediaSourceUtils.isWebDavPath(currentFilePath)) {
         return await _getAdjacentEpisodeFromWebDav(currentFilePath, 1);
+      }
+      // 摩多：另一台摩多上的文件，查它给的清单。
+      if (MoPeerPaths.isPeerPath(currentFilePath)) {
+        return await _getAdjacentEpisodeFromPeer(currentFilePath, 1);
       }
 
       // SMB 代理流媒体：按目录文件名排序导航
@@ -1044,8 +1054,7 @@ class EpisodeNavigationService {
     try {
       // 如果是URL（流媒体），直接返回true
       if (_isStreamingUrl(filePath) ||
-          MediaSourceUtils.isNewWebDavPath(filePath) ||
-          MediaSourceUtils.isNewSmbPath(filePath)) {
+          MediaSourceUtils.isStableRemotePath(filePath)) {
         return true;
       }
 
@@ -1234,6 +1243,29 @@ class EpisodeNavigationService {
       debugPrint('[SMB导航] 获取上一话时出错：$e');
       return EpisodeNavigationResult.failure('SMB导航出错：$e');
     }
+  }
+
+  Future<EpisodeNavigationResult> _getAdjacentEpisodeFromPeer(
+    String currentFilePath,
+    int offset,
+  ) async {
+    final files = moSortFolderEpisodes(
+        await MoHomeLibraryIndex.siblingsOf(currentFilePath), (f) => f);
+    final currentIndex = files.indexWhere(
+        (f) => f.toLowerCase() == currentFilePath.toLowerCase());
+    if (currentIndex == -1) {
+      return EpisodeNavigationResult.failure('在目录中找不到当前文件');
+    }
+    final adjacent = offset > 0
+        ? moNextEpisodeIndex(files, currentIndex, path.posix.basename)
+        : moPreviousEpisodeIndex(files, currentIndex, path.posix.basename);
+    if (adjacent == null) {
+      return EpisodeNavigationResult.failure('没有找到可播放的视频文件');
+    }
+    return EpisodeNavigationResult.success(
+      filePath: files[adjacent],
+      message: '从文件列表找到视频：${path.posix.basename(files[adjacent])}',
+    );
   }
 
   Future<EpisodeNavigationResult> _getAdjacentEpisodeFromWebDav(

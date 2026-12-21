@@ -375,7 +375,7 @@ void main() {
 
     testWidgets('联网开关没开：继续观看下面一张「浏览番剧需要连接 Bangumi」加「开启」，页头没有搜索框，不弹对话框', (tester) async {
       await _size(tester, const Size(1220, 800));
-      SharedPreferences.setMockInitialValues({MoRecognitionSettings.enabledKey: false});
+      SharedPreferences.setMockInitialValues({MoDiscoverSettings.enabledKey: false, MoDiscoverSettings.defaultOnKey: true});
       final settings = MoDiscoverSettings();
       await settings.load();
       await tester.pumpWidget(_view(_sampleData(), offCard: MoHomeOffCard(settings: settings)));
@@ -393,7 +393,7 @@ void main() {
 
     testWidgets('全新安装：「还没有番剧」（只有「添加来源」，不写打开文件）在上，联网开关那张卡片在下、键是次级的', (tester) async {
       await _size(tester, const Size(1440, 900));
-      SharedPreferences.setMockInitialValues({MoRecognitionSettings.enabledKey: false});
+      SharedPreferences.setMockInitialValues({MoDiscoverSettings.enabledKey: false, MoDiscoverSettings.defaultOnKey: true});
       final settings = MoDiscoverSettings();
       await settings.load();
       final calls = _Calls();

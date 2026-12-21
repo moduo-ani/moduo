@@ -20,6 +20,7 @@ import 'package:nipaplay/moduo/subscribe/mo_feeds.dart';
 import 'package:nipaplay/moduo/subscribe/mo_release_version.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
+import 'package:nipaplay/moduo/subscribe/mo_feed_parser.dart';
 
 /// 版本表里的一集（同一版本里修正版号最高的那条）。
 class MoVersionEpisode {
@@ -294,6 +295,7 @@ class MoDiscoverVersions {
     final c = _client;
     if (c != null) return c;
     await MoMikanSettings.load();
+    await _ensureDiscoverLoaded();
     final store = await MoLibraryStore.instance();
     final rec = MoLibraryRecognition.instance.repositoryFor(store);
     final repo = await rec;
@@ -302,6 +304,11 @@ class MoDiscoverVersions {
       enabled: () => MoDiscoverSettings.instance.enabled,
       userAgent: repo.client.userAgent,
     );
+  }
+
+  /// 找番的开关没读过时算关着：订阅源在启动时就会用到客户端，先读一次。
+  static Future<void> _ensureDiscoverLoaded() async {
+    if (!MoDiscoverSettings.instance.loaded) await MoDiscoverSettings.instance.load();
   }
 
   Future<MoMikanMatcher> _matcherOf() async {
@@ -330,11 +337,29 @@ class MoDiscoverVersions {
     int? id;
     try {
       final m = await _matcherOf();
-      final pinned = await m.manualFor(subject.id);
-      manual = pinned != null;
-      id = pinned ?? await m.mikanIdFor(subject.id, nameCn: subject.nameCn, name: subject.name);
-      if (id == null) return const MoVersionsResult(MoVersionsState.notOnMikan);
-      final r = await (await _clientOf()).bangumi(id, refresh: refresh);
+      final c = await _clientOf();
+      var match = await m.match(subject.id, nameCn: subject.nameCn, name: subject.name);
+      manual = match.from == MoMikanFrom.manual;
+      ({MoMikanBangumi value, DateTime fetchedAt, Object? error})? page;
+      if (match.from == MoMikanFrom.table) {
+        // 对照表会指错：取到页以后和页里的 bgm.tv 链接比一次，不对、或者蜜柑上没有这一页，就改用搜索。
+        final tableId = match.id!;
+        var onPage = '404';
+        try {
+          final p = await c.bangumi(tableId, refresh: refresh);
+          if (await m.isPageOf(subject.id, tableId, p.value, date: subject.date)) page = p;
+          onPage = '${p.value.bgmId}';
+        } on MoMikanNotFound {
+          // 下面按对不上处理。
+        }
+        if (page == null) {
+          debugPrint('[MoMikan] 对照表对不上：条目 ${subject.id}，表里的蜜柑 id $tableId，页上的条目 $onPage');
+          match = await m.reject(subject.id, tableId, nameCn: subject.nameCn, name: subject.name);
+        }
+      }
+      id = match.id;
+      if (id == null) return MoVersionsResult(MoVersionsState.notOnMikan, mappedMissing: match.tableRejected);
+      final r = page ?? await c.bangumi(id, refresh: refresh);
       final groups = moBuildVersions(r.value, single: moSubjectSingle(subject));
       return MoVersionsResult(groups.isEmpty ? MoVersionsState.noReleases : MoVersionsState.ok,
           mikanId: id, groups: groups, error: r.error, fetchedAt: r.fetchedAt, manual: manual, page: r.value);
@@ -360,6 +385,7 @@ class MoDiscoverVersions {
     final c = _siteClients[site];
     if (c != null) return c;
     await MoReleaseSiteSettings.load();
+    await _ensureDiscoverLoaded();
     final store = await MoLibraryStore.instance();
     final repo = await MoLibraryRecognition.instance.repositoryFor(store);
     return _siteClients[site] ??= MoSiteClient(
@@ -410,7 +436,7 @@ class MoDiscoverVersions {
   /// 从番剧页订阅别的资源站上的一个组：建站点订阅源（这个站搜这部番的 RSS，`origin` 是
   /// `site:<站>`，同一部番、同一个站的几条订阅共用一个）、追番和规则。规则按番剧认（`feed_scoped` 存 2）：作品名是
   /// 条目的中文名和原名，照番剧页版本表同一套筛选，字幕组从标题认。其余照蜜柑的订阅：默认保存位置、累计上限 30、
-  /// 自动下载默认关，[auto] 时打开（只下之后发布的）。同一个组已经订过就返回那条。
+  /// [auto] 时打开自动下载（只下之后发布的）。同一个组已经订过就返回那条。
   Future<MoSubscription> subscribeSite(MoBgmCatalogItem subject, MoSiteVersionsResult site, MoVersionGroup group,
       {MoVersionRow? row, MoRule? draft, bool auto = false}) async {
     assert(row != null || draft != null);
@@ -460,7 +486,7 @@ class MoDiscoverVersions {
 
   /// 从番剧页订阅：建站点订阅源（蜜柑「这部番 × 这个字幕组」的 RSS，`origin` 是 `site:mikan`）、
   /// 追番（Bangumi 条目）和规则（按订阅源认；字幕组、分辨率、版本偏好照点的那一行）。规则的其余部分照普通订阅：
-  /// 默认保存位置、累计上限 30、自动下载默认关；[auto] 时打开（只下之后发布的）。同一个组已经订过就返回那条。
+  /// 默认保存位置、累计上限 30；[auto] 时打开自动下载（只下之后发布的）。同一个组已经订过就返回那条。
   ///
   /// [draft] 是确认框里的规则草稿（分辨率、版本偏好、只要选中的版本、保存位置、标题包含 / 排除、累计上限）；
   /// 没有时照 [row] 填。
@@ -508,6 +534,27 @@ class MoDiscoverVersions {
 
   /// 记住手动选的那部（「用这部」）。
   Future<void> pin(int bgmId, int mikanId) async => (await _matcherOf()).pin(bgmId, mikanId);
+
+  /// 这个组的发布写成订阅源条目的样子（算已出哪几集、订阅时一起下载用）。下载地址照选集的：有种子文件用种子文件。
+  Future<List<MoFeedEntry>> feedEntriesOf(MoVersionGroup group) async {
+    final c = await _clientOf();
+    return [
+      for (final r in group.rows)
+        for (final e in r.episodes)
+          MoFeedEntry(
+            item: MoFeedItem(
+              title: e.row.title,
+              magnet: e.row.torrentPath == null ? e.row.magnet : null,
+              torrentUrl: e.row.torrentPath == null ? null : c.torrentUrl(e.row.torrentPath!),
+              // 没有 infohash 的站是 `<站>:` 开头的代替键。
+              infoHash: e.row.infoHash.contains(':') ? null : e.row.infoHash,
+              size: e.row.size,
+              published: e.row.published,
+            ),
+            release: e.release,
+          ),
+    ];
+  }
 
   /// 实际连的蜜柑主机名（错误提示里写它）。
   String get host => _client?.host ?? MoMikanSettings.host;

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:nipaplay/services/smb_service.dart';
 import 'package:nipaplay/services/webdav_service.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 应用启动阶段的后台媒体库可达性检测。
 ///
@@ -53,7 +54,7 @@ class MediaLibraryReachabilityService extends ChangeNotifier {
     try {
       await WebDAVService.instance.testConnection(connection);
     } catch (e) {
-      debugPrint('WebDAV 可达性检测失败 (${connection.name}): $e');
+      debugPrint('WebDAV 可达性检测失败 (${MoSourceName.webdav(connection)}): $e');
     } finally {
       notifyListeners();
     }
@@ -63,7 +64,7 @@ class MediaLibraryReachabilityService extends ChangeNotifier {
     try {
       await SMBService.instance.testConnection(connection);
     } catch (e) {
-      debugPrint('SMB 可达性检测失败 (${connection.name}): $e');
+      debugPrint('SMB 可达性检测失败 (${MoSourceName.smb(connection)}): $e');
     } finally {
       notifyListeners();
     }

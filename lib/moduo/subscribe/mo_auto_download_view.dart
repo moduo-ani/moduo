@@ -8,33 +8,31 @@ import 'package:nipaplay/moduo/settings/mo_settings_widgets.dart';
 import 'package:nipaplay/moduo/subscribe/mo_auto_download.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feed_client.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feeds.dart';
-import 'package:nipaplay/moduo/subscribe/mo_feeds_view.dart';
-import 'package:nipaplay/moduo/subscribe/mo_release_version.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions_view.dart';
 import 'package:nipaplay/moduo/theme/mo_theme.dart';
 import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 import 'package:nipaplay/widgets/in_view_dialog.dart';
+import 'package:nipaplay/moduo/subscribe/mo_aired.dart';
 
 /// 设置里「订阅」那一页的 id（[MoSettingsRouter.open] 用）。
 const String moSubscriptionSettingsId = 'subscriptions';
 
 /// 文案。
 abstract final class MoAutoText {
-  // 总开关卡片
+  // 「自动下载」卡片
   static const title = '自动下载';
   static String intervalText(int minutes) => minutes % 60 == 0 ? '${minutes ~/ 60} 小时' : '$minutes 分钟';
   static String onLine(int n, int intervalMinutes, String? next) => [
-        '已开启',
         '$n 个订阅',
         if (next != null) '下次检查 $next',
       ].join(' · ');
-  static const onNone = '已开启 · 没有订阅启用';
-  static const off = '自动下载已关闭';
-  static const turnOnAll = '开启';
+  static const onNone = '没有订阅打开自动下载';
+  static const off = '已全部暂停';
+  static const pauseAll = '全部暂停';
+  static const resumeAll = '恢复';
   static const settings = '设置';
-  static const pauseAll = '暂停所有自动下载';
   static const colAuto = '自动下载';
   static const colNow = '状态';
   static const turnOn = '打开这条订阅的自动下载';
@@ -90,17 +88,11 @@ abstract final class MoAutoText {
 
   // 打开确认框
   static String enableTitle(String name) => '打开自动下载 · $name';
-  static const enableLead = '只下载以后新出的集，已有的不自动下载';
-  static String oldOnes(int n) => '已有 $n 集未下载，不会自动下载';
-  static const noOld = '没有未下载的集';
-  static const rulesTitle = '规则';
-  static String rule1(int minutes) => '摩多运行时每 ${intervalText(minutes)}检查订阅源';
-  static String rule2(int perRule, int cap) => '每轮最多 $perRule 条，累计最多 $cap 条，达到后停止';
-  static const rule3 = '匹配到其他番剧或超出集数的条目时不加，并停止';
-  static const rule4 = '同一集有多个版本且无法区分时不下载';
-  static const globalOff = '总开关已关闭，打开后才会下载';
+  static String enableNote(int perRule, int cap) => '之后的新集自动下载，每轮最多 $perRule 条，累计最多 $cap 条';
+  static String enableAnd(int n) => '打开并下载 $n 集';
+  static const globalOff = '自动下载已全部暂停，在「下载 → 订阅」恢复后生效';
   static const cancel = '取消';
-  static const enable = '打开自动下载';
+  static const enable = '打开';
 
   // 提示条
   static String addedToast(int n) => '已自动添加 $n 个任务';
@@ -110,7 +102,8 @@ abstract final class MoAutoText {
   static const pageTitle = '订阅';
   static const pageLead = '摩多运行时（含托盘）定时检查订阅源并添加新集';
   static const gAuto = '自动下载';
-  static const enabledDesc = '每条订阅还要在订阅页单独打开';
+  static const pauseRow = '暂停全部自动下载';
+  static const pauseRowDesc = '不再添加新集，已有的任务照常下载和做种';
   static const interval = '检查间隔';
   static const wait = '等待选中的版本';
   static const waitDesc = '先到的不是选中版本时的等待时间，超时下载先到的';
@@ -171,7 +164,7 @@ String _hm(DateTime t) {
 
 // ==================================================================== 订阅页最上面
 
-/// 订阅分页最上面：自动下载的总开关卡片，和下面的横幅（停下的订阅、空间不够、qBittorrent 的问题）。
+/// 订阅分页最上面：「自动下载」卡片（几个订阅、下次检查、「全部暂停」「恢复」），和下面的横幅（停下的订阅、空间不够、qBittorrent 的问题）。
 class MoAutoCard extends StatefulWidget {
   const MoAutoCard({super.key, required this.auto, required this.subs, required this.downloads, this.onOpen, this.clock});
   final MoAutoDownloader auto;
@@ -275,24 +268,12 @@ class _MoAutoCardState extends State<MoAutoCard> {
             onTap: () => MoSettingsRouter.open(moSubscriptionSettingsId),
           ),
           const SizedBox(width: MoSpace.s5),
-          // 关着时行尾是「开启」，开着时才是「暂停所有自动下载」的开关。
-          if (_set.enabled)
-            Tooltip(
-              message: MoAutoText.pauseAll,
-              child: MoSwitch(
-                key: const ValueKey('mo-auto-master'),
-                value: true,
-                semanticLabel: MoAutoText.pauseAll,
-                onChanged: (v) => unawaited(_set.save(enabled: v)),
-              ),
-            )
-          else
-            MoButton(
-              key: const ValueKey('mo-auto-master'),
-              label: MoAutoText.turnOnAll,
-              small: true,
-              onTap: () => unawaited(_set.save(enabled: true)),
-            ),
+          MoButton(
+            key: const ValueKey('mo-auto-master'),
+            label: _set.enabled ? MoAutoText.pauseAll : MoAutoText.resumeAll,
+            small: true,
+            onTap: () => unawaited(_set.save(enabled: !_set.enabled)),
+          ),
         ]),
       ),
       for (final b in banners) ...[const SizedBox(height: MoSpace.s5), b],
@@ -321,139 +302,111 @@ class _MoAutoCardState extends State<MoAutoCard> {
 
 // ==================================================================== 打开一条订阅的自动下载
 
-/// 打开一条订阅的自动下载：先弹确认（订阅源里已经有的不会自动下，以后按哪几条规矩下）。点了「打开
-/// 自动下载」才开，返回 true。关掉不走这里（不用确认）。
-Future<bool> moEnableAuto(BuildContext context, MoSubscriptions subs, MoSubscription s, MoAutoDownloader auto) async {
-  final checks = await subs.dryRun(s);
+/// 打开一条订阅的自动下载。已出的几集里有本机没有的，先问要不要一起下；没有就直接打开。返回开没开。
+/// 关掉不走这里。
+Future<bool> moEnableAuto(BuildContext context, MoSubscriptions subs, MoSubscription s, MoAutoDownloader auto, {VoidCallback? onTasks}) async {
+  // 问之前可能要先拉一次订阅源，这时又点了一下：只算一次。
+  if (!_enabling.add(s.id)) return false;
+  try {
+    return await _enableAuto(context, subs, s, auto, onTasks);
+  } finally {
+    _enabling.remove(s.id);
+  }
+}
+
+final Set<String> _enabling = {};
+
+Future<bool> _enableAuto(BuildContext context, MoSubscriptions subs, MoSubscription s, MoAutoDownloader auto, VoidCallback? onTasks) async {
+  // 这次运行里还没拉过这条订阅的订阅源：先拉一次，不然不知道出到第几集。拉不到不耽误打开。
+  final feeds = [for (final id in s.rule.feedIds) if (subs.feeds.view(id) case final v? when v.items == null) id];
+  if (feeds.isNotEmpty) {
+    try {
+      await Future.wait([for (final id in feeds) subs.feeds.refresh(id)]).timeout(const Duration(seconds: 3));
+    } catch (_) {}
+  }
+  final aired = subs.entriesOf(s).isEmpty ? const MoAired() : MoAired.of(await subs.dryRun(s));
   if (!context.mounted) return false;
-  final ok = await showInViewDialog<bool>(
-    context: context,
-    barrierColor: context.mo.scrimModal,
-    builder: (_) => MoEnableAutoDialog(sub: s, checks: checks, settings: auto.settings),
-  );
-  if (ok != true) return false;
-  final now = subs.byId(s.id) ?? s;
-  await subs.setAuto(now, true);
+  var download = false;
+  if (!aired.isEmpty) {
+    final defaultPath = await subs.downloads.defaultSavePath();
+    if (!context.mounted) return false;
+    final picked = await showInViewDialog<bool>(
+      context: context,
+      barrierColor: context.mo.scrimModal,
+      builder: (_) => MoEnableAutoDialog(
+        sub: s,
+        aired: aired,
+        usable: moUsableBytes(subs.downloads,
+            savePath: s.rule.savePath, defaultPath: defaultPath, minFreeBytes: auto.settings.minFreeBytes),
+        settings: auto.settings,
+      ),
+    );
+    if (picked == null) return false;
+    download = picked;
+  }
+  await subs.setAuto(subs.byId(s.id) ?? s, true);
+  if (download && context.mounted) {
+    unawaited(moDownloadAired(context, subs, subs.byId(s.id) ?? s, aired.entries, done: MoSubText.addedToast, onTasks: onTasks));
+  }
   return true;
 }
 
-class MoEnableAutoDialog extends StatelessWidget {
-  const MoEnableAutoDialog({super.key, required this.sub, required this.checks, required this.settings, this.clock});
+/// 「打开自动下载」的确认框。关掉（取消）返回 null；打开返回要不要下载已出的几集。
+class MoEnableAutoDialog extends StatefulWidget {
+  const MoEnableAutoDialog({super.key, required this.sub, required this.aired, required this.settings, this.usable});
   final MoSubscription sub;
-  final List<MoRuleCheck> checks;
+  final MoAired aired;
+  final int? usable;
   final MoAutoSettings settings;
-  final DateTime Function()? clock;
+
+  @override
+  State<MoEnableAutoDialog> createState() => _MoEnableAutoDialogState();
+}
+
+class _MoEnableAutoDialogState extends State<MoEnableAutoDialog> {
+  late bool _download = widget.aired.count <= MoAired.checkedUpTo;
 
   @override
   Widget build(BuildContext context) {
     final c = context.mo;
-    final now = (clock ?? DateTime.now)();
-    final old = [for (final ch in checks) if (ch.willAdd) ch];
-    final picks = [for (final ch in checks) if (ch.skip == MoSkipReason.needsPick) ch];
-    final pickEps = {for (final ch in picks) ch.entry.episode}.length;
-    final body = MoText.bodySm.copyWith(color: c.textPrimary);
-    final sub2 = MoText.num(MoText.bodySm).copyWith(color: c.textSecondary);
-    Widget row(MoRuleCheck ch, {bool first = false}) {
-      final e = ch.entry;
-      final r = e.release;
-      final codec = MoVersionSig.of(r).codecLabel;
-      final tags = [
-        if (r.resolution != null) r.resolution!,
-        if (ch.skip == MoSkipReason.needsPick && codec != null) codec,
-        if (ch.skip == MoSkipReason.needsPick) ...r.subtitleTags,
-      ];
-      return Tooltip(
-        message: e.item.title,
-        waitDuration: const Duration(milliseconds: 600),
-        child: Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: MoSpace.s5),
-          decoration: BoxDecoration(border: first ? null : Border(top: BorderSide(color: c.borderSubtle))),
-          child: Row(children: [
-            SizedBox(width: 88, child: Text(MoFeedText.episode(r) ?? '', style: body)),
-            Expanded(
-              child: Row(children: [
-                Flexible(child: Text(e.group ?? e.item.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: body)),
-                for (final t in tags) ...[const SizedBox(width: MoSpace.s2), MoTag(t)],
-              ]),
-            ),
-            SizedBox(
-              width: 140,
-              child: Text(e.item.published == null ? '' : MoFeedText.when(e.item.published!, now),
-                  textAlign: TextAlign.right, style: MoText.num(MoText.bodySm).copyWith(color: c.textTertiary)),
-            ),
-          ]),
-        ),
-      );
-    }
-
-    Widget card(List<MoRuleCheck> list) => Container(
-          decoration: BoxDecoration(
-            color: c.surfaceRaised,
-            border: Border.all(color: c.borderSubtle),
-            borderRadius: BorderRadius.circular(MoRadius.md),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(children: [for (final (i, ch) in list.indexed) row(ch, first: i == 0)]),
-        );
-
-    Widget bullet(String t) => Padding(
-          padding: const EdgeInsets.only(top: MoSpace.s2),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(width: 20, child: Text('•', style: body)),
-            Expanded(child: Text(t, style: MoText.num(MoText.bodySm).copyWith(color: c.textPrimary))),
-          ]),
-        );
-
+    final a = widget.aired;
+    final on = _download && a.count > 0 && a.fits(widget.usable);
     return MoDialogFrame(
-      width: MoSize.layout.dialogWidthMd,
-      title: MoAutoText.enableTitle(sub.follow.title),
+      width: MoSize.layout.dialogWidthSm,
+      title: MoAutoText.enableTitle(widget.sub.follow.title),
+      titleOneLine: true,
       showClose: true,
-      body: ConstrainedBox(
-        constraints: const BoxConstraints(maxHeight: 540),
-        child: SingleChildScrollView(
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(MoAutoText.enableLead, style: body),
-            const SizedBox(height: MoSpace.s5),
-            if (old.isEmpty)
-              Text(MoAutoText.noOld, key: const ValueKey('mo-auto-no-old'), style: sub2)
-            else ...[
-              Text(MoAutoText.oldOnes(old.length), key: const ValueKey('mo-auto-old'), style: sub2),
-              const SizedBox(height: MoSpace.s3),
-              card(old),
-            ],
-            if (picks.isNotEmpty) ...[
-              const SizedBox(height: MoSpace.s6),
-              Text(MoSubText.pickSection(pickEps), style: MoText.bodySm.copyWith(color: c.statusWarning)),
-              const SizedBox(height: MoSpace.s3),
-              card(picks),
-            ],
-            const SizedBox(height: MoSpace.s6),
-            Text(MoAutoText.rulesTitle, style: sub2),
-            const SizedBox(height: MoSpace.s1),
-            bullet(MoAutoText.rule1(settings.interval.inMinutes)),
-            bullet(MoAutoText.rule2(settings.perRule, sub.rule.totalCap)),
-            bullet(MoAutoText.rule3),
-            bullet(MoAutoText.rule4),
-            if (!settings.enabled) ...[
-              const SizedBox(height: MoSpace.s5),
-              Text(MoAutoText.globalOff, key: const ValueKey('mo-auto-global-off'), style: MoText.bodySm.copyWith(color: c.statusWarning)),
-            ],
-          ]),
-        ),
-      ),
+      body: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        MoPickCard(children: [
+          MoAiredTile(
+            key: const ValueKey('mo-auto-enable-aired'),
+            aired: a,
+            value: on,
+            usable: widget.usable,
+            pickNote: MoAiredText.pickAfterOpen,
+            onChanged: (v) => setState(() => _download = v),
+          ),
+        ]),
+        const SizedBox(height: MoSpace.s5),
+        Text(MoAutoText.enableNote(widget.settings.perRule, widget.sub.rule.totalCap),
+            style: MoText.num(MoText.caption).copyWith(color: c.textTertiary)),
+        if (!widget.settings.enabled) ...[
+          const SizedBox(height: MoSpace.s3),
+          const MoAutoPausedNote(MoAutoText.globalOff, key: ValueKey('mo-auto-global-off')),
+        ],
+      ]),
       actions: [
         MoButton(
           key: const ValueKey('mo-auto-enable-cancel'),
           label: MoAutoText.cancel,
           kind: MoButtonKind.ghost,
-          onTap: () => Navigator.of(context).pop(false),
+          onTap: () => Navigator.of(context).pop(),
         ),
         MoButton(
           key: const ValueKey('mo-auto-enable-ok'),
-          label: MoAutoText.enable,
+          label: on ? MoAutoText.enableAnd(a.count) : MoAutoText.enable,
           kind: MoButtonKind.primary,
-          onTap: () => Navigator.of(context).pop(true),
+          onTap: () => Navigator.of(context).pop(on),
         ),
       ],
     );
@@ -572,13 +525,13 @@ class _MoSubscriptionSettingsPageState extends State<MoSubscriptionSettingsPage>
         const MoSetGroup(MoAutoText.gAuto, first: true),
         MoSetCard(children: [
           MoSetRow(
-            title: MoAutoText.title,
-            description: MoAutoText.enabledDesc,
+            title: MoAutoText.pauseRow,
+            description: MoAutoText.pauseRowDesc,
             trailing: MoSwitch(
-              key: const ValueKey('mo-auto-set-enabled'),
-              value: _s.enabled,
-              semanticLabel: MoAutoText.title,
-              onChanged: (v) => unawaited(_s.save(enabled: v)),
+              key: const ValueKey('mo-auto-set-paused'),
+              value: !_s.enabled,
+              semanticLabel: MoAutoText.pauseRow,
+              onChanged: (v) => unawaited(_s.save(enabled: !v)),
             ),
           ),
           MoSetRow(

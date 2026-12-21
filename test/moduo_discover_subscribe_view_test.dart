@@ -72,6 +72,13 @@ class _Feeds extends MoFeeds {
 class _Subs extends MoSubscriptions {
   _Subs(MoFeeds feeds, MoDownloads dl) : super(feeds: feeds, downloads: dl);
   final List<MoSubscription> list = [];
+  final downloaded = <MoFeedEntry>[];
+  @override
+  Future<int> download(MoSubscription sub, List<MoFeedEntry> picked, {String reason = 'manual'}) async {
+    downloaded.addAll(picked);
+    return picked.length;
+  }
+
   @override
   bool get loaded => true;
   @override
@@ -186,7 +193,7 @@ void main() {
 
   Finder subButtons() => find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-ver-sub-'));
 
-  testWidgets('每个版本行有「订阅」，合集行没有；点了弹确认框，番剧、字幕组、规格先填好，自动下载默认关', (tester) async {
+  testWidgets('每个版本行有「订阅」，合集行没有；点了弹确认框，番剧、字幕组、规格先填好，自动下载默认开', (tester) async {
     build();
     MoAutoDownloader.instance.settings.enabled = false;
     await pump(tester);
@@ -201,19 +208,30 @@ void main() {
     // 没有「更换」、字幕组多选、订阅源勾选。
     expect(find.text('更换'), findsNothing);
     expect(find.byWidgetPredicate((w) => w.key is ValueKey && '${(w.key as ValueKey).value}'.startsWith('mo-sub-group-')), findsNothing);
-    expect(find.text('只下载之后发布的集'), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-sub-note')), findsNothing, reason: '这部番还没有别的订阅');
-    // 打开自动下载：说明换成带数字的那句；总开关关着时出黄点。
+    // 默认开着，说明带数字；总开关关着时出黄点。
+    expect(find.text('自动下载之后的新集'), findsOneWidget);
+    expect(find.text('每 30 分钟检查，每轮最多 2 条，累计最多 30 条'), findsOneWidget);
+    expect(find.text('自动下载已全部暂停，在「下载 → 订阅」恢复后生效'), findsOneWidget);
+    // 去掉勾：说明照写，没有黄点；再勾上。
     await tester.tap(find.byKey(const ValueKey('mo-sub-auto')));
     await tester.pump();
-    expect(find.text('只下载之后发布的集；每 30 分钟检查，每轮最多 2 条，累计最多 30 条'), findsOneWidget);
-    expect(find.text('总开关已关闭，在「下载 → 订阅」打开后生效'), findsOneWidget);
+    expect(find.text('每 30 分钟检查，每轮最多 2 条，累计最多 30 条'), findsOneWidget);
+    expect(find.text('自动下载已全部暂停，在「下载 → 订阅」恢复后生效'), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('mo-sub-auto')));
+    await tester.pump();
     // 「更多条件」：只有标题包含、排除。
     await tester.tap(find.byKey(const ValueKey('mo-sub-more-toggle')));
     await tester.pump();
     expect(find.byKey(const ValueKey('mo-sub-must')), findsOneWidget);
     expect(find.byKey(const ValueKey('mo-sub-cap')), findsNothing);
     await tester.enterText(find.byKey(const ValueKey('mo-sub-mustnot')), '合集');
+    // 已出的几集照这个组的发布算，默认勾着；点了「订阅」才下。
+    await tester.pump();
+    expect(find.text('下载已出的 6 集'), findsOneWidget);
+    expect(find.textContaining('第 1–6 集 · '), findsOneWidget);
+    expect(find.text('订阅并下载 6 集'), findsOneWidget);
+    expect(subs.downloaded, isEmpty);
     await tester.tap(find.byKey(const ValueKey('mo-sub-save')));
     await tester.pumpAndSettle();
 
@@ -224,7 +242,10 @@ void main() {
     expect(sub.rule.mustNot, ['合集']);
     expect(sub.rule.savePath, '', reason: '默认位置不写进规则');
     expect(feeds.added.single, 'https://mikan.example.test/RSS/Bangumi?bangumiId=4061&subgroupid=382');
-    expect(find.text('已订阅 某暗部的少女共栖 · 喵萌奶茶屋'), findsOneWidget);
+    expect(subs.downloaded.map((e) => e.episode), [1, 2, 3, 4, 5, 6]);
+    expect(subs.downloaded.every((e) => e.item.downloadUrl!.startsWith('https://mikan.example.test/Download/')), isTrue, reason: '下种子文件，不用磁链');
+    expect(find.text('已订阅 某暗部的少女共栖，添加了 6 个任务'), findsOneWidget);
+    expect(find.text('查看任务'), findsOneWidget);
     // 这个组立刻显示已订阅，各行不再出「订阅」；别的组照旧有。
     expect(find.byKey(const ValueKey('mo-ver-subscribed-382')), findsOneWidget);
     expect(find.descendant(of: group, matching: subButtons()), findsNothing);

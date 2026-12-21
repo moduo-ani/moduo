@@ -8,6 +8,7 @@ import 'package:http/io_client.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nipaplay/services/remote_control_settings.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
 import 'package:nipaplay/moduo/remote/mo_remote_host_tokens.dart';
 import 'package:nipaplay/services/process_memory_cache.dart';
 import 'package:nipaplay/services/web_remote_access_service.dart';
@@ -18,6 +19,7 @@ import 'package:nipaplay/utils/media_source_utils.dart';
 import 'package:nipaplay/models/playable_item.dart';
 import 'package:nipaplay/models/shared_remote_library.dart';
 import 'package:nipaplay/models/watch_history_model.dart';
+import 'package:nipaplay/moduo/moduo_services.dart';
 
 typedef _RemoteDirectoryCacheKey = ({
   String hostId,
@@ -180,6 +182,8 @@ class SharedRemoteLibraryProvider extends ChangeNotifier {
           }
         }
       }
+      // 摩多：读出来了才说。读坏了就当不知道，不然会被当成一台都没加，把记着的清单全去掉。
+      if (!_disposed) _tellPeerSync();
     } catch (e) {
       _errorMessage = '加载远程媒体库配置失败: $e';
     } finally {
@@ -196,7 +200,24 @@ class SharedRemoteLibraryProvider extends ChangeNotifier {
     }
   }
 
+  /// 摩多：加过的几台告诉 [MoPeerSync]，由它取清单、并进媒体库。
+  void _tellPeerSync() {
+    if (kIsWeb) return;
+    unawaited(MoPeerSync.instance.setHosts([
+      for (final h in _hosts)
+        (
+          id: h.id,
+          name: h.displayName.trim().isEmpty ||
+                  h.displayName.trim() == h.baseUrl
+              ? MoPeerSync.addressOf(h.baseUrl)
+              : h.displayName.trim(),
+          baseUrl: _normalizeBaseUrl(h.baseUrl),
+        ),
+    ]));
+  }
+
   Future<void> _persistHosts() async {
+    _tellPeerSync();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_hostsPrefsKey, SharedRemoteHost.encodeList(_hosts));
     if (_activeHostId != null) {
@@ -337,7 +358,8 @@ class SharedRemoteLibraryProvider extends ChangeNotifier {
 
   Future<void> refreshLibrary({bool userInitiated = false}) {
     final host = activeHost;
-    if (_disposed || host == null) {
+    // 摩多：另一台摩多的番剧由 [MoPeerSync] 并进媒体库，不用这一套。
+    if (_disposed || host == null || !ModuoServices.oldLibraryTabsAllowed) {
       return Future<void>.value();
     }
 
@@ -909,6 +931,7 @@ class SharedRemoteLibraryProvider extends ChangeNotifier {
     final index = _hosts.indexWhere((host) => host.id == hostId);
     if (index == -1) return;
     await _saveHostAccessToken(hostId, _hosts[index].baseUrl, accessToken);
+    if (!kIsWeb) unawaited(MoPeerSync.instance.sync(hostId, fresh: true));
     if (_activeHostId == hostId) {
       _invalidateLibraryRequest();
       await refreshLibrary(userInitiated: true);

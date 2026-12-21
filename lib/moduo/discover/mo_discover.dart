@@ -13,12 +13,15 @@ import 'package:nipaplay/moduo/people/mo_people_models.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 找番的联网开关。和「联网识别」分开：只开找番不会让媒体库去识别，只开识别也不会
-/// 在后台取目录。没问过时 [asked] 为 false，第一次进入找番时问一次。
+/// 找番的联网开关，默认开。和「联网识别」分开：只开找番不会让媒体库去识别，只开识别也不会
+/// 在后台取目录。
 class MoDiscoverSettings extends ChangeNotifier {
   MoDiscoverSettings();
 
   static const enabledKey = 'moduo_discover_network';
+
+  /// 「默认开」已经生效过。
+  static const defaultOnKey = 'moduo_discover_default_on';
 
   static MoDiscoverSettings? _instance;
   static MoDiscoverSettings get instance => _instance ??= MoDiscoverSettings();
@@ -29,14 +32,19 @@ class MoDiscoverSettings extends ChangeNotifier {
   bool? _value;
 
   bool get loaded => _loaded;
-  bool get enabled => _value ?? false;
 
-  /// 问过（选了「打开」或「不用」）。
-  bool get asked => _value != null;
+  /// 读到设置之前当关着，不发请求。
+  bool get enabled => _loaded && (_value ?? true);
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
-    _value = p.getBool(enabledKey);
+    var value = p.getBool(enabledKey);
+    if (!(p.getBool(defaultOnKey) ?? false)) {
+      // 以前默认关：存着「关」的改成开，只改这一次；之后用户再关，就一直关着。
+      if (value == false) await p.setBool(enabledKey, value = true);
+      await p.setBool(defaultOnKey, true);
+    }
+    _value = value;
     _loaded = true;
     notifyListeners();
   }
@@ -44,6 +52,7 @@ class MoDiscoverSettings extends ChangeNotifier {
   Future<void> setEnabled(bool value) async {
     final p = await SharedPreferences.getInstance();
     await p.setBool(enabledKey, value);
+    await p.setBool(defaultOnKey, true);
     _value = value;
     _loaded = true;
     notifyListeners();

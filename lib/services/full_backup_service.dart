@@ -40,12 +40,14 @@ import 'package:crypto/crypto.dart';
 class FullBackupService {
   static const int _backupFormatVersion = 2;
 
-  /// 摩多：这些偏好键不进备份、恢复时也丢掉（Bangumi 令牌只在凭据存储里，见 MoBangumiAccount）。
+  /// 摩多：这些偏好键不进备份、恢复时也丢掉（Bangumi 令牌只在凭据存储里，见 MoBangumiAccount；设备编号每台电脑
+  /// 一个，恢复到另一台上会撞号，见 MoDeviceId）。
   static const Set<String> neverRestoredKeys = {
     'bangumi_access_token',
     'bangumi_user_info',
     'bangumi_logged_in',
     'moduo_bangumi_account',
+    'moduo_device_id',
   };
 
   FullBackupService({WebDAVService? webDavService})

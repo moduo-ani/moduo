@@ -76,6 +76,14 @@ class ModuoServices {
   /// `_pageAt`），设置里也没有它的开关。代码留着，其他界面照底座原样。
   static const bool builtInTorrentEngineEnabled = false;
 
+  /// 底座媒体库页里本机、WebDAV、SMB、共享这几个标签，和「共享媒体库」那一套接口。摩多里它们都在来源目录和番剧
+  /// 列表里（另一台摩多见 `moduo/remote/mo_peer_sync.dart`），那一页只留 Jellyfin、Emby、弹弹play 远程访问。网页版照底座原样。
+  static bool get oldLibraryTabsAllowed => debugOldLibraryTabsAllowed ?? kIsWeb;
+
+  /// 测试底座那一页时打开。
+  @visibleForTesting
+  static bool? debugOldLibraryTabsAllowed;
+
   /// 现在这个平台上用不用弹弹play 账号（见 [dandanplayAccountEnabled]）。
   static bool get dandanplayAccountAllowed =>
       debugDandanplayAccountAllowed ??

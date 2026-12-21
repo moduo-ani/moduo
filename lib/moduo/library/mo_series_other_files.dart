@@ -53,12 +53,12 @@ bool moTitlesMatch(Set<String> a, Set<String> b) {
 bool moIsFeatureFile(MoRecFile f) => f.kind == 'episode' || f.kind == 'movie' || f.kind == null;
 
 extension MoSeriesOtherFilesStore on MoLibraryStore {
-  /// 番剧页「其他文件」：只读库，不联网。[names] 是这部番的中文名、原名、别名。找不到了的文件不算。
+  /// 番剧页「其他文件」：只读库，不联网。另一台摩多上的不列（指定要在那台上做）。[names] 是这部番的中文名、原名、别名。找不到了的文件不算。
   Future<MoOtherFiles> otherFilesOfSubject(int subjectId, Iterable<String> names) async {
     final keys = {for (final n in names) if (moTitleKey(n).isNotEmpty) moTitleKey(n)};
     final rows = await database.query('files',
         columns: ['source_kind', 'source_id', 'rel_path', 'dir_path', 'name', 'locator', 'size', 'parsed', 'subject_id', 'series_title', 'episode_id', 'episode_wait'],
-        where: moPresentSql);
+        where: '$moPresentSql AND $moOwnedHereSql');
     // 作品组的结论：认出来的（自动、人工）记条目和番名；「不是番剧」的组整组不看。
     final groups = <String, ({int? subjectId, String? title, bool ignored})>{};
     final splitDirs = <String>{};

@@ -120,9 +120,10 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('全新安装、默认设置：联网开关没开，首页只有「开启」那张卡片，一个请求都不发；点了「开启」才取每日放送', (tester) async {
+  testWidgets('联网开关关着：首页只有「开启」那张卡片，一个请求都不发；点了「开启」才取每日放送', (tester) async {
+    SharedPreferences.setMockInitialValues({MoDiscoverSettings.enabledKey: false, MoDiscoverSettings.defaultOnKey: true});
     await settings.load();
-    expect(settings.enabled, isFalse, reason: '默认关');
+    expect(settings.enabled, isFalse);
     final d = discover();
     final nav = MoNav();
     addTearDown(nav.dispose);

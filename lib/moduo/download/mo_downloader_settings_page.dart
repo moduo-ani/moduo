@@ -26,6 +26,7 @@ import 'package:nipaplay/settings/unified_settings_entries.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/widgets/in_view_dialog.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 文案。
 abstract final class MoDownloaderText {
@@ -310,12 +311,7 @@ class _MoDownloaderSettingsPageState extends State<MoDownloaderSettingsPage> wit
     return false;
   }
 
-  String _label(MoSourceRef s) {
-    for (final r in _scope.rows) {
-      if (r.source == s) return r.source.label.isNotEmpty ? r.source.label : r.source.id;
-    }
-    return s.label.isNotEmpty ? s.label : s.id;
-  }
+  String _label(MoSourceRef s) => MoSourceName.of(s);
 
   bool _covered(MoSourceRef source, String rel) =>
       _scope.rows.any((r) => r.source == source && r.roots.any((root) => root.covers(rel)));
@@ -903,7 +899,7 @@ class _MoPathMappingDialogState extends State<MoPathMappingDialog> {
                 semanticLabel: MoDownloaderText.mappingSource,
                 options: [
                   for (final r in rows)
-                    MoSelectOption(r.source.key, r.source.label.isNotEmpty ? r.source.label : r.source.id),
+                    MoSelectOption(r.source.key, MoSourceName.of(r.source)),
                 ],
                 onChanged: (k) {
                   setState(() {

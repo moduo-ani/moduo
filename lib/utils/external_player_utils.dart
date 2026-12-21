@@ -9,6 +9,7 @@ import 'package:nipaplay/services/smb_proxy_service.dart';
 import 'package:nipaplay/services/webdav_service.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/utils/media_source_utils.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
 
 
 /// 解析应交给外部播放器的媒体地址.
@@ -22,6 +23,8 @@ import 'package:nipaplay/utils/media_source_utils.dart';
 /// 新格式 WebDAV/SMB 持久化路径会在返回前转换为播放器能够访问的 HTTP URL.
 /// 找不到连接或 SMB 本地代理启动失败时返回 `null`.
 Future<String?> resolveExternalPlayerMediaPath(PlayableItem item) async {
+  // 摩多：另一台摩多上的文件要带访问令牌才取得到，令牌不交给别的程序（会写在启动参数里），用自己的播放器放。
+  if (MoPeerPaths.isPeerPath(item.videoPath)) return null;
   final sessionUrl = item.playbackSession?.streamUrl;
   String finalPath;
   if (sessionUrl != null && sessionUrl.trim().isNotEmpty) {

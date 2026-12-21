@@ -23,6 +23,10 @@ import 'package:nipaplay/utils/media_source_utils.dart';
 import 'package:nipaplay/utils/media_identity_resolver.dart';
 import 'package:nipaplay/utils/shared_remote_history_helper.dart';
 import 'package:nipaplay/utils/webdav_file_sorter.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
+import 'package:nipaplay/moduo/home/mo_home_library_index.dart';
+import 'package:nipaplay/moduo/media/mo_media_display_name.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 class PlaybackSourceService {
   const PlaybackSourceService._();
@@ -94,6 +98,7 @@ class PlaybackSourceService {
       if (MediaSourceUtils.isWebDavPath(path)) {
         return await _resolveWebDav(item);
       }
+      if (MoPeerPaths.isPeerPath(path)) return _resolvePeer(item);
       if (_isNetworkPath(path)) {
         return _singleItemContext(
           item,
@@ -162,6 +167,9 @@ class PlaybackSourceService {
       return PlaybackSourceKind.smb;
     }
     if (MediaSourceUtils.isWebDavPath(path)) return PlaybackSourceKind.webDav;
+    if (MoPeerPaths.isPeerPath(path)) {
+      return PlaybackSourceKind.sharedRemoteDirectory;
+    }
     if (_isNetworkPath(path)) return PlaybackSourceKind.networkStream;
     return animeId != null && animeId > 0
         ? PlaybackSourceKind.localLibrary
@@ -596,7 +604,7 @@ class PlaybackSourceService {
 
     return PlaybackDetailContext(
       sourceKind: PlaybackSourceKind.webDav,
-      sourceLabel: resolved.connection.name,
+      sourceLabel: MoSourceName.webdav(resolved.connection),
       sourceKey:
           'webdav:${resolved.connection.id}:${p.posix.dirname(resolved.relativePath)}',
       title: resolvedTitle,
@@ -653,7 +661,7 @@ class PlaybackSourceService {
         id: entry.path,
         videoPath: mediaPath,
         title: title,
-        subtitle: resolved.connection.name,
+        subtitle: MoSourceName.webdav(resolved.connection),
         historyItem: history,
         actualPlayUrl: url,
         mediaKey: history.mediaKey,
@@ -664,6 +672,49 @@ class PlaybackSourceService {
   static String _webDavParentDirectory(WebDAVResolvedFile resolved) {
     return _normalizeRemoteDirectoryPath(
         p.posix.dirname(resolved.relativePath));
+  }
+
+  /// 摩多：另一台摩多上的文件。同一个文件夹里有哪几集查它给的清单，不联网。
+  static PlaybackDetailContext _resolvePeer(PlayableItem item) {
+    final path = item.videoPath;
+    final animeId = item.animeId ?? item.historyItem?.animeId;
+    final label = moMediaSourceName(path);
+    return PlaybackDetailContext(
+      sourceKind: PlaybackSourceKind.sharedRemoteDirectory,
+      sourceLabel: label,
+      sourceKey: 'moduo:${p.posix.dirname(path)}',
+      title: _resolvedTitle(item),
+      subtitle: item.subtitle ?? item.historyItem?.episodeTitle,
+      imageUrl: item.historyItem?.thumbnailPath,
+      animeId: animeId,
+      isIdentified: animeId != null && animeId > 0,
+      episodeLoader: () async {
+        final files = moSortFolderEpisodes(
+            await MoHomeLibraryIndex.siblingsOf(path), (f) => f);
+        if (files.isEmpty) return <PlaybackDetailEpisode>[_episodeFromItem(item)];
+        return [
+          for (final f in files)
+            PlaybackDetailEpisode(
+              id: f,
+              videoPath: f,
+              title: p.posix.basenameWithoutExtension(f),
+              subtitle: label,
+              historyItem: WatchHistoryItem(
+                filePath: f,
+                animeName: p.posix.basenameWithoutExtension(f),
+                episodeTitle: p.posix.basename(f),
+                watchProgress: 0,
+                lastPosition: 0,
+                duration: 0,
+                lastWatchTime: DateTime.now(),
+                mediaKey: MediaIdentityResolver.forPath(f),
+              ),
+              actualPlayUrl: MoPeerPaths.streamUrlOf(f),
+              mediaKey: MediaIdentityResolver.forPath(f),
+            ),
+        ];
+      },
+    );
   }
 
   static Future<PlaybackDetailContext> _resolveSmb(PlayableItem item) async {
@@ -695,7 +746,7 @@ class PlaybackSourceService {
 
     return PlaybackDetailContext(
       sourceKind: PlaybackSourceKind.smb,
-      sourceLabel: connection.name,
+      sourceLabel: MoSourceName.smb(connection),
       sourceKey: 'smb:${connection.id}:${_smbParent(smbPath)}',
       title: _resolvedTitle(item),
       subtitle: item.subtitle ?? item.historyItem?.episodeTitle,
@@ -744,7 +795,7 @@ class PlaybackSourceService {
         id: entry.path,
         videoPath: mediaPath,
         title: title,
-        subtitle: connection.name,
+        subtitle: MoSourceName.smb(connection),
         historyItem: history,
         actualPlayUrl: url,
         mediaKey: history.mediaKey,

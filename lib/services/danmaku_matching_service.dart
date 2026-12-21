@@ -128,8 +128,7 @@ String resolveDanmakuProbePath(
   final explicitProbePath = probePath?.trim();
   if (explicitProbePath?.isNotEmpty == true) return explicitProbePath!;
 
-  if (!MediaSourceUtils.isNewWebDavPath(videoPath) &&
-      !MediaSourceUtils.isNewSmbPath(videoPath)) {
+  if (!MediaSourceUtils.isStableRemotePath(videoPath)) {
     return videoPath;
   }
 
@@ -151,8 +150,7 @@ Duration danmakuVideoInfoTimeout(
       : videoPath.trim().toLowerCase();
   final requiresRemoteProbe = candidate.startsWith('http://') ||
       candidate.startsWith('https://') ||
-      MediaSourceUtils.isNewWebDavPath(videoPath) ||
-      MediaSourceUtils.isNewSmbPath(videoPath);
+      MediaSourceUtils.isStableRemotePath(videoPath);
   return requiresRemoteProbe
       ? const Duration(seconds: 60)
       : const Duration(seconds: 15);

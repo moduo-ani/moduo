@@ -4,6 +4,7 @@ import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/tvos_remote_text_input_scope.dart';
 import 'package:nipaplay/services/webdav_service.dart';
 import 'package:nipaplay/utils/app_accent_color.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 class WebDAVConnectionDialog {
   static Future<bool?> show(
@@ -58,7 +59,8 @@ class _WebDAVFormState extends State<_WebDAVForm> {
   void initState() {
     super.initState();
     if (widget.editConnection != null) {
-      _nameController.text = widget.editConnection!.name;
+      // 摩多：自动拼的名字（主机、登录用户名）不填进来，当作没起名。
+      if (MoSourceName.webdavNamed(widget.editConnection!)) _nameController.text = widget.editConnection!.name;
       _urlController.text = widget.editConnection!.url;
       _wanUrlController.text = widget.editConnection!.wanUrl;
       _usernameController.text = widget.editConnection!.username;
@@ -361,41 +363,7 @@ class _WebDAVFormState extends State<_WebDAVForm> {
     try {
       print('🧪 开始测试WebDAV连接...');
 
-      String connectionName = _nameController.text.trim();
-
-      // 如果没有提供连接名称，自动生成用于测试
-      if (connectionName.isEmpty) {
-        try {
-          final lanUrl = _urlController.text.trim();
-          final primaryAddress =
-              lanUrl.isNotEmpty ? lanUrl : _wanUrlController.text.trim();
-          final uri = Uri.parse(primaryAddress);
-          final username = _usernameController.text.trim();
-
-          if (username.isNotEmpty) {
-            connectionName = '${uri.host}@$username';
-          } else {
-            connectionName = uri.host;
-          }
-        } catch (e) {
-          connectionName = '测试连接';
-        }
-      }
-
-      final connection = WebDAVConnection(
-        id: widget.editConnection?.id,
-        name: connectionName,
-        url: _urlController.text.trim(),
-        wanUrl: _wanUrlController.text.trim(),
-        username: _usernameController.text.trim(),
-        password: _passwordController.text.trim(),
-      );
-
-      print('📋 连接信息:');
-      print('  名称: ${connection.name}');
-      print('  地址: ${connection.url}');
-      print('  用户名: ${connection.username}');
-      print('  密码: ${connection.password.isNotEmpty ? '[已设置]' : '[未设置]'}');
+      final connection = _connection();
 
       final isValid = widget.onTest != null
           ? await widget.onTest!(connection)
@@ -423,6 +391,19 @@ class _WebDAVFormState extends State<_WebDAVForm> {
     }
   }
 
+  /// 摩多：名称留空时不拿登录用户名拼名字，见 [MoSourceName.webdavNameToSave]。
+  WebDAVConnection _connection() => MoSourceName.webdavNameToSave(
+        WebDAVConnection(
+          id: widget.editConnection?.id,
+          name: _nameController.text.trim(),
+          url: _urlController.text.trim(),
+          wanUrl: _wanUrlController.text.trim(),
+          username: _usernameController.text.trim(),
+          password: _passwordController.text.trim(),
+        ),
+        was: widget.editConnection,
+      );
+
   Future<void> _saveConnection() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -431,31 +412,7 @@ class _WebDAVFormState extends State<_WebDAVForm> {
     });
 
     try {
-      String connectionName = _nameController.text.trim();
-
-      // 如果没有提供连接名称，自动生成
-      if (connectionName.isEmpty) {
-        final lanUrl = _urlController.text.trim();
-        final primaryAddress =
-            lanUrl.isNotEmpty ? lanUrl : _wanUrlController.text.trim();
-        final uri = Uri.parse(primaryAddress);
-        final username = _usernameController.text.trim();
-
-        if (username.isNotEmpty) {
-          connectionName = '${uri.host}@$username';
-        } else {
-          connectionName = uri.host;
-        }
-      }
-
-      final connection = WebDAVConnection(
-        id: widget.editConnection?.id,
-        name: connectionName,
-        url: _urlController.text.trim(),
-        wanUrl: _wanUrlController.text.trim(),
-        username: _usernameController.text.trim(),
-        password: _passwordController.text.trim(),
-      );
+      final connection = _connection();
 
       bool success;
       if (widget.onSave != null) {

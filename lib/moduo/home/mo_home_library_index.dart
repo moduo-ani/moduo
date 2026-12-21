@@ -11,6 +11,8 @@ import 'package:nipaplay/services/smb_service.dart';
 import 'package:nipaplay/services/webdav_service.dart';
 import 'package:nipaplay/utils/media_source_utils.dart';
 import 'package:path/path.dart' as p;
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_store.dart';
 
 /// 读媒体库文件夹里的视频，按所在文件夹分组（首页「最近添加」「还没开始看」
 /// 在番剧识别做好之前按文件夹算）。
@@ -83,13 +85,21 @@ abstract final class MoHomeLibraryIndex {
   static Future<MoLibraryStore> Function()? libraryStoreForTest;
 
   /// 一个视频所在文件夹里的全部视频（自然排序）。找「下一集」用。本机直接读；
-  /// WebDAV、SMB 列目录（有缓存，见 [siblingsOfWebDav]、[siblingsOfSmb]）；其他远程来源不找。
+  /// WebDAV、SMB 列目录（有缓存，见 [siblingsOfWebDav]、[siblingsOfSmb]）；另一台摩多查它给的清单，不联网；
+  /// 其他远程来源不找。
   static Future<List<String>> siblingsOf(String filePath) async {
     if (MediaSourceUtils.isNewWebDavPath(filePath)) {
       return siblingsOfWebDav(filePath);
     }
     if (MediaSourceUtils.isNewSmbPath(filePath)) {
       return siblingsOfSmb(filePath);
+    }
+    if (MoPeerPaths.isPeerPath(filePath)) {
+      try {
+        return await (await (libraryStoreForTest ?? MoLibraryStore.instance)()).peerSiblings(filePath);
+      } catch (_) {
+        return const <String>[];
+      }
     }
     if (_isUri(filePath)) return const <String>[];
     final parent = moParentOf(filePath);

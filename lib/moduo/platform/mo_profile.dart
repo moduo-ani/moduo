@@ -17,6 +17,7 @@ import 'package:shared_preferences_windows/shared_preferences_windows.dart';
 /// | 截图默认目录 | `图片\Moduo` | `图片\Moduo-test` |
 /// | 窗口标题 | `摩多` | `摩多 [test]` |
 /// | 远程访问默认端口 | 1280 | 1290 |
+/// | 远程访问绑定的地址 | 全部网卡 | 只绑回环（127.0.0.1） |
 /// | 局域网发现应答（UDP 32223） | 随远程访问启动 | 不启动 |
 ///
 /// **没设环境变量（或设成空串）时什么都不改**：不替换 path_provider，不碰偏好
@@ -87,6 +88,9 @@ class MoProfile {
   /// 是否随远程访问一起启动局域网发现应答（UDP 32223）。测试配置不启动：
   /// 端口是 `reuseAddress` 绑定的，两个实例都应答会让别的设备扫到两台「同一台」。
   static bool get lanDiscoveryEnabled => _name == null;
+
+  /// 远程访问是不是只绑回环。测试配置只给本机连，别的设备连不进来。
+  static bool get remoteAccessLoopbackOnly => _name != null;
 
   /// 读环境变量并生效。必须在任何代码碰 path_provider / SharedPreferences
   /// 之前调用（`main()` 第一件事）。重复调用无效。

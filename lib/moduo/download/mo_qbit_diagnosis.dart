@@ -1,3 +1,5 @@
+import 'package:nipaplay/moduo/download/mo_conn_text.dart';
+import 'package:nipaplay/moduo/download/mo_qbit_inbound.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
 
 /// 下载页的连接诊断。
@@ -118,10 +120,11 @@ class MoNetDiagnosis {
 
   /// 图标键 tooltip 用的短结论（「连接诊断：无法被连入」）。
   String? get shortHeadline => switch (headline) {
-        MoDiagText.headlineDisconnected => '未监听端口',
+        MoDiagText.headlinePortClosed => '端口没打开',
+        MoDiagText.headlineOffline => '没有连上网络',
         MoDiagText.headlineProxy => 'BT 连接走代理',
         MoDiagText.headlineDht => 'DHT 未工作',
-        MoDiagText.headlineFirewalled => '无法被连入',
+        MoDiagText.headlineBlocked => '外网连不进来',
         _ => null,
       };
 }
@@ -135,10 +138,11 @@ const moStallGrace = Duration(minutes: 10);
 class MoDiagText {
   MoDiagText._();
 
-  static const headlineDisconnected = '下载器未监听端口，无法建立连接';
+  static const headlinePortClosed = '端口没打开，可能被别的程序占用';
+  static const headlineOffline = '没有连上网络，连上以后才能下载和做种';
   static const headlineProxy = 'BT 连接走代理，无法被连入';
   static const headlineDht = 'DHT 未工作，磁力链接可能找不到用户';
-  static const headlineFirewalled = '无法被连入，下载和做种会变慢';
+  static const headlineBlocked = MoConnText.inboundNote;
   static const allGood = '连接正常';
 
   static List<String> adviceInbound(int? port) => [
@@ -167,11 +171,13 @@ class MoDiagText {
   static const footer = '仅诊断，不修改任何设置';
 }
 
-/// 整体诊断。[firewalledSince]：从什么时候起一直是 firewalled（摩多自己记的，null 表示不是）。
+/// 整体诊断。[log]：从下载器的日志里读出来的端口情况（没读时 null）。[firewalledSince]：从什么时候起一直是
+/// firewalled（摩多自己记的，null 表示不是）。
 MoNetDiagnosis moDiagnoseNetwork({
   required MoQbitServerState server,
   required MoQbitVersion? version,
   MoQbitNetPrefs? prefs,
+  MoPortLog? log,
   DateTime? firewalledSince,
   DateTime? now,
 }) {
@@ -179,17 +185,28 @@ MoNetDiagnosis moDiagnoseNetwork({
   final t = now ?? DateTime.now();
   final port = prefs?.listenPort;
   final items = <MoDiagItem>[];
-  switch (reach) {
-    case MoReachability.connected:
-      items.add(const MoDiagItem(id: 'reach', dot: MoDiagDot.ok, name: '入站连接', result: '正常'));
-    case MoReachability.firewalled:
-      items.add(MoDiagItem(
-          id: 'reach', dot: MoDiagDot.warning, name: '入站连接', result: '尚无入站连接', advice: MoDiagText.adviceInbound(port)));
-    case MoReachability.disconnected:
-      items.add(const MoDiagItem(
-          id: 'reach', dot: MoDiagDot.warning, name: '入站连接', result: '未监听端口', advice: MoDiagText.adviceListen));
-    case MoReachability.unknown:
-      break;
+  // 和设置 → 连接的「连入状态」同一个结论、同样的说法、同样颜色的圆点。
+  final inbound = moInboundOf(
+    running: true,
+    reachability: reach,
+    log: log,
+    portForwarding: prefs?.portForwarding,
+    btViaProxy: prefs?.btViaProxy,
+    firewalledSince: firewalledSince,
+    now: t,
+  );
+  if (inbound.state != MoInboundState.unknown) {
+    items.add(MoDiagItem(
+      id: 'reach',
+      dot: inbound.dot,
+      name: '入站连接',
+      result: MoConnText.inboundTitle(inbound),
+      advice: switch (inbound.state) {
+        MoInboundState.waiting || MoInboundState.blocked => MoDiagText.adviceInbound(port),
+        MoInboundState.portClosed => MoDiagText.adviceListen,
+        _ => const [],
+      },
+    ));
   }
   final dht = server.dhtNodes;
   final dhtDown = dht == 0 && prefs?.dhtEnabled != false;
@@ -210,9 +227,14 @@ MoNetDiagnosis moDiagnoseNetwork({
   }
   final upnp = prefs?.portForwarding;
   if (upnp != null) {
+    final mapping = log?.mapping;
     items.add(upnp
-        ? const MoDiagItem(id: 'upnp', dot: MoDiagDot.ok, name: '端口映射', result: '已开启（UPnP / NAT-PMP），是否生效取决于路由器')
-        : const MoDiagItem(id: 'upnp', dot: MoDiagDot.neutral, name: '端口映射', result: '已关闭'));
+        ? MoDiagItem(
+            id: 'upnp',
+            dot: mapping == MoPortMapping.mapped ? MoDiagDot.ok : MoDiagDot.neutral,
+            name: '端口映射',
+            result: MoConnText.mappingResult(mapping))
+        : const MoDiagItem(id: 'upnp', dot: MoDiagDot.neutral, name: '端口映射', result: MoConnText.mappingOff));
   }
   final viaProxy = prefs?.btViaProxy;
   if (prefs?.proxyOn == false) {
@@ -223,18 +245,18 @@ MoNetDiagnosis moDiagnoseNetwork({
     items.add(const MoDiagItem(
         id: 'proxy', dot: MoDiagDot.warning, name: '下载器的代理', result: 'BT 连接走代理，无法被连入', advice: MoDiagText.adviceProxy));
   }
-  // 一句话结论：按要紧程度取第一个。firewalled 刚启动时不算（过了 [moFirewalledGrace] 才算）。
-  final firewalledLong =
-      reach == MoReachability.firewalled && firewalledSince != null && t.difference(firewalledSince) >= moFirewalledGrace;
-  final headline = reach == MoReachability.disconnected
-      ? MoDiagText.headlineDisconnected
-      : viaProxy == true
-          ? MoDiagText.headlineProxy
-          : dhtDown
-              ? MoDiagText.headlineDht
-              : firewalledLong
-                  ? MoDiagText.headlineFirewalled
-                  : null;
+  // 一句话结论：按要紧程度取第一个。「外网连不进来」算不算问题看它的圆点颜色（[moInboundDots]，现在不算）。
+  final headline = inbound.state == MoInboundState.portClosed
+      ? MoDiagText.headlinePortClosed
+      : inbound.state == MoInboundState.offline
+          ? MoDiagText.headlineOffline
+          : viaProxy == true
+              ? MoDiagText.headlineProxy
+              : dhtDown
+                  ? MoDiagText.headlineDht
+                  : inbound.state == MoInboundState.blocked && inbound.dot == MoDiagDot.warning
+                      ? MoDiagText.headlineBlocked
+                      : null;
   return MoNetDiagnosis(reachability: reach, dhtNodes: dht, ipv6: ipv6, prefs: prefs, items: items, headline: headline);
 }
 

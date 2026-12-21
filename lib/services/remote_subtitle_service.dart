@@ -22,6 +22,8 @@ import 'package:nipaplay/moduo/remote/mo_remote_host_tokens.dart';
 import 'package:nipaplay/moduo/media/mo_subtitle_match.dart';
 import 'package:nipaplay/moduo/player/mo_media_title.dart';
 import 'package:nipaplay/moduo/player/mo_webdav_fonts.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 sealed class RemoteSubtitleCandidate {
   const RemoteSubtitleCandidate();
@@ -56,7 +58,7 @@ class WebDavRemoteSubtitleCandidate extends RemoteSubtitleCandidate {
   });
 
   @override
-  String get sourceLabel => 'WebDAV: ${connection.name}';
+  String get sourceLabel => 'WebDAV: ${MoSourceName.webdav(connection)}';
 }
 
 class SmbRemoteSubtitleCandidate extends RemoteSubtitleCandidate {
@@ -77,7 +79,7 @@ class SmbRemoteSubtitleCandidate extends RemoteSubtitleCandidate {
   });
 
   @override
-  String get sourceLabel => 'SMB: ${connection.name}';
+  String get sourceLabel => 'SMB: ${MoSourceName.smb(connection)}';
 }
 
 class DandanplayRemoteSubtitleCandidate extends RemoteSubtitleCandidate {
@@ -191,6 +193,7 @@ class RemoteSubtitleService {
 
   bool isPotentialRemoteVideoPath(String videoPath) {
     if (videoPath.isEmpty) return false;
+    if (MoPeerPaths.isPeerPath(videoPath)) return true;
     if (_parseManagedLibraryStreamUrl(videoPath) != null) return true;
     if (_parseSharedRemoteStreamUrl(videoPath) != null) return true;
     final resolvedPath = _resolveManagedStreamPath(videoPath);
@@ -210,12 +213,18 @@ class RemoteSubtitleService {
   }
 
   String resolveVideoPathForMatching(String videoPath) {
-    return _resolveManagedStreamPath(videoPath);
+    // 摩多：另一台摩多上的文件，换成它现在的地址再找（下面两处一样）。
+    return _resolveManagedStreamPath(MoPeerPaths.resolve(videoPath));
   }
 
   Future<List<RemoteSubtitleCandidate>> listCandidatesForVideo(
       String videoPath) async {
     if (kIsWeb || videoPath.isEmpty) return const [];
+    if (MoPeerPaths.isPeerPath(videoPath)) {
+      final url = await MoPeerPaths.streamUrlOfLoaded(videoPath);
+      if (url == null) return const [];
+      videoPath = url;
+    }
 
     List<RemoteSubtitleCandidate> candidates;
     final managedStream = _parseManagedLibraryStreamUrl(videoPath);

@@ -93,6 +93,17 @@ class LocalMediaManagementApi {
     '.flac',
     '.aac',
     '.wav',
+    // 摩多：媒体库还认的视频格式，别的摩多要能播清单里的每一个。
+    '.wmv',
+    '.m2ts',
+    '.mts',
+    '.rmvb',
+    '.rm',
+    '.3gp',
+    '.ogv',
+    '.iso',
+    '.vob',
+    '.f4v',
   };
   static const Map<String, int> _subtitleExtensionPriority = {
     '.ass': 0,

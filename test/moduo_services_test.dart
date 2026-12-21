@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:nipaplay/moduo/discover/mo_discover.dart';
 import 'package:nipaplay/moduo/moduo_services.dart';
 import 'package:nipaplay/services/dandanplay_http_client.dart';
 import 'package:nipaplay/services/dandanplay_service.dart';
@@ -162,9 +163,13 @@ void main() {
       expect(recorder.seen, isEmpty);
     });
 
-    test('启动时的连通性检测：联网识别（自己关了；默认开）和找番都关着时一个请求都不发，结果是「未检测」', () async {
+    test('启动时的连通性检测：联网识别和找番都自己关了时一个请求都不发，结果是「未检测」', () async {
+      SharedPreferences.setMockInitialValues(
+          {MoRecognitionSettings.enabledKey: false, MoDiscoverSettings.enabledKey: false, MoDiscoverSettings.defaultOnKey: true});
       await MoRecognitionSettings.instance.load();
+      await MoDiscoverSettings.instance.load();
       expect(MoRecognitionSettings.instance.enabled, isFalse);
+      expect(MoDiscoverSettings.instance.enabled, isFalse);
       final recorder = _Recorder();
       await _recording(
         recorder,

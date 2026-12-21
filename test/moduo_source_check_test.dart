@@ -83,19 +83,20 @@ void main() {
     expect(MoLiveGuard.blocked, isEmpty);
   });
 
-  test('底座的连接状态检测：全新安装时识别默认开，启动检测只测现在的番剧资料来源；弹弹play 不测', () async {
+  test('底座的连接状态检测：全新安装时识别、找番默认开，启动检测只测现在的番剧资料来源；弹弹play 不测', () async {
     await MoRecognitionSettings.instance.load();
     await MoDiscoverSettings.instance.load();
     expect(MoRecognitionSettings.instance.enabled, isTrue);
-    expect(MoDiscoverSettings.instance.enabled, isFalse);
+    expect(MoDiscoverSettings.instance.enabled, isTrue);
     await ServerConnectivityService.instance.checkConnectivity();
     expect(ServerConnectivityService.instance.bangumiAvailable, isFalse, reason: '全新安装的来源是摩多服务，测试里被拦下');
     expect(ServerConnectivityService.instance.dandanplayAvailable, isNull, reason: '弹弹play 不测（底座的弹弹play 客户端没有服务器）');
     expect(MoLiveGuard.blocked, {'api.moduo.tv'}, reason: '只有番剧资料来源这一个');
   });
 
-  test('底座的连接状态检测：自己关了识别、找番也没开过时启动检测一个请求都不发，Bangumi 是「未检测」', () async {
-    SharedPreferences.setMockInitialValues({MoRecognitionSettings.enabledKey: false});
+  test('底座的连接状态检测：自己关了识别和找番时启动检测一个请求都不发，Bangumi 是「未检测」', () async {
+    SharedPreferences.setMockInitialValues(
+        {MoRecognitionSettings.enabledKey: false, MoDiscoverSettings.enabledKey: false, MoDiscoverSettings.defaultOnKey: true});
     await MoRecognitionSettings.instance.load();
     await MoDiscoverSettings.instance.load();
     expect(MoRecognitionSettings.instance.enabled, isFalse);

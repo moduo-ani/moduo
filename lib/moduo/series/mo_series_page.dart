@@ -28,7 +28,6 @@ import 'package:nipaplay/moduo/library/mo_series_index.dart';
 import 'package:nipaplay/moduo/library/mo_series_other_files.dart';
 import 'package:nipaplay/moduo/media/mo_media_display_name.dart';
 import 'package:nipaplay/moduo/media/mo_release_name.dart';
-import 'package:nipaplay/moduo/media/mo_source_names.dart';
 import 'package:nipaplay/moduo/meta/mo_meta_store.dart';
 import 'package:nipaplay/moduo/net/mo_net.dart';
 import 'package:nipaplay/moduo/people/mo_people_models.dart';
@@ -47,6 +46,10 @@ import 'package:nipaplay/moduo/tracking/mo_bangumi_sync.dart';
 import 'package:nipaplay/moduo/tracking/mo_tracking.dart';
 import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
+import 'package:nipaplay/moduo/subscribe/mo_auto_download.dart';
+import 'package:nipaplay/moduo/subscribe/mo_auto_download_view.dart';
 
 /// 番剧详情页的文字。
 abstract final class MoSeriesText {
@@ -95,8 +98,13 @@ abstract final class MoSeriesText {
   static const tabRelated = '关联';
   static const menuFiles = '文件';
   static const subscribedTag = '已订阅';
-  static String localLine(int n, String size, String source) => '本机有 $n 集 · $size · $source';
-  static String localFilesLine(int n, String size, String source) => '本机有 $n 个文件 · $size · $source';
+  static String localLine(int n, String size, String source) => '$n 集 · $size · $source';
+  static String localFilesLine(int n, String size, String source) => '$n 个文件 · $size · $source';
+
+  /// 另一台摩多连不上：[all] 是有文件的集全在那台上；不是时 [n] 只数别处没有的。[why] 是「连不上」或「的访问令牌不对」。
+  static String peerDown(String names, int n, {required bool all, String why = '连不上'}) =>
+      '$names$why，${all ? '这' : '有'} $n 集暂时播不了';
+  static const peerTokenWrong = '的访问令牌不对';
   static String sources(int n) => '$n 个来源';
   static String noLocalLine(int aired) => '已放送 $aired 集 · 本机没有文件';
 
@@ -310,6 +318,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
   void initState() {
     super.initState();
     _epSel.addListener(_rebuild);
+    MoPeerSync.instance.addListener(_rebuild);
     _tracking.addListener(_reloadRecord);
     _sync.addListener(_reloadRecord);
     _account.addListener(_rebuild);
@@ -389,6 +398,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
   void dispose() {
     _remember();
     _epSel.removeListener(_rebuild);
+    MoPeerSync.instance.removeListener(_rebuild);
     _epSel.dispose();
     _epListFocus.dispose();
     _scroll.dispose();
@@ -642,8 +652,15 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
 
   int get _total => _item.eps > 0 ? _item.eps : _mains.length;
 
-  MoSubjectFile? _pickFile(List<MoSubjectFile> files) {
-    if (files.isEmpty) return null;
+  /// 在一台现在连不上的摩多上，放不了。
+  static bool _down(MoSubjectFile f) => MoPeerSync.instance.unreachableFile(f);
+
+  MoSubjectFile? _pickFile(List<MoSubjectFile> all) {
+    if (all.isEmpty) return null;
+    // 这台自己的来源里有时放自己的；都在别的电脑上时，先挑连得上的。
+    var files = [for (final f in all) if (f.source.kind.ownedHere) f];
+    if (files.isEmpty) files = [for (final f in all) if (!_down(f)) f];
+    if (files.isEmpty) files = all;
     // 同一集几个文件：播上次播过的那个，没播过就播第一个。
     MoSubjectFile? best;
     DateTime? bestAt;
@@ -771,7 +788,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
 
   void _play(_EpRow row) {
     final f = row.file;
-    if (f == null) return;
+    if (f == null || _down(f)) return;
     final hook = MoSeriesPage.debugPlay;
     if (hook != null) return hook(f.playablePath);
     unawaited(moPlayVideoPath(f.playablePath));
@@ -1242,7 +1259,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
           label: next == null && target.watched ? MoSeriesText.replay(_num(target.number)) : MoSeriesText.play(_num(target.number)),
           icon: Icons.play_arrow_rounded,
           kind: MoButtonKind.primary,
-          onTap: () => _play(target),
+          onTap: _down(target.file!) ? null : () => _play(target),
         ),
         note,
       );
@@ -1393,10 +1410,14 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
     return text(s.syncing ? MoSeriesText.syncing : MoSeriesText.localOnly);
   }
 
-  String _sourceName(MoSubjectFile f) => switch (f.source.kind) {
-        MoSourceKind.local => '本机',
-        _ => moConnectionNameOf(f.playablePath) ?? (f.source.kind == MoSourceKind.webdav ? 'WebDAV' : 'SMB'),
-      };
+  bool _retryingPeers = false;
+
+  /// 「重试」：把这部番所在的、现在连不上的几台再连一次。
+  Future<void> _retryPeers(List<MoPeer> peers) async {
+    setState(() => _retryingPeers = true);
+    await Future.wait([for (final p in peers) MoPeerSync.instance.sync(p.host.id, fresh: true)]);
+    if (mounted) setState(() => _retryingPeers = false);
+  }
 
   /// 「剧集」页签：第一行是原来的「文件」卡片（一句灰字和两个键），下面是剧集列表，「其他文件」接在后面。
   /// 有没有本机文件都列。
@@ -1404,10 +1425,23 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
     final c = context.mo;
     final files = _files;
     String line;
-    if (hasFiles) {
+    // 一个来源一个名字；两个本机文件夹名字可能一样，照样算两个。
+    final sources = {for (final f in files) f.source.key: f.source}.values.toList();
+    // 悬停：只有一个来源时写它在哪儿，几个来源时一行一个。
+    final where = sources.length == 1 ? MoSourceName.where(sources.single) : sources.map(MoSourceName.line).join('\n');
+    // 放不了的集：几个来源里都有的算别处那份，只数那几台独有的。
+    final stuck = [for (final r in rows) if (r.file != null && _down(r.file!)) r.file!];
+    final down = <String, MoPeer>{
+      for (final f in stuck)
+        if (MoPeerSync.instance.peerOf(f.source) case final p?) p.host.id: p,
+    };
+    if (stuck.isNotEmpty) {
+      final token = down.isNotEmpty && down.values.every((p) => p.state == MoPeerState.badToken);
+      line = MoSeriesText.peerDown({for (final f in stuck) MoSourceName.of(f.source)}.join('、'), stuck.length,
+          all: stuck.length == rows.where((r) => r.file != null).length, why: token ? MoSeriesText.peerTokenWrong : '连不上');
+    } else if (hasFiles) {
       final size = _bytes(files.fold<int>(0, (a, f) => a + f.size));
-      final sources = {for (final f in files) _sourceName(f)};
-      final source = sources.length > 1 ? MoSeriesText.sources(sources.length) : sources.single;
+      final source = sources.length > 1 ? MoSeriesText.sources(sources.length) : MoSourceName.of(sources.single);
       line = _mains.isEmpty
           ? MoSeriesText.localFilesLine(files.length, size, source)
           : MoSeriesText.localLine(rows.where((r) => r.file != null).length, size, source);
@@ -1420,21 +1454,26 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
           ? MoSeriesText.noLocal
           : MoSeriesText.noLocalLine(rows.where((r) => r.airdate != null && !r.airdate!.isAfter(now)).length);
     }
-    final first = files.isEmpty ? null : files.first;
+    // 「打开文件夹」只开得了这台电脑上的。
+    final first = files.where((f) => f.source.kind == MoSourceKind.local).firstOrNull;
     final other = _otherSection(context);
+    final lineText = Text(line,
+        key: const ValueKey('mo-series-files-line'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: MoText.num(MoText.caption).copyWith(color: stuck.isEmpty ? c.textTertiary : c.statusWarning));
     return Column(key: const ValueKey('mo-series-episodes'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const SizedBox(height: MoSpace.s5),
       SizedBox(
         height: 32,
         child: Row(children: [
           Expanded(
-            child: Text(line,
-                key: const ValueKey('mo-series-files-line'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: MoText.num(MoText.caption).copyWith(color: c.textTertiary)),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: where.isEmpty ? lineText : Tooltip(message: where, child: lineText),
+            ),
           ),
-          if (first != null && first.source.kind == MoSourceKind.local) ...[
+          if (first != null) ...[
             const SizedBox(width: MoSpace.s4),
             MoButton(
               key: const ValueKey('mo-series-open-folder'),
@@ -1447,7 +1486,16 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
               },
             ),
           ],
-          if (hasFiles && widget.onShowFiles != null) ...[
+          if (stuck.isNotEmpty) ...[
+            const SizedBox(width: MoSpace.s3),
+            MoButton(
+              key: const ValueKey('mo-series-peer-retry'),
+              label: MoSeriesText.retry,
+              kind: MoButtonKind.ghost,
+              small: true,
+              onTap: _retryingPeers ? null : () => unawaited(_retryPeers(down.values.toList())),
+            ),
+          ] else if (hasFiles && widget.onShowFiles != null) ...[
             const SizedBox(width: MoSpace.s3),
             MoButton(
               key: const ValueKey('mo-series-show-files'),
@@ -1497,10 +1545,11 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
   }
 
   /// 一个文件在「…」菜单里的写法：字幕组和规格；都认不出时写文件名。
+  /// 另一台摩多上的后面加它的名字（两边常常是同一个版本，光看规格分不出来）。
   String _fileLabel(MoSubjectFile f) {
     final n = MoReleaseName.parse(f.name);
     final parts = [if (n.groups.isNotEmpty) n.groups.join('&'), if (n.resolution != null) n.resolution!];
-    return parts.isEmpty ? f.name : parts.join(' · ');
+    return [parts.isEmpty ? f.name : parts.join(' · '), if (!f.source.kind.ownedHere) MoSourceName.of(f.source)].join(' · ');
   }
 
   String _epKey(_EpRow r) => 'ep:${_num(r.number)}';
@@ -1552,6 +1601,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
     final current = r.file != null && !r.watched && r.started;
     final h = r.history;
     final progress = current && h != null && h.duration > 0 ? (h.lastPosition / h.duration).clamp(0.0, 1.0) : 0.0;
+    final down = r.file != null && _down(r.file!);
     Color nameColor;
     Widget status;
     Widget? action;
@@ -1599,8 +1649,11 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
           style: MoText.num(MoText.caption).copyWith(color: c.textTertiary));
     }
     if (r.file != null) {
-      action = MoIconButton(icon: Icons.play_arrow_rounded, tooltip: MoSeriesText.play(_num(r.number)), small: true, onTap: () => _play(r));
+      action = MoIconButton(
+          icon: Icons.play_arrow_rounded, tooltip: MoSeriesText.play(_num(r.number)), small: true, onTap: down ? null : () => _play(r));
     }
+    // 在连不上的那台电脑上：名字变灰；看完情况、放送日期照常。
+    if (down) nameColor = c.textTertiary;
     final key = _epKey(r);
     final selected = _epSel.contains(key);
     // 单击只选中、双击（或焦点在列表上时回车）才打开；行尾的播放键单击照旧直接播
@@ -1621,7 +1674,8 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
         child: Container(
         height: 40,
         color: selected ? c.stateSelected : (!current && hovered ? c.stateHover : Colors.transparent),
-        child: Stack(children: [
+        // 撑满 40 高，一行里的字和行尾的键都上下居中
+        child: Stack(fit: StackFit.expand, children: [
           if (current)
             Positioned.fill(
               child: FractionallySizedBox(
@@ -1663,7 +1717,9 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
               SizedBox(
                   key: ValueKey('mo-series-ep-state-${_num(r.number)}'),
                   width: _epStateWidth,
-                  child: Align(alignment: Alignment.centerLeft, child: ExcludeSemantics(child: status))),
+                  // heightFactor 1：这一格只和自己的内容一样高。不加的话它撑满整行，看完情况是空的时候
+                  // 没有基线，同一行的文字就贴到顶上去了。
+                  child: Align(alignment: Alignment.centerLeft, heightFactor: 1, child: ExcludeSemantics(child: status))),
             ]),
           ),
           const SizedBox(width: MoSpace.s5),
@@ -1703,7 +1759,13 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
         onMark: () => unawaited(_markOne(r, !r.watched)),
         files: [
           if (r.files.length > 1)
-            for (final f in r.files) (label: _fileLabel(f), size: _bytes(f.size), current: identical(f, r.file), play: () => unawaited(moPlayVideoPath(f.playablePath))),
+            for (final f in r.files)
+              (
+                label: _fileLabel(f),
+                size: _bytes(f.size),
+                current: identical(f, r.file),
+                play: _down(f) ? null : () => unawaited(moPlayVideoPath(f.playablePath)),
+              ),
         ],
       );
 
@@ -1745,6 +1807,17 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
     ]);
   }
 
+  /// 打开时和下载页一样，先问要不要下载已出的几集。
+  Future<void> _toggleAuto(MoSubscription sub, bool on) async {
+    final subs = widget.discover.subs;
+    if (on) {
+      await moEnableAuto(context, subs, sub, MoAutoDownloader.instance, onTasks: widget.onOpenDownloads);
+    } else {
+      await subs.setAuto(sub, false);
+    }
+    _rebuild();
+  }
+
   /// 「订阅」里的一条（高 56）：实心铃铛、字幕组、规格，右边「自动下载」加开关、「订阅设置」（去下载页的订阅详情）。
   /// 开关的行为和原来右栏订阅卡片上的一样。
   Widget _subscriptionRow(BuildContext context, MoSubscription sub, {required bool first}) {
@@ -1771,7 +1844,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
           key: first ? const ValueKey('mo-series-auto') : ValueKey('mo-series-auto-${sub.id}'),
           value: sub.rule.auto,
           semanticLabel: MoSeriesText.autoDownload,
-          onChanged: (v) => unawaited(widget.discover.subs.setAuto(sub, v).then((_) => _rebuild())),
+          onChanged: (v) => unawaited(_toggleAuto(sub, v)),
         ),
         const SizedBox(width: MoSpace.s5),
         MoButton(
@@ -1836,10 +1909,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
     final f = o.file;
     final where = f.dirPath.isNotEmpty
         ? f.dirPath
-        : switch (f.source.kind) {
-            MoSourceKind.local => '本机',
-            _ => moConnectionNameOf(f.playablePath) ?? (f.source.kind == MoSourceKind.webdav ? 'WebDAV' : 'SMB'),
-          };
+        : MoSourceName.of(f.source);
     final sub = [where, if (o.waiting) MoSeriesText.otherWaiting, if (o.otherTitle != null) o.otherTitle!].join(' · ');
     return Container(
       key: ValueKey('mo-series-other-file-${f.relPath}'),
@@ -1884,7 +1954,7 @@ class _MoEpisodeMenu extends StatefulWidget {
   final String number;
   final String markLabel;
   final VoidCallback onMark;
-  final List<({String label, String size, bool current, VoidCallback play})> files;
+  final List<({String label, String size, bool current, VoidCallback? play})> files;
 
   @override
   State<_MoEpisodeMenu> createState() => _MoEpisodeMenuState();
@@ -1903,7 +1973,7 @@ class _MoEpisodeMenuState extends State<_MoEpisodeMenu> {
   Widget build(BuildContext context) {
     final c = context.mo;
     final check = MoSize.icon.sm;
-    Widget item({required String key, required String label, required VoidCallback onTap, bool current = false, String? trailing}) => moMenuItemTheme(
+    Widget item({required String key, required String label, required VoidCallback? onTap, bool current = false, String? trailing}) => moMenuItemTheme(
           context,
           MenuItemButton(
             key: ValueKey(key),
@@ -1913,7 +1983,8 @@ class _MoEpisodeMenuState extends State<_MoEpisodeMenu> {
             trailingIcon: trailing == null ? null : Text(trailing, style: MoText.num(MoText.caption).copyWith(color: c.textTertiary)),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 240),
-              child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.bodySm.copyWith(color: c.textPrimary)),
+              child: Text(label,
+                  maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.bodySm.copyWith(color: onTap == null ? c.textDisabled : c.textPrimary)),
             ),
           ),
         );

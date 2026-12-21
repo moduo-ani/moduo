@@ -16,6 +16,7 @@ import 'package:nipaplay/moduo/shell/mo_split_view.dart';
 import 'package:nipaplay/moduo/theme/mo_theme.dart';
 import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 import 'package:nipaplay/settings/unified_settings_entries.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 abstract final class MoUnrecognizedText {
   static const title = '未识别的文件';
@@ -154,7 +155,7 @@ class _MoUnrecognizedPageState extends State<MoUnrecognizedPage> {
   Widget _row(BuildContext context, MoFolderFile f) {
     final c = context.mo;
     final node = widget.index.nodeOf(moFolderKey(f.source, f.dirPath));
-    final where = [moSourceDisplayName(f.source), if (f.dirPath.isNotEmpty) f.dirPath].join(' · ');
+    final where = [MoSourceName.of(f.source), if (f.dirPath.isNotEmpty) f.dirPath].join(' · ');
     return MoPressable(
       key: ValueKey('mo-unrecognized-${f.source.key}|${f.relPath}'),
       onTap: node == null ? null : () => widget.onOpenFolder(node.key),

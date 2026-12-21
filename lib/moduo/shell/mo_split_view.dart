@@ -558,6 +558,7 @@ class MoMiddleRow extends StatelessWidget {
     this.trailingText,
     this.dimmed = false,
     this.tooltip,
+    this.semanticLabel,
     this.focusNode,
     this.subtitle,
     this.indent = 0,
@@ -593,6 +594,9 @@ class MoMiddleRow extends StatelessWidget {
   /// 名字用 `text.tertiary`（比如本机没有文件、只是在追的番）。
   final bool dimmed;
   final String? tooltip;
+
+  /// 读屏念的；不给就念 [label]。
+  final String? semanticLabel;
   final FocusNode? focusNode;
 
   @override
@@ -614,7 +618,7 @@ class MoMiddleRow extends StatelessWidget {
         child: MoPressable(
         onTap: onTap,
         selected: selected,
-        semanticLabel: label,
+        semanticLabel: semanticLabel ?? label,
         tooltip: tooltip,
         focusInset: true,
         focusNode: focusNode,

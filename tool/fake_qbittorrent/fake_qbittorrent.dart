@@ -55,6 +55,9 @@ class FakeQbittorrent {
   /// `server_state.connection_status`：connected / firewalled / disconnected。
   String connectionStatus = 'connected';
 
+  /// `log/main` 的内容（按顺序，编号就是下标）。时间是从 1970 起的秒（和真的一样）。
+  final log = <({int time, String message})>[];
+
   /// `server_state.dht_nodes`。
   int dhtNodes = 312;
 
@@ -352,6 +355,11 @@ class FakeQbittorrent {
           return _send(res, 200, apiVersion);
         case '/api/v2/app/defaultSavePath':
           return _send(res, 200, defaultSavePath);
+        case '/api/v2/log/main':
+          final after = int.tryParse(fields['last_known_id'] ?? '') ?? -1;
+          return _json(res, [
+            for (var i = after + 1; i < log.length; i++) {'id': i, 'timestamp': log[i].time, 'type': 1, 'message': log[i].message},
+          ]);
         case '/api/v2/sync/maindata':
           return _json(res, _sync(int.tryParse(fields['rid'] ?? '0') ?? 0));
         case '/api/v2/torrents/info':

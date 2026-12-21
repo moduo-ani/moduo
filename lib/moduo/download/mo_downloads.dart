@@ -10,6 +10,7 @@ import 'package:nipaplay/moduo/download/mo_downloads_settings.dart';
 import 'package:nipaplay/moduo/download/mo_managed_qbit.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_client.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_diagnosis.dart';
+import 'package:nipaplay/moduo/download/mo_qbit_inbound.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
 import 'package:nipaplay/moduo/download/mo_tracker_supplement.dart';
 import 'package:nipaplay/moduo/download/mo_torrent_fetch.dart';
@@ -152,6 +153,10 @@ class MoDownloads extends ChangeNotifier {
   /// 每次一个增量的 sync/maindata（回环地址）加读一次来源目录表；都下完了就不再查。
   static const activeLocalInterval = Duration(seconds: 10);
   static const retryInterval = Duration(seconds: 10);
+
+  /// 设置 → 连接开着时（看「连入状态」）多久同步一次、多久读一次下载器的日志。
+  static const watchInterval = Duration(seconds: 5);
+  static const logInterval = Duration(seconds: 30);
 
   MoQbitClient? _client;
   final MoQbitSyncState _sync = MoQbitSyncState();
@@ -374,6 +379,7 @@ class MoDownloads extends ChangeNotifier {
     _client?.close();
     _client = null;
     _sync.reset();
+    _resetPortLog();
     _version = null;
     final endpoint = await source.endpoint();
     if (endpoint == null) {
@@ -402,6 +408,7 @@ class MoDownloads extends ChangeNotifier {
     try {
       _version = await c.connect();
       _sync.reset();
+      _resetPortLog();
       _setConnection(MoDownloadsConnection.connected);
       MoStartupTrace.mark('downloader-connected', once: true);
       if (isLocal) await _autoMapLocal(c);
@@ -479,6 +486,25 @@ class MoDownloads extends ChangeNotifier {
     _schedule();
   }
 
+  /// 设置 → 连接开着 / 关了：开着时同步下载器的状态，并读它的日志（「连入状态」那一行）。
+  void setWatchingInbound(bool on) {
+    if (_watchingInbound == on) return;
+    _watchingInbound = on;
+    if (!on) {
+      _schedule();
+      return;
+    }
+    if (!_loaded) {
+      unawaited(load());
+      return;
+    }
+    if (_connection == MoDownloadsConnection.connected) {
+      unawaited(_refreshNow().whenComplete(_schedule));
+    } else {
+      _schedule();
+    }
+  }
+
   bool get _needsBackground => _sync.torrents.any((t) => t.addedByModuo && !t.finished);
 
   /// 后台查的间隔：下载器在本机时快一些（[activeLocalInterval]），远程的照旧 60 秒。
@@ -489,9 +515,13 @@ class MoDownloads extends ChangeNotifier {
     _timer = null;
     if (_client == null || _disposed) return;
     final Duration? every = switch (_connection) {
-      MoDownloadsConnection.connected => _visible ? visibleInterval : (_needsBackground ? _backgroundEvery : null),
+      MoDownloadsConnection.connected => _visible
+          ? visibleInterval
+          : _watchingInbound
+              ? watchInterval
+              : (_needsBackground ? _backgroundEvery : null),
       MoDownloadsConnection.unreachable || MoDownloadsConnection.connecting =>
-        _visible ? retryInterval : (_needsBackground ? backgroundInterval : null),
+        _visible || _watchingInbound ? retryInterval : (_needsBackground ? backgroundInterval : null),
       // 密码不对、被封：不自动再试，等用户改设置。
       _ => null,
     };
@@ -509,8 +539,12 @@ class MoDownloads extends ChangeNotifier {
   Duration? get debugNextInterval {
     if (_timer == null) return null;
     return switch (_connection) {
-      MoDownloadsConnection.connected => _visible ? visibleInterval : _backgroundEvery,
-      _ => _visible ? retryInterval : backgroundInterval,
+      MoDownloadsConnection.connected => _visible
+          ? visibleInterval
+          : _watchingInbound
+              ? watchInterval
+              : _backgroundEvery,
+      _ => _visible || _watchingInbound ? retryInterval : backgroundInterval,
     };
   }
 
@@ -529,7 +563,10 @@ class MoDownloads extends ChangeNotifier {
     if (c == null) return;
     MoStartupTrace.mark('bg dl-poll');
     try {
-      final data = await c.syncMainData(_sync.rid);
+      final known = _sync.rid;
+      final data = await c.syncMainData(known);
+      // 接着上次的编号要、却给了全量：下载器重启过，日志的编号也从头来了。
+      if (known > 0 && data['full_update'] == true) _resetPortLog();
       final changed = _sync.apply(data);
       if (_connection != MoDownloadsConnection.connected) _setConnection(MoDownloadsConnection.connected);
       if (changed) {
@@ -541,6 +578,7 @@ class MoDownloads extends ChangeNotifier {
         notifyListeners();
       }
       _trackStalls();
+      if (_watchingInbound) await _readPortLog(c);
       await _checkFinished();
       await _supplementPendingTorrents();
     } on MoQbitException catch (e) {
@@ -553,6 +591,42 @@ class MoDownloads extends ChangeNotifier {
   // ------------------------------------------------------------------
 
   DateTime? _firewalledSince;
+  bool _watchingInbound = false;
+
+  /// 从下载器的日志里攒出来的端口情况（只在内存里）；还没读到过时 null。
+  MoPortLog? _portLog;
+  DateTime? _logReadAt;
+
+  void _resetPortLog() {
+    _portLog = null;
+    _logReadAt = null;
+  }
+
+  /// 读日志里新的那几条；隔 [logInterval] 才读一次（[force] 时马上读）。读不到不算出错。
+  Future<void> _readPortLog(MoQbitClient c, {bool force = false}) async {
+    final now = _clock(), last = _logReadAt;
+    if (!force && last != null && now.difference(last) < logInterval) return;
+    _logReadAt = now;
+    try {
+      final log = _portLog ?? MoPortLog();
+      log.addAll(await c.logAfter(log.lastId));
+      _portLog = log;
+      // 没有新内容也要重画：「已等 N 分钟」在走。
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// 别人连不连得进来。[portForwarding]：设置页传开关现在的样子，不传时用最近一次从下载器读到的。
+  MoInbound inboundWith({bool? portForwarding}) => moInboundOf(
+        running: connection == MoDownloadsConnection.connected,
+        reachability: moReachabilityOf(server.connection),
+        log: _portLog,
+        portForwarding: portForwarding ?? lastNetPrefs?.portForwarding,
+        btViaProxy: lastNetPrefs?.btViaProxy,
+        firewalledSince: _firewalledSince,
+        now: _clock(),
+      );
+
   final Map<String, DateTime> _stalledSince = {};
 
   /// 记下从什么时候起一直是 firewalled、每个任务从什么时候起不动（只在内存里）。
@@ -589,6 +663,7 @@ class MoDownloads extends ChangeNotifier {
     try {
       final p = MoQbitNetPrefs.parse(await c.preferences());
       lastNetPrefs = p;
+      await _readPortLog(c, force: true);
       return p;
     } catch (_) {
       return null;
@@ -605,6 +680,7 @@ class MoDownloads extends ChangeNotifier {
         server: _sync.server,
         version: _version,
         prefs: prefs ?? lastNetPrefs,
+        log: _portLog,
         firewalledSince: _firewalledSince,
         now: _clock(),
       );

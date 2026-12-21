@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:nipaplay/moduo/media/mo_media_display_name.dart';
 import 'package:nipaplay/moduo/library/mo_add_source.dart';
 import 'package:nipaplay/moduo/library/mo_library_nfo_writer.dart';
 import 'package:nipaplay/moduo/library/mo_library_recognition.dart';
@@ -23,6 +24,7 @@ import 'package:nipaplay/utils/globals.dart' as globals;
 import 'package:nipaplay/widgets/in_view_dialog.dart';
 import 'package:nipaplay/moduo/net/mo_net.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 文案（「媒体来源 · 扫描范围」）。
 abstract final class MoScanScopeText {
@@ -141,6 +143,7 @@ String _kindTag(MoSourceKind kind) => switch (kind) {
       MoSourceKind.local => MoScanScopeText.localTag,
       MoSourceKind.webdav => 'WebDAV',
       MoSourceKind.smb => 'SMB',
+      MoSourceKind.moduo => moPeerSourceLabel,
     };
 
 /// 「11 月 14 日 10:32」；今年以外加年份。
@@ -154,7 +157,7 @@ String moScanTime(DateTime t, {DateTime? now}) {
 /// 设置 → 媒体来源的第一组「扫描范围」。
 class MoScanScopeSection extends StatefulWidget {
   const MoScanScopeSection(
-      {super.key, this.scope, this.onGoLibrary, this.recognition, this.addSource, this.watcher, this.checks, this.checkStatusOf, this.suspectOf, this.openNetwork, this.nfoWriter});
+      {super.key, this.scope, this.recognition, this.addSource, this.watcher, this.checks, this.checkStatusOf, this.suspectOf, this.openNetwork, this.nfoWriter});
 
   /// 测试用：换掉 tvshow.nfo 的写入。
   final MoNfoWriter? nfoWriter;
@@ -177,7 +180,6 @@ class MoScanScopeSection extends StatefulWidget {
   /// 测试时换掉逻辑。
   final MoLibraryScope? scope;
   final MoLibraryRecognition? recognition;
-  final VoidCallback? onGoLibrary;
 
   /// 测试用：换掉「添加来源」的弹窗。
   final Future<Object?> Function(BuildContext context)? addSource;
@@ -349,7 +351,7 @@ class _MoScanScopeSectionState extends State<MoScanScopeSection> {
                 // 正在扫的就是这个连接：转圈加「扫描中」；在扫别的：「扫描」点不了。
                 scanningThis: scanning &&
                     (_scanner.scanningOnly == null
-                        ? _scanner.progress.sourceLabel == row.source.label
+                        ? _scanner.progress.sourceLabel == MoSourceName.of(row.source)
                         : _scanner.scanningOnly == row.source),
                 busy: scanning,
                 background: background == row.source,
@@ -358,7 +360,7 @@ class _MoScanScopeSectionState extends State<MoScanScopeSection> {
             else
               _SourceRow(
                 key: ValueKey('mo-scope-${row.source.key}'),
-                title: row.source.label.isEmpty ? row.source.id : row.source.label,
+                title: MoSourceName.of(row.source),
                 kind: row.source.kind,
                 rows: [row],
                 background: background == row.source,
@@ -757,7 +759,7 @@ class _WholeConnectionRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.mo;
     final source = row.source;
-    final title = source.label.isEmpty ? source.id : source.label;
+    final title = MoSourceName.of(source);
     final last = row.lastScanAt;
     final error = row.lastError;
     final parts = <String>[
@@ -1101,7 +1103,7 @@ class _MoScanScopeDialogState extends State<MoScanScopeDialog> {
         _selected.remove(node.source);
         _top.remove(node);
       });
-      BlurSnackBar.show(context, '${MoScanScopeText.removed} ${node.source.label.isEmpty ? node.source.id : node.source.label}');
+      BlurSnackBar.show(context, '${MoScanScopeText.removed} ${MoSourceName.outline(node.source)}');
     } catch (e) {
       if (mounted) BlurSnackBar.show(context, '没能移除：$e');
     }
@@ -1113,7 +1115,7 @@ class _MoScanScopeDialogState extends State<MoScanScopeDialog> {
       out.add(_TreeRow(
         key: ValueKey('mo-tree-${node.key}'),
         level: level,
-        name: node.folder.name.isEmpty ? node.source.label : node.folder.name,
+        name: node.folder.name.isEmpty ? MoSourceName.outline(node.source) : node.folder.name,
         // 本机树最上层写完整路径，两个同名文件夹才分得清。
         detail: level == 0 && node.source.kind == MoSourceKind.local ? node.source.id : null,
         expanded: node.expanded,
@@ -1150,9 +1152,7 @@ class _MoScanScopeDialogState extends State<MoScanScopeDialog> {
     final c = context.mo;
     final title = _isLocal
         ? MoScanScopeText.local
-        : (widget.rows.single.source.label.isEmpty
-            ? widget.rows.single.source.id
-            : widget.rows.single.source.label);
+        : MoSourceName.of(widget.rows.single.source);
     final subtitle = '$title · ${_kindTag(widget.rows.first.source.kind)}';
     Widget treeContent;
     if (_topLoading) {

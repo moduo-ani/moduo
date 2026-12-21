@@ -1,34 +1,36 @@
+import 'package:nipaplay/moduo/library/mo_library_source.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 import 'package:nipaplay/moduo/media/mo_media_display_name.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
 import 'package:nipaplay/services/smb_service.dart';
 import 'package:nipaplay/services/webdav_service.dart';
 import 'package:nipaplay/utils/media_source_utils.dart';
 
-/// 把 WebDAV / SMB 路径对应的连接名告诉 [MoMediaDisplayName]（同一集两个版本
-/// 时，区分词写「客厅 NAS」而不是「WebDAV」）。外框启动时调一次。
+/// 把路径所在的来源叫什么告诉 [MoMediaDisplayName]（同一集两个版本时，区分词写「客厅 NAS」
+/// 而不是「WebDAV」）。外框启动时调一次。
 void moInstallConnectionNames() {
   MoMediaDisplayName.connectionNameOf = moConnectionNameOf;
 }
 
-/// `webdav://连接/…`、`smb://连接/…` 的连接名；查不到或没起名字返回 null。
+/// `webdav://连接/…`、`smb://连接/…`、`moduo://编号/…`、`\\电脑名\…` 的短名（[MoSourceName.short]）；
+/// 本机盘符上的、查不到连接的返回 null。
 String? moConnectionNameOf(String path) {
+  if (MoPeerPaths.isPeerPath(path)) return MoPeerPaths.nameOf(path);
   try {
     final webdav = MediaSourceUtils.parseWebDavPath(path);
     if (webdav != null) {
       final c = WebDAVService.instance.getConnectionByIdOrName(webdav.connectionName);
-      return _named(c?.name);
+      return c == null ? null : MoSourceName.short(MoSourceRef(MoSourceKind.webdav, c.id));
     }
     final smb = MediaSourceUtils.parseSmbMediaPath(path);
     if (smb != null) {
       final c = SMBService.instance.getConnectionByIdOrName(smb.connectionName);
-      return _named(c?.name);
+      return c == null ? null : MoSourceName.short(MoSourceRef(MoSourceKind.smb, c.id));
     }
   } catch (_) {
-    // 服务还没初始化：写类型。
+    return null;   // 服务还没初始化：写类型。
   }
-  return null;
-}
-
-String? _named(String? name) {
-  final value = name?.trim() ?? '';
-  return value.isEmpty ? null : value;
+  if (!path.startsWith(r'\\')) return null;
+  final place = MoSourceName.localPlace(path);
+  return place == MoSourceName.here ? null : place;
 }

@@ -3,12 +3,12 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:nipaplay/app/app_page_ids.dart';
 import 'package:nipaplay/media_library/adaptive_add_media_flow.dart';
-import 'package:nipaplay/moduo/library/mo_folder_index.dart';
 import 'package:nipaplay/moduo/library/mo_library_scope.dart';
 import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 abstract final class MoAddSourceText {
   /// 加了本机文件夹。
@@ -33,7 +33,7 @@ Future<AdaptiveAddMediaResult?> moShowAddSource(BuildContext context, {MoLibrary
   );
   if (result != null && result.connectionsChanged && result.sectionId == MediaLibrarySectionIds.webdavManagement) {
     final added = await moScanAddedConnections(s, before);
-    if (added.isNotEmpty && context.mounted) BlurSnackBar.show(context, MoAddSourceText.added(moSourceDisplayName(added.first)));
+    if (added.isNotEmpty && context.mounted) BlurSnackBar.show(context, MoAddSourceText.added(MoSourceName.of(added.first)));
   }
   return result;
 }

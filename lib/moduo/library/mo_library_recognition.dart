@@ -260,6 +260,9 @@ class MoLibraryRecognition extends ChangeNotifier {
   bool _scannerWasScanning = false;
 
   bool get isRunning => _running != null;
+
+  /// 扫描完了，正等着开始识别。
+  bool get isScheduled => _afterScanTimer != null;
   int get done => _done;
   int get total => _total;
   MoRecognitionCounts get counts => _counts;
@@ -441,6 +444,7 @@ class MoLibraryRecognition extends ChangeNotifier {
   /// [force] 为 false 时（下完任务入库、文件管理里列到了变化）照平常的规矩：文件没变的不动，已认出的组多了
   /// 文件在本机对集；为 true 时（人工改正、「重新识别该文件夹内容」）整组重来。
   Future<void> reprocessGroup(MoSourceRef source, String groupDir, {bool force = true}) async {
+    if (!source.kind.ownedHere) return;
     final running = _running;
     if (running != null) await running;
     final future = _run(only: '${source.key}|$groupDir', force: force).whenComplete(() {

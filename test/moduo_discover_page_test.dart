@@ -224,7 +224,8 @@ void main() {
   });
   tearDown(() => MoLibraryStore.debugSetInstance(null));
 
-  testWidgets('没开启：只有标题和说明，不发请求；点「开启」后取分类浏览（全部类型、全部年份，一次请求）', (tester) async {
+  testWidgets('关着：只有标题和说明，不发请求；点「开启」后取分类浏览（全部类型、全部年份，一次请求）', (tester) async {
+    SharedPreferences.setMockInitialValues({MoDiscoverSettings.enabledKey: false, MoDiscoverSettings.defaultOnKey: true});
     await settings.load();
     await pump(tester, discover());
     expect(find.text('分类浏览'), findsOneWidget);

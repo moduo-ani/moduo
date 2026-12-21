@@ -522,7 +522,8 @@ class MoManagedQbit extends ChangeNotifier {
 
   /// 启动前改 ini（只在专用那一份没在运行时改：运行中的 qBittorrent 退出时会用内存里的设置写回去）：
   /// - 后来加的键（[moQbitPatchDedicatedIni]），每项只做一次；
-  /// - 每次都写：空白网页界面（[moQbitBlankWebUi]，WebAPI 能把它关掉，所以每次补回来）；测试配置下只绑本机。
+  /// - 每次都写：日志用英文（[moQbitEnglishLog]）；空白网页界面（[moQbitBlankWebUi]，WebAPI 能把它关掉，所以
+  ///   每次补回来）；测试配置下只绑本机。
   @visibleForTesting
   Future<void> patchDedicatedIni() async {
     final done = await _fixesDone();
@@ -536,7 +537,7 @@ class MoManagedQbit extends ChangeNotifier {
     try {
       final text = await file.readAsString();
       final patched = moQbitPatchDedicatedIni(text,
-          queueingOff: queueing, keys: keys, noxDefaults: nox, blankUiDir: blank, loopbackOnly: isTestProfile);
+          queueingOff: queueing, keys: keys, noxDefaults: nox, englishLog: true, blankUiDir: blank, loopbackOnly: isTestProfile);
       if (patched != text) await file.writeAsString(patched);
       await _markFixed([fixQueueingOff, fixIniKeys, fixNoxDefaults]);
     } catch (e) {

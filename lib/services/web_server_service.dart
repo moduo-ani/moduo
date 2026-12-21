@@ -4,8 +4,10 @@ import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:shelf_router/shelf_router.dart';
 import 'web_api_service.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:nipaplay/services/nipaplay_lan_discovery.dart';
 import 'package:nipaplay/moduo/platform/mo_profile.dart';
+import 'package:nipaplay/moduo/remote/mo_access_log.dart';
 import 'package:nipaplay/moduo/remote/mo_remote_access_guard.dart';
 import 'package:nipaplay/moduo/remote/mo_remote_access_token.dart';
 
@@ -33,6 +35,16 @@ class WebServerService {
   final MoRemoteAccessGuard _accessGuard = MoRemoteAccessGuard(
     currentToken: () => MoRemoteAccessToken.instance.current,
   );
+
+  // 摩多：每个请求记一行，写进数据目录下的 logs/remote-access.log。
+  final MoAccessLog _accessLog = MoAccessLog();
+
+  @visibleForTesting
+  MoAccessLog get accessLog => _accessLog;
+
+  /// 正在监听的地址；没在运行时 null。
+  @visibleForTesting
+  InternetAddress? get boundAddress => _server?.address;
 
   /// 远程访问的访问令牌（没有就生成并存进凭据存储）。
   Future<String> accessToken() => MoRemoteAccessToken.instance.ensure();
@@ -161,13 +173,21 @@ class WebServerService {
 
       // 摩多：原来是 corsHeaders()（对所有接口放开任意来源），换成访问令牌
       // 守卫：受保护的接口要令牌、不发 CORS 头，公开接口仍带 CORS 头。
+      // 请求日志挂在最外面，没带令牌、被限速的请求也记得到；不用 shelf 的
+      // logRequests()：它会把带着本机路径的整个查询串打印出来。
       final handler = const Pipeline()
+          .addMiddleware(_accessLog.middleware)
           .addMiddleware(_accessGuard.middleware)
-          .addMiddleware(logRequests())
           .addHandler(rootHandler);
 
       _isIpv6Listening = false;
-      if (_ipv6Enabled) {
+      if (MoProfile.remoteAccessLoopbackOnly) {
+        // 摩多：MODUO_PROFILE 测试配置只绑回环，别的设备连不进来。
+        final server =
+            await HttpServer.bind(InternetAddress.loopbackIPv4, _port);
+        shelf_io.serveRequests(server, handler);
+        _server = server;
+      } else if (_ipv6Enabled) {
         try {
           final v6Server = await HttpServer.bind(
             InternetAddress.anyIPv6,
@@ -191,6 +211,8 @@ class WebServerService {
       _isRunning = true;
       _lastStartErrorMessage = null;
       print('Remote access server started on port ${_server!.port}');
+      _accessLog.note('服务启动\t${_server!.address.address}:${_server!.port}'
+          '\tUTC${_utcOffset()}');
       // 摩多：MODUO_PROFILE 测试配置不启动局域网发现应答。
       final discoveryStarted = MoProfile.lanDiscoveryEnabled &&
           await _lanDiscoveryResponder.start(webPort: _server!.port);
@@ -224,8 +246,18 @@ class WebServerService {
       _lanDiscoveryError = null;
       await _lanDiscoveryResponder.stop();
       print('Remote access server stopped.');
+      _accessLog.note('服务停止');
       await saveSettings();
     }
+  }
+
+  /// 两台设备的时区可能不一样，对日志时要知道。
+  static String _utcOffset() {
+    final offset = DateTime.now().timeZoneOffset;
+    final minutes = offset.inMinutes.abs();
+    return '${offset.isNegative ? '-' : '+'}'
+        '${(minutes ~/ 60).toString().padLeft(2, '0')}:'
+        '${(minutes % 60).toString().padLeft(2, '0')}';
   }
 
   int _accessUrlSortWeight(String url) {
@@ -276,6 +308,10 @@ class WebServerService {
 
   Future<List<String>> getAccessUrls() async {
     if (!_isRunning || _server == null) return [];
+    // 摩多：只绑回环时别的地址都连不上，不列出来。
+    if (MoProfile.remoteAccessLoopbackOnly) {
+      return [_buildHttpUrlForHost('127.0.0.1', _server!.port)];
+    }
 
     final urls = <String>{};
     final includeIpv6 = _ipv6Enabled && _isIpv6Listening;

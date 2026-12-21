@@ -143,7 +143,9 @@ class MoSubscriptions extends ChangeNotifier {
   }
 
   /// 改规则（自动下载另有开关，这里不改它）。
+  /// 已经取消的订阅不写：下载、拉订阅源要等一阵，这期间可能被取消了。
   Future<void> updateRule(MoRule rule) async {
+    if (!_subs.any((s) => s.rule.id == rule.id)) return;
     final next = rule.copyWith(updatedAt: _clock());
     await (await _store()).db.insert('rules', next.toRow(), conflictAlgorithm: ConflictAlgorithm.replace);
     _subs = [for (final s in _subs) s.rule.id == rule.id ? MoSubscription(follow: s.follow, rule: next) : s];
@@ -244,9 +246,13 @@ class MoSubscriptions extends ChangeNotifier {
   }
 
   /// 用 [rule]（可以是还没保存的草稿）和 [ctx] 检查订阅源里的条目。
-  List<MoRuleCheck> check(MoRule rule, MoEvalContext ctx) => moEvaluateRule(
+  List<MoRuleCheck> check(MoRule rule, MoEvalContext ctx) =>
+      checkEntries(rule, [for (final e in entriesForRule(rule)) e.entry], ctx);
+
+  /// 同 [check]，条目由外面给（从番剧页订阅时，订阅源还没建）。
+  List<MoRuleCheck> checkEntries(MoRule rule, List<MoFeedEntry> entries, MoEvalContext ctx) => moEvaluateRule(
         rule,
-        [for (final e in entriesForRule(rule)) e.entry],
+        entries,
         qbitHashes: ctx.qbitHashes,
         qbitEpisodes: ctx.qbitEpisodes,
         libraryEpisodes: ctx.libraryEpisodes,
@@ -283,7 +289,7 @@ class MoSubscriptions extends ChangeNotifier {
         preferWait: preferWait,
       ))
         if (c.skip == MoSkipReason.waitingPreferred &&
-            (since == null || c.entry.item.published == null || c.entry.item.published!.isBefore(since)))
+            (since == null || c.outAt == null || c.outAt!.isBefore(since)))
           MoRuleCheck(entry: c.entry)
         else
           c,
@@ -307,7 +313,10 @@ class MoSubscriptions extends ChangeNotifier {
     final db = (await _store()).db;
     var ok = 0;
     lastDownloadError = null;
+    final auto = reason == 'auto';
     for (final e in picked) {
+      // 自动下载一条一条加的时候，用户关掉了或者取消了订阅：剩下的不加。
+      if (auto && !(byId(sub.id)?.rule.auto ?? false)) break;
       final url = e.item.downloadUrl;
       if (url == null) continue;
       final subjectId = sub.follow.subjectId;
@@ -327,21 +336,33 @@ class MoSubscriptions extends ChangeNotifier {
       }
       ok++;
       if (hash != null) _unconfirmed?.add(hash.toLowerCase());
-      final rec = MoItemRecord.fromEntry(e, byKey[e.item.keyHash] ?? '',
+      final rec = MoItemRecord.fromEntry(e, byKey[e.item.keyHash] ?? sub.rule.feedIds.firstOrNull ?? '',
           state: 'added', reason: reason, ruleId: sub.id, now: _clock(), infoHash: hash);
       await db.insert('items', rec.toRow(), conflictAlgorithm: ConflictAlgorithm.replace);
     }
     // 累计上限只算自动下载加的；手动勾选的不算。
-    if (ok > 0 && reason == 'auto') await updateRule(sub.rule.copyWith(addedCount: sub.rule.addedCount + ok));
+    // 加到现在的规则上：下载要等一阵，这期间用户可能改过。
+    final rule = byId(sub.id)?.rule;
+    if (ok > 0 && auto && rule != null) await updateRule(rule.copyWith(addedCount: rule.addedCount + ok));
     notifyListeners();
     return ok;
   }
 
   /// 打开 / 关掉一条订阅的自动下载。打开时 `auto_since` 记成现在：只下之后新出的；
   /// 清掉停下的原因。关掉时原因可以写进 [reason]（到上限、匹配太多）。
-  Future<void> setAuto(MoSubscription sub, bool on, {String? reason}) => updateRule(on
-      ? sub.rule.copyWith(auto: true, autoSince: _clock(), clearPausedReason: true)
-      : sub.rule.copyWith(auto: false, pausedReason: reason, clearPausedReason: reason == null));
+  Future<void> setAuto(MoSubscription sub, bool on, {String? reason}) {
+    final rule = (byId(sub.id) ?? sub).rule;
+    return updateRule(on
+        ? rule.copyWith(auto: true, autoSince: _clock(), clearPausedReason: true)
+        : rule.copyWith(auto: false, pausedReason: reason, clearPausedReason: reason == null));
+  }
+
+  /// 开着自动下载的订阅都从现在算起：只下之后新出的，之前攒下的不补。各条的开关不动。
+  Future<void> restartAuto() async {
+    for (final s in [...subscriptions]) {
+      if (s.rule.auto && !s.rule.deleted) await updateRule(s.rule.copyWith(autoSince: _clock()));
+    }
+  }
 
   /// 自动下载跳过的条目记进记录（同一条只记一次，加过的不会被改成跳过）。
   Future<void> recordSkipped(MoSubscription sub, MoFeedEntry e, String reason) async {

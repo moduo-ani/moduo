@@ -129,8 +129,7 @@ bool _isRemotePath(String? path) {
       lower.startsWith('smb://') ||
       lower.startsWith('jellyfin://') ||
       lower.startsWith('emby://') ||
-      MediaSourceUtils.isNewWebDavPath(path) ||
-      MediaSourceUtils.isNewSmbPath(path);
+      MediaSourceUtils.isStableRemotePath(path);
 }
 
 /// 超过 10 秒时的那一句「在等什么」。只说真的在等媒体本身的事（连接来源、读取

@@ -51,6 +51,15 @@ void main() {
       expect((m!.file.playablePath, m.isNext), (l4.playablePath, true));
     });
 
+    test('放不了的（在一台连不上的摩多上）：同一集有别的就用别的，都放不了还是出它', () {
+      final p = MoSubjectProgress(files: [l3, w3, l4, w4], rows: {103: _r(103, pos: 1440000, done: true, at: t0, from: w3)});
+      expect(moSubjectResume(p, down: (f) => f.source == _nas)!.file.playablePath, l4.playablePath);
+      expect(moSubjectResume(p, down: (f) => true)!.file.playablePath, w4.playablePath);
+      // 看了一半的也一样，进度照旧。
+      final half = moSubjectResume(MoSubjectProgress(files: [l3, w3], rows: {103: _r(103, pos: 800000, at: t0, from: w3)}), down: (f) => f.source == _nas);
+      expect((half!.file.playablePath, half.row!.positionMs), (l3.playablePath, 800000));
+    });
+
     test('后面没有了、一集都没看过：不出', () {
       expect(moSubjectResume(MoSubjectProgress(files: [l3, l4], rows: {104: _r(104, pos: 1440000, done: true, at: t0, from: l4)})), isNull);
       expect(moSubjectResume(MoSubjectProgress(files: [l3, l4], rows: const {})), isNull);

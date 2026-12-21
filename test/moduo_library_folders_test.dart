@@ -282,6 +282,19 @@ void main() {
 
     Finder tree(MoSourceRef s, String rel) => find.byKey(ValueKey('mo-lib-tree-${moFolderKey(s, rel)}'));
 
+    testWidgets('大纲里本机文件夹那一行：写「Anime」，悬停写完整路径，读屏念「本机 · Anime」；服务器照名字', (tester) async {
+      await pump(tester);
+      String? spoken(MoSourceRef s) => tester
+          .widgetList<MoPressable>(find.descendant(of: tree(s, ''), matching: find.byType(MoPressable)))
+          .map((p) => p.semanticLabel)
+          .firstWhere((l) => l != '收起' && l != '展开');
+      final local = tester.widget<MoMiddleRow>(tree(_local, ''));
+      expect((local.label, local.tooltip), ('Anime', r'D:\Anime'));
+      expect(spoken(_local), '本机 · Anime');
+      final nas = tester.widget<MoMiddleRow>(tree(_nas, ''));
+      expect((nas.label, nas.tooltip, spoken(_nas)), ('客厅 NAS', '客厅 NAS', '客厅 NAS'));
+    });
+
     testWidgets('大纲：「全部来源」→ 来源 → 目录 → 文件夹；几个扫描目录时列目录，只有一个时直接列文件夹；行里写文件夹自己的名字，行尾不写未识别', (tester) async {
       await pump(tester);
       expect(find.byKey(const ValueKey('mo-lib-all-sources')), findsOneWidget);

@@ -318,14 +318,30 @@ void main() {
       expect(bgm.requests, isEmpty);
     });
 
-    test('设置：没问过时 asked 为 false；选过以后记住', () async {
+    test('设置：默认开，读到之前当关着；关了以后一直记着', () async {
+      SharedPreferences.setMockInitialValues({});
       final s = MoDiscoverSettings();
+      expect((s.loaded, s.enabled), (false, false));
       await s.load();
-      expect((s.asked, s.enabled), (false, false));
-      await s.setEnabled(true);
+      expect(s.enabled, isTrue);
+      await s.setEnabled(false);
       final again = MoDiscoverSettings();
       await again.load();
-      expect((again.asked, again.enabled), (true, true));
+      expect(again.enabled, isFalse);
+    });
+
+    test('设置：以前默认关的时候存过「关」的，改成开，只改一次', () async {
+      SharedPreferences.setMockInitialValues({MoDiscoverSettings.enabledKey: false});
+      final s = MoDiscoverSettings();
+      await s.load();
+      expect(s.enabled, isTrue);
+      final p = await SharedPreferences.getInstance();
+      expect((p.getBool(MoDiscoverSettings.enabledKey), p.getBool(MoDiscoverSettings.defaultOnKey)), (true, true));
+      await s.setEnabled(false);
+      final again = MoDiscoverSettings();
+      await again.load();
+      await again.load();
+      expect(again.enabled, isFalse);
     });
   });
 

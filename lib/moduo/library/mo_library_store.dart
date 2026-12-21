@@ -11,6 +11,7 @@ import 'package:nipaplay/moduo/meta/mo_meta_store.dart';
 import 'package:nipaplay/utils/storage_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 一个扫描目录（用户勾选的）。
 @immutable
@@ -215,7 +216,7 @@ class MoLibraryStore {
 
   Future<List<MoScanRoot>> roots() async {
     final rows = await _sql.query('scan_roots', orderBy: 'id');
-    return [
+    final out = [
       for (final r in rows)
         if (MoSourceKind.tryParse(r['source_kind']! as String) case final kind?)
           MoScanRoot(
@@ -227,6 +228,12 @@ class MoLibraryStore {
             lastError: r['last_error'] as String?,
           ),
     ];
+    // SMB 连接没起名时要写勾的是哪个文件夹。
+    MoSourceName.smbFolders.clear();
+    for (final r in out) {
+      if (r.source.kind == MoSourceKind.smb) (MoSourceName.smbFolders[r.source.id] ??= []).add(r.relPath);
+    }
+    return out;
   }
 
   /// 有用户选过的扫描目录（首页据此从库里读）。WebDAV 的连接根是自动记上的（整个连接就是范围），
@@ -707,6 +714,10 @@ class MoLibraryStore {
         'source_kind = ? AND source_id = ? AND (dir_path = ? OR substr(dir_path, 1, ?) = ?)';
     return txn.delete('files', where: fileWhere, whereArgs: args);
   }
+
+  /// 一个文件的文件名解析结果要写的列（不经过 [applyListing] 写文件的地方用）。
+  Map<String, Object?> parsedColumns(MoSourceRef source, String relPath, String name) =>
+      _parsedColumns(name, moFolderContext(source, moRelParent(relPath)));
 
   Map<String, Object?> _parsedColumns(String name, List<String> folderContext) {
     final parsed = moParseLibraryFile(name, folderContext);

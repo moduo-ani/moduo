@@ -41,11 +41,11 @@ extension MoLibraryMoves on MoLibraryStore {
   ];
 
   Future<MoMoveResult> migrateMoved({DateTime? now}) async {
-    final gone = await database.query('files', columns: _columns, where: 'missing_since IS NOT NULL');
+    final gone = await database.query('files', columns: _columns, where: 'missing_since IS NOT NULL AND $moOwnedHereSql');
     if (gone.isEmpty) return const MoMoveResult();
     final earliest = gone.map((r) => r['missing_since']! as int).reduce((a, b) => a < b ? a : b);
     final fresh = await database.query('files',
-        columns: _columns, where: '$moPresentSql AND first_seen >= ?', whereArgs: [earliest - window.inMilliseconds]);
+        columns: _columns, where: '$moPresentSql AND $moOwnedHereSql AND first_seen >= ?', whereArgs: [earliest - window.inMilliseconds]);
     if (fresh.isEmpty) return const MoMoveResult();
 
     // 按来源和大小分好（大小不一样的一定不是同一个文件）。

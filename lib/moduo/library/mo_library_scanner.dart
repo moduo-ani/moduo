@@ -9,6 +9,7 @@ import 'package:nipaplay/moduo/library/mo_library_store.dart';
 import 'package:nipaplay/moduo/platform/mo_sqlite_guard.dart' show moSqliteRetryOnceIfBusy;
 import 'package:nipaplay/moduo/platform/mo_volume_info.dart';
 import 'package:sqflite/sqflite.dart' show DatabaseException;
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 扫描目录所在的盘换了一块（卷序列号变了）。
 class MoOtherVolume implements Exception {
@@ -248,7 +249,7 @@ class MoLibraryScanner extends ChangeNotifier {
   Future<MoScanResult?> scanFolder(MoSourceRef source, String relPath,
       {MoScanPriority priority = MoScanPriority.download, int? depth}) async {
     final store = await _storeOf();
-    final covered = (await store.roots()).any((r) => r.source == source && r.covers(relPath));
+    final covered = (await _rootsOf(store)).any((r) => r.source == source && r.covers(relPath));
     if (!covered) return null;
     return _enqueueFolder(source, relPath, priority, depth: depth);
   }
@@ -259,7 +260,7 @@ class MoLibraryScanner extends ChangeNotifier {
   Future<MoScanResult?> scanFolders(MoSourceRef source, List<MoFolderTarget> targets,
       {MoScanPriority priority = MoScanPriority.background, bool thenUnlisted = false}) async {
     final store = await _storeOf();
-    final roots = [for (final r in await store.roots()) if (r.source == source) r];
+    final roots = [for (final r in await _rootsOf(store)) if (r.source == source) r];
     final covered = [for (final t in targets) if (roots.any((r) => r.covers(t.relPath))) t];
     if (covered.isEmpty && !(thenUnlisted && roots.isNotEmpty)) return null;
     // 排着的同一个来源、同一档的一批：并进去。
@@ -278,6 +279,10 @@ class MoLibraryScanner extends ChangeNotifier {
   // ------------------------------------------------------------------
   // 队列
   // ------------------------------------------------------------------
+
+  /// 归本机扫的扫描目录（另一台摩多的由它自己扫）。
+  static Future<List<MoScanRoot>> _rootsOf(MoLibraryStore store) async =>
+      [for (final r in await store.roots()) if (r.source.kind.ownedHere) r];
 
   Iterable<_ScanJob> get _queuedAndRunning => [if (_running != null) _running!, ..._queue];
 
@@ -402,7 +407,7 @@ class MoLibraryScanner extends ChangeNotifier {
     }
     _scanningOnly = null;
     final store = await _storeOf();
-    final covering = (await store.roots()).where((r) => r.source == job.source && r.covers(job.relPath!)).toList()
+    final covering = (await _rootsOf(store)).where((r) => r.source == job.source && r.covers(job.relPath!)).toList()
       ..sort((a, b) => b.relPath.length.compareTo(a.relPath.length));
     if (covering.isEmpty) return null;
     return _runFolder(store, covering.first, job.relPath!, depth: job.depth);
@@ -502,7 +507,7 @@ class MoLibraryScanner extends ChangeNotifier {
   Future<void> _recheckDue() async {
     final store = await _storeOf();
     final now = _clock();
-    final roots = await store.roots();
+    final roots = await _rootsOf(store);
     for (final s in await store.suspectDirs()) {
       if (now.difference(s.since) < MoLibraryMissingRules.recheckAfter) continue;
       if (!roots.any((r) => r.source == s.source && r.covers(s.relPath))) continue;
@@ -533,7 +538,7 @@ class MoLibraryScanner extends ChangeNotifier {
     _progress = const MoScanProgress();
     final errors = <String>[];
     var cancelled = false;
-    final roots = [for (final r in await store.roots()) if (r.source == source) r];
+    final roots = [for (final r in await _rootsOf(store)) if (r.source == source) r];
     Future<bool> one(String rel, int? depth) async {
       final covering = roots.where((r) => r.covers(rel)).toList()..sort((a, b) => b.relPath.length.compareTo(a.relPath.length));
       if (covering.isEmpty) return true;
@@ -569,7 +574,7 @@ class MoLibraryScanner extends ChangeNotifier {
       errors.add('找不到这个来源，连接可能已删除');
     } else {
       final lister = _GuardedLister(rawLister, [root]);
-      _progress = _progress.copyWith(sourceLabel: rawLister.source.label);
+      _progress = _progress.copyWith(sourceLabel: MoSourceName.of(rawLister.source));
       _notify(force: true);
       try {
         await _checkVolume(store, root);
@@ -662,7 +667,7 @@ class MoLibraryScanner extends ChangeNotifier {
     _progress = const MoScanProgress();
     final errors = <String>[];
     var cancelled = false;
-    final roots = (await store.roots())
+    final roots = (await _rootsOf(store))
         .where((r) => only == null || r.source == only)
         .toList();
     // 按来源分组；同一来源里被别的扫描目录包含的不单独扫。
@@ -690,8 +695,8 @@ class MoLibraryScanner extends ChangeNotifier {
         continue;
       }
       final lister = _GuardedLister(rawLister, sourceRoots);
-      final label = source.label.isNotEmpty ? source.label : rawLister.source.label;
-      _progress = _progress.copyWith(sourceLabel: label.isNotEmpty ? label : source.id, sourcesLeft: sourcesLeft);
+      // 库里读出来的来源不带名字，连接又不在了时用列目录的那个带着的。
+      _progress = _progress.copyWith(sourceLabel: MoSourceName.of(source.label.isNotEmpty ? source : rawLister.source), sourcesLeft: sourcesLeft);
       _notify(force: true);
       for (final root in sourceRoots) {
         if (_cancelRequested) {
@@ -710,7 +715,7 @@ class MoLibraryScanner extends ChangeNotifier {
         } catch (e) {
           _logError('扫描目录', e);
           final message = _describe(e);
-          errors.add('${label.isNotEmpty ? label : source.id}：$message');
+          errors.add('${_progress.sourceLabel}：$message');
           await store.markRootScanned(root.id, error: message);
         }
       }

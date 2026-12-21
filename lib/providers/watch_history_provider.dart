@@ -11,6 +11,7 @@ import 'package:nipaplay/utils/media_source_utils.dart';
 import 'package:nipaplay/services/web_remote_access_service.dart';
 import 'package:nipaplay/services/auto_sync_service.dart';
 import 'package:nipaplay/utils/globals.dart' as globals;
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
 
 class WatchHistoryProvider extends ChangeNotifier {
   List<WatchHistoryItem> _history = [];
@@ -252,7 +253,8 @@ class WatchHistoryProvider extends ChangeNotifier {
 
       // 跳过WebDAV和SMB路径的文件存在性验证
       if (originalPath.startsWith('webdav://') ||
-          originalPath.startsWith('smb://')) {
+          originalPath.startsWith('smb://') ||
+          MoPeerPaths.isPeerPath(originalPath)) {
         validItems.add(item);
         continue;
       }

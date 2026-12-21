@@ -41,12 +41,12 @@ void main() {
 
     MoDiagItem? item(MoNetDiagnosis d, String id) => d.items.where((x) => x.id == id).firstOrNull;
 
-    test('firewalled：那一项一直是黄点并给办法（端口号用 qBittorrent 报的）；结论和图标上的黄点 10 分钟后才出', () {
+    test('firewalled：和「连入状态」同样的说法，灰点，给办法（端口号用 qBittorrent 报的）；不算问题，没有黄点', () {
       const s = MoQbitServerState(connection: 'firewalled', dhtNodes: 100);
       final prefs = MoQbitNetPrefs.parse({'listen_port': 51413, 'proxy_type': 'None', 'upnp': true});
       final early = moDiagnoseNetwork(server: s, version: v50, prefs: prefs, firewalledSince: t0, now: t0.add(const Duration(minutes: 3)));
-      expect(item(early, 'reach')!.dot, MoDiagDot.warning);
-      expect(item(early, 'reach')!.result, '尚无入站连接');
+      expect(item(early, 'reach')!.dot, MoDiagDot.neutral);
+      expect(item(early, 'reach')!.result, '还没有人连入');
       expect(item(early, 'reach')!.advice.first, contains('51413'));
       expect(item(early, 'reach')!.advice.last, contains('无法解决'));
       // 12.18 加了一条防火墙的办法（第一次启动时 Windows 防火墙框里点了取消）。
@@ -54,18 +54,20 @@ void main() {
       expect(item(early, 'reach')!.advice.length, lessThanOrEqualTo(5));
       expect(early.headline, isNull);
       final late = moDiagnoseNetwork(server: s, version: v50, prefs: prefs, firewalledSince: t0, now: t0.add(const Duration(minutes: 11)));
-      expect(late.headline, MoDiagText.headlineFirewalled);
+      expect(item(late, 'reach')!.result, '外网连不进来');
+      expect(item(late, 'reach')!.advice, isNotEmpty);
+      expect(late.hasProblem, isFalse);
       expect(item(late, 'proxy')!.result, '未使用');
-      expect(item(late, 'upnp')!.result, startsWith('已开启'));
+      expect(item(late, 'upnp')!.result, '已开启');
     });
 
-    test('一句话结论按要紧程度取第一个：没在监听 > BT 走代理 > DHT 没起来 > 别人连不上你', () {
+    test('一句话结论按要紧程度取第一个：没有网络、端口没打开 > BT 走代理 > DHT 没起来', () {
       final all = moDiagnoseNetwork(
         server: const MoQbitServerState(connection: 'disconnected', dhtNodes: 0),
         version: v50,
         prefs: MoQbitNetPrefs.parse({'proxy_type': 'SOCKS5', 'proxy_bittorrent': true, 'upnp': false, 'dht': true}),
       );
-      expect(all.headline, MoDiagText.headlineDisconnected);
+      expect(all.headline, MoDiagText.headlineOffline);
       expect(item(all, 'dht')!.result, '0 个节点');
       expect(item(all, 'proxy')!.dot, MoDiagDot.warning);
       expect(item(all, 'upnp')!.dot, MoDiagDot.neutral);

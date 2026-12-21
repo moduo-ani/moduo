@@ -168,8 +168,7 @@ extension VideoPlayerStatePlayerSetup on VideoPlayerState {
     // 检查是否为网络URL (HTTP或HTTPS) 或新格式远程路径
     bool isNetworkUrl =
         videoPath.startsWith('http://') || videoPath.startsWith('https://');
-    bool isNewRemotePath = MediaSourceUtils.isNewWebDavPath(videoPath) ||
-        MediaSourceUtils.isNewSmbPath(videoPath);
+    bool isNewRemotePath = MediaSourceUtils.isStableRemotePath(videoPath);
     final bool isAndroidContentUri = !kIsWeb &&
         Platform.isAndroid &&
         MediaSourceUtils.isContentUri(videoPath);
@@ -351,7 +350,8 @@ extension VideoPlayerStatePlayerSetup on VideoPlayerState {
     // 认证代理地址（MDK 无法在 401 挑战时完成 Digest 协商）。
     final bool needsRemoteResolution = isNewRemotePath &&
         ((resolvedActualPlayUrl == null || resolvedActualPlayUrl.isEmpty) ||
-            MediaSourceUtils.isNewWebDavPath(videoPath));
+            MediaSourceUtils.isNewWebDavPath(videoPath) ||
+            MoPeerPaths.isPeerPath(videoPath));
     if (needsRemoteResolution) {
       try {
         if (MediaSourceUtils.isNewWebDavPath(videoPath)) {
@@ -368,6 +368,10 @@ extension VideoPlayerStatePlayerSetup on VideoPlayerState {
                 resolvedActualPlayUrl.isEmpty)) {
           resolvedActualPlayUrl =
               MediaSourceUtils.resolveSmbPathToUrl(videoPath);
+        } else if (MoPeerPaths.isPeerPath(videoPath)) {
+          // 摩多：另一台摩多，一律换成它现在的地址。
+          resolvedActualPlayUrl =
+              await MoPeerPaths.streamUrlOfLoaded(videoPath);
         }
         if (resolvedActualPlayUrl == null || resolvedActualPlayUrl.isEmpty) {
           _setStatus(PlayerStatus.error, message: '无法解析远程媒体路径，请检查连接配置');
@@ -603,8 +607,7 @@ extension VideoPlayerStatePlayerSetup on VideoPlayerState {
       final bool isMediaServer = videoPath.startsWith('jellyfin://') ||
           videoPath.startsWith('emby://');
       final bool isNetworkMedia = isMediaServer ||
-          videoPath.startsWith('webdav://') ||
-          videoPath.startsWith('smb://') ||
+          MediaSourceUtils.isStableRemotePath(videoPath) ||
           playUrl.startsWith('http://') ||
           playUrl.startsWith('https://');
 

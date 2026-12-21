@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import 'package:nipaplay/moduo/download/mo_qbit_inbound.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
 
 /// 连 qBittorrent 出错的种类。
@@ -304,6 +305,13 @@ class MoQbitClient {
   Future<Map<String, Object?>> properties(String hash) async {
     final j = _json(await _send('GET', 'torrents/properties', query: {'hash': hash}));
     return j is Map ? j.cast<String, Object?>() : const {};
+  }
+
+  /// 下载器的日志里 [lastKnownId] 之后的（-1 是全部；它最多留两万条，只在内存里，重启后从头编号）。
+  Future<List<MoQbitLogEntry>> logAfter(int lastKnownId) async {
+    final j = _json(await _send('GET', 'log/main', query: {'last_known_id': '$lastKnownId'}));
+    if (j is! List) return const [];
+    return [for (final r in j) if (r is Map) MoQbitLogEntry.fromJson(r.cast<String, Object?>())];
   }
 
   /// 给一个任务**追加** Tracker（不删原有的）。私有种子要由调用方先排除。

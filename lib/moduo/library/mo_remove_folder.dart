@@ -1,8 +1,8 @@
 import 'package:flutter/widgets.dart';
 import 'package:nipaplay/moduo/download/mo_downloads_settings.dart';
-import 'package:nipaplay/moduo/library/mo_folder_index.dart';
 import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_widgets.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 移除本机文件夹的确认。
 abstract final class MoRemoveFolderText {
@@ -37,7 +37,7 @@ Future<bool> moConfirmRemoveFolder(BuildContext context, MoSourceRef source,
   if (!context.mounted) return false;
   return moConfirm(
     context,
-    title: saveDir ? MoRemoveFolderText.saveDirTitle : MoRemoveFolderText.title(moSourceDisplayName(source)),
+    title: saveDir ? MoRemoveFolderText.saveDirTitle : MoRemoveFolderText.title(MoSourceName.outline(source)),
     body: saveDir ? MoRemoveFolderText.saveDirBody : MoRemoveFolderText.body,
     confirmLabel: MoRemoveFolderText.remove,
   );

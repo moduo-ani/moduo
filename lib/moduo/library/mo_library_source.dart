@@ -6,18 +6,23 @@ import 'package:flutter/foundation.dart';
 import 'package:nipaplay/moduo/danmaku/mo_webdav_danmaku.dart';
 import 'package:nipaplay/moduo/library/mo_library_nfo.dart';
 import 'package:nipaplay/moduo/media/mo_release_name.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
 import 'package:nipaplay/services/smb2_native_service.dart';
 import 'package:nipaplay/services/smb_service.dart';
 import 'package:nipaplay/services/webdav_service.dart';
 import 'package:nipaplay/utils/media_source_utils.dart';
 import 'package:path/path.dart' as p;
 import 'package:smb_connect/smb_connect.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 媒体库来源的种类（数据库里的 `source_kind`）。
 enum MoSourceKind {
   local,
   webdav,
-  smb;
+  smb,
+
+  /// 另一台电脑上的摩多。它的文件由它自己扫、自己认，本机只照它给的清单记（见 [MoPeerSync]）。
+  moduo;
 
   static MoSourceKind? tryParse(String value) {
     for (final k in values) {
@@ -27,6 +32,9 @@ enum MoSourceKind {
   }
 
   bool get isRemote => this != MoSourceKind.local;
+
+  /// 归本机扫描、识别、指定的（另一台摩多的不归）。
+  bool get ownedHere => this != MoSourceKind.moduo;
 
   /// 整个连接就是扫描范围，不选目录（WebDAV 的账号本身已经限定了能访问的目录）。
   /// SMB 和本机文件夹照旧选目录。
@@ -40,13 +48,13 @@ class MoSourceRef {
 
   final MoSourceKind kind;
 
-  /// 本机：媒体库文件夹的绝对路径；WebDAV / SMB：连接 id。
+  /// 本机：媒体库文件夹的绝对路径；WebDAV / SMB：连接 id；另一台摩多：它的编号。
   final String id;
 
-  /// 界面上的名字（连接名、文件夹名），不参与比较。
+  /// 带着的名字，不参与比较。界面上写的是 [MoSourceName.of]，连接不在了才用它。
   final String label;
 
-  /// WebDAV 连接的地址（设置里那一行第二行写它），不参与比较。不含账号密码。
+  /// WebDAV 连接、另一台摩多的地址（设置里那一行第二行写它），不参与比较。不含账号密码。
   final String address;
 
   String get key => '${kind.name}|$id';
@@ -106,6 +114,9 @@ abstract class MoLibraryLister {
   /// 两次列目录之间至少隔多久（远程来源节流）。
   Duration get minInterval;
 }
+
+/// SQL：归本机扫描、识别的文件和组（[MoSourceKind.ownedHere]）。
+const String moOwnedHereSql = "source_kind != 'moduo'";
 
 /// 列目录时跳过的系统文件夹。
 bool moIsIgnoredFolderName(String name) {
@@ -358,7 +369,11 @@ abstract final class MoLibrarySources {
   @visibleForTesting
   static MoLibraryLister? Function(MoSourceRef source)? listerOverride;
 
-  /// 本机：底座媒体库里已经加过的文件夹；WebDAV / SMB：已保存的连接。
+  /// 加过的另外几台摩多，和列它们文件夹的办法（由 [MoPeerSync] 设上）。
+  static List<MoSourceRef> Function()? peerSources;
+  static MoLibraryLister? Function(MoSourceRef source)? peerListerFor;
+
+  /// 本机：底座媒体库里已经加过的文件夹；WebDAV / SMB：已保存的连接；另一台摩多：加过的每一台。
   static Future<List<MoSourceRef>> available({List<String> localFolders = const []}) async {
     final result = <MoSourceRef>[
       for (final folder in localFolders)
@@ -368,7 +383,7 @@ abstract final class MoLibrarySources {
     try {
       await WebDAVService.instance.initialize();
       for (final c in WebDAVService.instance.connections) {
-        result.add(MoSourceRef(MoSourceKind.webdav, c.id, label: c.name, address: c.url));
+        result.add(MoSourceRef(MoSourceKind.webdav, c.id, label: MoSourceName.webdav(c), address: MoSourceName.cleanAddress(c.url)));
       }
     } catch (e) {
       debugPrint('[MoLibrary] 读 WebDAV 连接失败: $e');
@@ -376,11 +391,12 @@ abstract final class MoLibrarySources {
     try {
       await SMBService.instance.initialize();
       for (final c in SMBService.instance.connections) {
-        result.add(MoSourceRef(MoSourceKind.smb, c.id, label: c.name));
+        result.add(MoSourceRef(MoSourceKind.smb, c.id, label: MoSourceName.smb(c)));
       }
     } catch (e) {
       debugPrint('[MoLibrary] 读 SMB 连接失败: $e');
     }
+    result.addAll(peerSources?.call() ?? const []);
     return result;
   }
 
@@ -396,7 +412,7 @@ abstract final class MoLibrarySources {
         await WebDAVService.instance.initialize();
         for (final c in WebDAVService.instance.connections) {
           if (c.id == source.id) {
-            return MoWebDavLister(MoSourceRef(source.kind, c.id, label: c.name), c);
+            return MoWebDavLister(MoSourceRef(source.kind, c.id, label: MoSourceName.webdav(c)), c);
           }
         }
         return null;
@@ -404,10 +420,12 @@ abstract final class MoLibrarySources {
         await SMBService.instance.initialize();
         for (final c in SMBService.instance.connections) {
           if (c.id == source.id) {
-            return MoSmbLister(MoSourceRef(source.kind, c.id, label: c.name), c);
+            return MoSmbLister(MoSourceRef(source.kind, c.id, label: MoSourceName.smb(c)), c);
           }
         }
         return null;
+      case MoSourceKind.moduo:
+        return peerListerFor?.call(source);
     }
   }
 
@@ -420,6 +438,8 @@ abstract final class MoLibrarySources {
         return MediaSourceUtils.buildWebDavPath(sourceId, locator);
       case MoSourceKind.smb:
         return MediaSourceUtils.buildSmbPath(sourceId, locator);
+      case MoSourceKind.moduo:
+        return MoPeerPaths.build(sourceId, locator);
     }
   }
 }

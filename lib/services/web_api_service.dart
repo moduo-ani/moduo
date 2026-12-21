@@ -20,6 +20,7 @@ import 'remote_control_api_service.dart';
 import 'remote_text_input_service.dart';
 import 'remote_control_settings.dart';
 import 'package:path/path.dart' as p;
+import 'package:nipaplay/moduo/remote/mo_library_api.dart';
 import 'package:nipaplay/moduo/remote/mo_path_guard.dart';
 import 'package:nipaplay/moduo/remote/mo_remote_confirm_gate.dart';
 import 'package:nipaplay/utils/media_source_utils.dart';
@@ -32,6 +33,7 @@ class WebApiService {
   final LocalMediaShareApi _localMediaShareApi = LocalMediaShareApi();
   final LocalMediaManagementApi _localMediaManagementApi =
       LocalMediaManagementApi();
+  final MoLibraryApi _moLibraryApi = MoLibraryApi();
   final NetworkMediaSettingsApi _networkMediaSettingsApi =
       NetworkMediaSettingsApi();
   final WebUiProxyApi _webUiProxyApi = WebUiProxyApi();
@@ -86,6 +88,8 @@ class WebApiService {
     _router.post('/history/progress', handleUpdateHistoryProgressRequest);
     _router.mount('/media/local/share/', _localMediaShareApi.router);
     _router.mount('/media/local/manage/', _localMediaManagementApi.router);
+    // 摩多：自己的媒体库（扫描目录、文件、识别结果）给别的摩多用。
+    _router.mount('/moduo/library/', _moLibraryApi.router.call);
     _router.mount('/settings/network/', _networkMediaSettingsApi.router);
     _router.mount('/remote/control/', _remoteControlApi.router);
     _router.mount('/remote/input/', _remoteTextInputApi.router);
@@ -134,6 +138,9 @@ class WebApiService {
             'remoteControl': true,
           },
           'remoteControlReceiverEnabled': receiverEnabled,
+          // 摩多：应用版本，和 /api/moduo/library/ 的接口版本（没有这一项的是旧版）。
+          'version': await MoLibraryApi.appVersion(),
+          'libraryApi': MoLibraryApi.version,
           // 摩多：除了 /api/info 以外的接口都要访问令牌。
           'auth': {'required': true, 'scheme': 'bearer'},
         }),

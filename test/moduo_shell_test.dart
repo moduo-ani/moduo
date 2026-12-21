@@ -8,6 +8,7 @@ import 'package:nipaplay/l10n/app_localizations.dart';
 import 'package:nipaplay/moduo/library/mo_library_page.dart';
 import 'package:nipaplay/moduo/library/mo_series_index.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
+import 'package:nipaplay/moduo/discover/mo_discover.dart';
 import 'package:nipaplay/moduo/shell/mo_player_layer_scope.dart';
 import 'package:nipaplay/moduo/shell/mo_primitives.dart';
 import 'package:nipaplay/moduo/shell/mo_rail.dart';
@@ -20,6 +21,9 @@ import 'package:nipaplay/moduo/theme/mo_theme.dart';
 import 'package:nipaplay/utils/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nipaplay/moduo/library/mo_library_recognition.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
+import 'package:nipaplay/providers/shared_remote_library_provider.dart';
+import 'package:provider/provider.dart';
 
 /// 外框：入口栏、路由和历史、分栏和中栏、键盘、播放层。
 final List<UnifiedAppPage> _pages = buildUnifiedAppPages(
@@ -30,6 +34,13 @@ final List<UnifiedAppPage> _pages = buildUnifiedAppPages(
 );
 
 int _indexOf(String id) => appPageIndexById(_pages, id);
+
+/// 记下外框启动后收到的主机，不发请求。
+class _Peers extends MoPeerSync {
+  List<MoPeerHost>? hosts;
+  @override
+  Future<void> setHosts(List<MoPeerHost> hosts) async => this.hosts = hosts;
+}
 
 class _Harness extends StatelessWidget {
   const _Harness({
@@ -108,7 +119,8 @@ Future<void> _pump(WidgetTester tester, TabController controller,
 
 void main() {
   // 外框起来时识别要是开着（默认开），会排上每天一次的识别计时器；这里只测外框，识别关着。
-  setUp(() => SharedPreferences.setMockInitialValues({MoRecognitionSettings.enabledKey: false}));
+  setUp(() => SharedPreferences.setMockInitialValues(
+      {MoRecognitionSettings.enabledKey: false, MoDiscoverSettings.enabledKey: false, MoDiscoverSettings.defaultOnKey: true}));
 
   group('纯逻辑', () {
     test('播放层：只在视频页且有视频、播放器没被拆出去时', () {
@@ -701,6 +713,25 @@ void main() {
       expect(await padAt(const Size(1280, 800)), 32);
       expect(await padAt(const Size(1100, 800)), 32);
       expect(await padAt(const Size(1000, 700)), 20);
+    });
+
+    testWidgets('加过的另一台摩多，启动就去连，不用等打开设置', (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'shared_remote_hosts': '[{"id":"h1","displayName":"书房电脑","baseUrl":"http://127.0.0.1:1290"}]',
+      });
+      final peers = _Peers();
+      MoPeerSync.debugInstance = peers;
+      addTearDown(() => MoPeerSync.debugInstance = null);
+      await _setWindowSize(tester, const Size(1280, 800));
+      final controller = TabController(length: _pages.length, vsync: tester);
+      addTearDown(controller.dispose);
+      // 和 main.dart 一样：用到才建。
+      await tester.pumpWidget(ChangeNotifierProvider(
+        create: (_) => SharedRemoteLibraryProvider(),
+        child: _Harness(controller: controller, hasVideo: false),
+      ));
+      await tester.pumpAndSettle();
+      expect(peers.hosts, [(id: 'h1', name: '书房电脑', baseUrl: 'http://127.0.0.1:1290')]);
     });
 
     testWidgets('浅色主题、英文下也能正常构建', (tester) async {

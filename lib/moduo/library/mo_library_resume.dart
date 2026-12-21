@@ -21,10 +21,12 @@ class MoSubjectProgress {
 /// 「接着看」里这部番出哪一集（一部番只出一条，不管从几个来源、几个版本看过）：
 /// - 最近看的那一集（各集「集」那一行里最近写的）没看完：就是它，打开最后看的那个文件；
 /// - 看完了（观看记录判定看完，或追番里标了看过）：后面第一集片库里有文件、还没看完的；它看了一半就接着它，没看过就是
-///   「下一集」；文件优先选和上次同一个来源的；
+///   「下一集」；文件优先选和上次同一个来源的，再是这台自己的；
+/// - [down] 说放不了的（在一台连不上的摩多上），同一集有别的就用别的；
 /// - 后面没有了、或者一集都没看过：null。
 /// [at] 是最近那次看的时间，排序用。
-({MoSubjectFile file, MoProgressRow? row, bool isNext, DateTime at})? moSubjectResume(MoSubjectProgress p) {
+({MoSubjectFile file, MoProgressRow? row, bool isNext, DateTime at})? moSubjectResume(MoSubjectProgress p,
+    {bool Function(MoSubjectFile f)? down}) {
   final inLibrary = {for (final f in p.files) if (f.episodeId != null) f.episodeId!};
   int? latestEp;
   MoProgressRow? latest;
@@ -39,9 +41,13 @@ class MoSubjectProgress {
   if (last == null) return null;
   bool done(int ep) => p.watched.contains(ep) || (p.rows[ep]?.completed ?? false);
   MoSubjectFile pick(int ep, {String? source, String? rel}) {
-    final c = [for (final f in p.files) if (f.episodeId == ep) f]..sort((a, b) => a.relPath.compareTo(b.relPath));
-    return c.firstWhere((f) => f.source.key == source && f.relPath == rel,
-        orElse: () => c.firstWhere((f) => f.source.key == source, orElse: () => c.first));
+    final all = [for (final f in p.files) if (f.episodeId == ep) f]..sort((a, b) => a.relPath.compareTo(b.relPath));
+    final up = [for (final f in all) if (!(down?.call(f) ?? false)) f];
+    final c = up.isEmpty ? all : up;
+    return c.where((f) => f.source.key == source && f.relPath == rel).firstOrNull ??
+        c.where((f) => f.source.key == source).firstOrNull ??
+        c.where((f) => f.source.kind.ownedHere).firstOrNull ??
+        c.first;
   }
 
   if (!done(latestEp!)) {

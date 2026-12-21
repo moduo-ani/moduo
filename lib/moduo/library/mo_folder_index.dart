@@ -10,6 +10,9 @@ import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/library/mo_library_store.dart';
 import 'package:nipaplay/moduo/library/mo_recognizer.dart';
 import 'package:nipaplay/moduo/platform/mo_sqlite_guard.dart' show moSqliteRetryOnceIfBusy;
+import 'package:nipaplay/moduo/remote/mo_peer_store.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 一个来源在文件夹看法里的样子（「全部来源」那一页、组头）。
 @immutable
@@ -56,7 +59,7 @@ class MoDirNode {
   bool get isSource => rel.isEmpty;
 
   /// 文件夹自己的名字；来源本身写来源的名字。
-  String get name => rel.isEmpty ? moSourceDisplayName(source) : rel.substring(rel.lastIndexOf('/') + 1);
+  String get name => rel.isEmpty ? MoSourceName.of(source) : rel.substring(rel.lastIndexOf('/') + 1);
 
   /// 从来源到这一层（含来源和自己）。
   List<MoDirNode> get chain {
@@ -68,15 +71,6 @@ class MoDirNode {
   }
 }
 
-/// 来源的显示名（本机的写文件夹名）。
-String moSourceDisplayName(MoSourceRef s) {
-  if (s.label.trim().isNotEmpty) return s.label.trim();
-  if (s.kind == MoSourceKind.local) {
-    final parts = s.id.split(RegExp(r'[\\/]+')).where((p) => p.isNotEmpty).toList();
-    return parts.isEmpty ? '本机' : parts.last;
-  }
-  return s.kind.name;
-}
 
 /// 文件夹看法的数据：作品文件夹的汇总（[MoLibraryFolders.folderSummaries]，一条查询）、
 /// 来源和扫描目录、哪些来源现在连不上。打开一个文件夹时在后台把它重新列一次（[relist]），有变化写回索引、
@@ -132,14 +126,14 @@ class MoFolderIndex extends ChangeNotifier {
   Map<String, MoDirNode> _nodes = const {};
   List<MoDirRow> _dirRows = const [];
 
-  /// 来源那一层的节点（按来源名排）。
-  List<MoDirNode> get trees => _trees.values.toList()..sort((a, b) => a.name.compareTo(b.name));
+  /// 来源那一层的节点（先后见 [moCompareSources]）。
+  List<MoDirNode> get trees => _trees.values.toList()..sort((a, b) => moCompareSources(a.source, b.source));
 
   /// 按键（`kind|id|rel`）找目录。
   MoDirNode? nodeOf(String key) => _nodes[key];
 
   /// 没对上番剧的视频一共几个（未识别只有这一个算法）。
-  int get unrecognizedTotal => _trees.values.fold(0, (n, t) => n + t.unrecognized);
+  int get unrecognizedTotal => _trees.values.fold(0, (n, t) => t.source.kind.ownedHere ? n + t.unrecognized : n);
 
   /// 后台现列一个目录时看到的、索引里没有的文件（字幕、压缩包等；视频和子目录写回索引）。键是目录的键。
   final Map<String, List<MoListedEntry>> _extras = {};
@@ -166,7 +160,8 @@ class MoFolderIndex extends ChangeNotifier {
   MoSourceRef sourceOf(MoSourceRef s) => _sources[s.key]?.source ?? s;
 
   /// 这个来源现在连不上（上次扫描出错，或者这次后台重列失败）。
-  bool unreachable(MoSourceRef s) => _unreachable.contains(s.key);
+  bool unreachable(MoSourceRef s) =>
+      s.kind == MoSourceKind.moduo ? (MoPeerSync.instance.peerOf(s)?.unreachable ?? _unreachable.contains(s.key)) : _unreachable.contains(s.key);
 
   MoFolderSummary? folderOf(String key) => _folders.where((f) => f.key == key).firstOrNull;
 
@@ -182,7 +177,22 @@ class MoFolderIndex extends ChangeNotifier {
     MoLibraryScanner.instance.addListener(_scanChanged);
     // 来源加了、移除了：马上重读，不等扫描。
     MoLibraryScope.revision.addListener(_schedule);
+    MoPeerSync.instance.addListener(_peersChanged);
     unawaited(refresh());
+  }
+
+  /// 另一台摩多连上、连不上：大纲、卡片上的字跟着变；加了、改了名字、去掉了一台：重读。
+  Map<String, String> _peerNames = const {};
+  void _peersChanged() {
+    final names = {
+      for (final p in MoPeerSync.instance.peers)
+        if (p.source case final s?) s.key: s.label,
+    };
+    if (!mapEquals(names, _peerNames)) {
+      _peerNames = names;
+      _schedule();
+    }
+    notifyListeners();
   }
 
   bool _wasScanning = false;
@@ -311,6 +321,10 @@ class MoFolderIndex extends ChangeNotifier {
       for (final f in folders) {
         sources.putIfAbsent(f.source.key, () => MoFolderSource(source: byKey[f.source.key] ?? f.source));
       }
+      // 加过的另一台摩多，还没连上过也列出来。
+      for (final s in labeled) {
+        if (s.kind == MoSourceKind.moduo) sources.putIfAbsent(s.key, () => MoFolderSource(source: s));
+      }
       _folders = [
         for (final f in folders)
           MoFolderSummary(
@@ -397,9 +411,13 @@ class MoFolderIndex extends ChangeNotifier {
           if (!e.isDirectory && !moIsLibraryVideoName(e.name) && moIsPlaybackSideFileName(e.name)) e
       ];
       // 撞上锁（外部进程读着库超过 busy_timeout）重做一次
-      final change = await moSqliteRetryOnceIfBusy(
-          '文件夹页写库', () => store.applyListing(source: source, relPath: rel, locator: locator, mtime: null, entries: entries, now: now));
-      changed = change.added + change.removed + change.updated > 0;
+      if (source.kind.ownedHere) {
+        final change = await moSqliteRetryOnceIfBusy(
+            '文件夹页写库', () => store.applyListing(source: source, relPath: rel, locator: locator, mtime: null, entries: entries, now: now));
+        changed = change.added + change.removed + change.updated > 0;
+      } else {
+        changed = await moSqliteRetryOnceIfBusy('文件夹页写库', () => store.applyPeerListing(source, rel, entries, now: now));
+      }
       if (_unreachable.remove(source.key)) notifyListeners();
       if (changed) {
         try {
@@ -453,17 +471,16 @@ class MoFolderIndex extends ChangeNotifier {
       MoLibraryNames.instance.removeListener(_schedule);
       MoLibraryScanner.instance.removeListener(_scanChanged);
       MoLibraryScope.revision.removeListener(_schedule);
+      MoPeerSync.instance.removeListener(_peersChanged);
     }
     super.dispose();
   }
 }
 
-/// 中栏的顺序：按来源（名字）、再按所在目录、再按文件夹名。
+/// 中栏的顺序：按来源、再按所在目录、再按文件夹名。
 int moCompareFolders(MoFolderSummary a, MoFolderSummary b) {
-  final s = a.source.label.compareTo(b.source.label);
+  final s = moCompareSources(a.source, b.source);
   if (s != 0) return s;
-  final k = a.source.key.compareTo(b.source.key);
-  if (k != 0) return k;
   final p = a.parentDir.compareTo(b.parentDir);
   if (p != 0) return p;
   return a.folderName.compareTo(b.folderName);

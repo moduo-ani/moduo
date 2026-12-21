@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_client.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 import 'package:nipaplay/moduo/library/mo_library_correction.dart';
-import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/library/mo_recognizer.dart';
 import 'package:nipaplay/moduo/media/mo_release_name.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_widgets.dart';
@@ -15,6 +14,7 @@ import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/widgets/in_view_dialog.dart';
 import 'package:nipaplay/moduo/net/mo_net.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 文案（人工改正）。
 abstract final class MoCorrectionText {
@@ -68,13 +68,6 @@ abstract final class MoCorrectionText {
   static String previewLine(String file, String? target) =>
       target == null ? '第 $file 集 → 无对应' : '第 $file 集 → $target';
 }
-
-/// 来源写连接名；本机写「本机」。
-String _sourceLabel(MoSourceRef s) => switch (s.kind) {
-      MoSourceKind.local => '本机',
-      MoSourceKind.webdav => s.label.isEmpty ? 'WebDAV' : s.label,
-      MoSourceKind.smb => s.label.isEmpty ? 'SMB' : s.label,
-    };
 
 String _subjectMeta(MoBgmSubject s) => [
       if (s.year != null) '${s.year}',
@@ -439,8 +432,8 @@ class _MoCorrectionDialogState extends State<MoCorrectionDialog> {
             children: [
               Text(
                   _isBatch
-                      ? MoCorrectionText.batchHead(widget.batchSelected, _t.files.length, _sourceLabel(_t.source))
-                      : '${_t.folderName} · ${MoCorrectionText.files(_t.files.length, _sourceLabel(_t.source))}',
+                      ? MoCorrectionText.batchHead(widget.batchSelected, _t.files.length, MoSourceName.of(_t.source))
+                      : '${_t.folderName} · ${MoCorrectionText.files(_t.files.length, MoSourceName.of(_t.source))}',
                   key: const ValueKey('mo-correction-head'),
                   style: MoText.bodySm.copyWith(color: c.textSecondary)),
               if (!_isBatch) ...[
@@ -760,7 +753,7 @@ class _MoPendingDialogState extends State<MoPendingDialog> {
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.bodySm.copyWith(color: c.textPrimary)),
               Text(
                 [
-                  MoCorrectionText.files(t.files.length, _sourceLabel(t.source)),
+                  MoCorrectionText.files(t.files.length, MoSourceName.of(t.source)),
                   if (pending && t.maybeNotAnime)
                     MoCorrectionText.maybeNotAnime
                   else if (pending && t.candidates.isNotEmpty)

@@ -409,16 +409,21 @@ class MoMikanFeedGate implements MoFeedSiteGate {
 
 /// bangumi-data 的精简快照（随应用打包）：Bangumi 条目 id → 蜜柑番剧 id。
 class MoBangumiData {
-  MoBangumiData(this._map, {this.generated = ''});
+  MoBangumiData(this._map, {this.generated = '', Map<int, String> starts = const {}}) : _starts = starts;
 
   // 署名（CC BY 4.0）在设置 → 关于摩多的「数据来源」一组。
   static const asset = 'assets/moduo/bangumi_data_mikan.json';
 
   final Map<int, int> _map;
+
+  /// 开播日期（`2026-10-03`）。
+  final Map<int, String> _starts;
   final String generated;
   int get length => _map.length;
 
   int? mikanOf(int bgmId) => _map[bgmId];
+
+  DateTime? startOf(int bgmId) => DateTime.tryParse(_starts[bgmId] ?? '');
 
   /// 对照表里有的 Bangumi 条目。
   Set<int> get subjects => _map.keys.toSet();
@@ -430,6 +435,10 @@ class MoBangumiData {
       for (final e in m.entries)
         if (int.tryParse(e.key) != null && e.value is List && (e.value as List).isNotEmpty)
           int.parse(e.key): ((e.value as List).first as num).toInt(),
+    }, starts: {
+      for (final e in m.entries)
+        if (int.tryParse(e.key) != null && e.value is List && (e.value as List).length > 1)
+          int.parse(e.key): '${(e.value as List)[1]}',
     }, generated: (j['generated'] as String?) ?? '');
   }
 
@@ -439,8 +448,35 @@ class MoBangumiData {
   static set debugLoaded(MoBangumiData? v) => _loaded = v;
 }
 
+/// 蜜柑番剧 id 是怎么来的。
+enum MoMikanFrom {
+  /// 用户在「搜索蜜柑计划」里选的：不核对。
+  manual,
+
+  /// 对照表（摩多服务的条目，或者随应用的节选）：表可能指错，取到番剧页以后要核对（[MoMikanMatcher.isPageOf]）。
+  table,
+
+  /// 搜出来的：已经按页里的 bgm.tv 链接核对过。
+  search,
+}
+
+/// 一个 Bangumi 条目在蜜柑上是哪部。
+class MoMikanMatch {
+  const MoMikanMatch(this.id, this.from, {this.tableRejected = false});
+
+  /// null：蜜柑上没有。
+  final int? id;
+  final MoMikanFrom from;
+
+  /// 对照表给的那一页不是这部番，或者蜜柑上取不到，所以改用搜索。
+  final bool tableRejected;
+}
+
 /// Bangumi 条目 → 蜜柑番剧 id：先查 bangumi-data，查不到再用蜜柑搜索加番剧页里的
 /// bgm.tv 链接反查。结果存进缓存：找到的长期有效，没找到的 6 小时后再试。一次反查最多打开 5 个候选页。
+///
+/// 对照表给的 id 由调用方取页后用 [isPageOf] 核对，不对就 [reject]：改走搜索，并记住这个 id 判错了
+/// （[rejectedTtl] 内不再取那一页；表换了 id 马上用新的）。
 class MoMikanMatcher {
   MoMikanMatcher({required this.client, required this.data, this.cache, this.service, DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
   final MoMikanClient client;
@@ -454,6 +490,13 @@ class MoMikanMatcher {
 
   static const maxCandidates = 5;
   static const negativeTtl = Duration(hours: 6);
+
+  /// 对照表的一个 id 判错以后记多久。到期重新核对一次，免得蜜柑改好了链接还记着旧的。
+  static const rejectedTtl = Duration(days: 7);
+
+  /// 两个条目共用一个蜜柑页时，开播日期最多差多少天（同一季分成两个条目）。差得更多的多半是表把
+  /// 第二季指到了第一季的页。
+  static const sharedPageMaxDays = 183;
 
   /// 搜索词：中文名、原名，各自的前 8、6、5、4 个字（蜜柑搜索是连续子串，尾巴不同就搜不到）。
   static List<String> queries(String nameCn, String name) {
@@ -487,27 +530,63 @@ class MoMikanMatcher {
   Future<void> pin(int bgmId, int mikanId) async =>
       cache?.write('mikan_map', '$bgmId', jsonEncode({'mikan': mikanId, 'manual': true}), _clock());
 
-  /// 找到时返回蜜柑番剧 id；找不到返回 null。网络问题照常抛出（界面写连不上）。
-  Future<int?> mikanIdFor(int bgmId, {required String nameCn, required String name}) async {
-    final manual = await manualFor(bgmId);
-    if (manual != null) return manual;
+  /// 摩多服务的条目里写的蜜柑 id；拿不到时 null（照旧用节选表和搜索）。
+  Future<int?> _serviceIdOf(int bgmId) async {
     try {
-      final fromService = await service?.call(bgmId);
-      if (fromService != null) return fromService;
+      return await service?.call(bgmId);
     } catch (_) {
-      // 摩多服务连不上：照旧用节选表和搜索。
+      return null;
     }
-    final fromData = (await data()).mikanOf(bgmId);
-    if (fromData != null) return fromData;
+  }
+
+  /// 这个条目在蜜柑上是哪部：手动指定的、对照表、存下来的、搜索，按这个顺序。网络问题照常抛出（界面写连不上）。
+  Future<MoMikanMatch> match(int bgmId, {required String nameCn, required String name}) async {
+    final manual = await manualFor(bgmId);
+    if (manual != null) return MoMikanMatch(manual, MoMikanFrom.manual);
+    final table = await _serviceIdOf(bgmId) ?? (await data()).mikanOf(bgmId);
     final hit = await cache?.read('mikan_map', '$bgmId');
-    if (hit != null) {
-      final j = jsonDecode(hit.json) as Map<String, Object?>;
-      final id = (j['mikan'] as num?)?.toInt();
-      if (id != null) return id;
-      if (_clock().difference(hit.fetchedAt) < negativeTtl) return null;
+    final saved = hit == null ? const <String, Object?>{} : jsonDecode(hit.json) as Map<String, Object?>;
+    var rejected = false;
+    if (table != null) {
+      final at = saved['not'] == table ? (saved['not_at'] as num?)?.toInt() : null;
+      rejected = at != null && _clock().difference(DateTime.fromMillisecondsSinceEpoch(at)) < rejectedTtl;
+      if (!rejected) return MoMikanMatch(table, MoMikanFrom.table);
     }
+    if (hit != null) {
+      final id = (saved['mikan'] as num?)?.toInt();
+      if (id != null || _clock().difference(hit.fetchedAt) < negativeTtl) {
+        return MoMikanMatch(id, MoMikanFrom.search, tableRejected: rejected);
+      }
+    }
+    final not = rejected ? (id: table!, at: (saved['not_at']! as num).toInt()) : null;
+    return MoMikanMatch(await _search(bgmId, nameCn, name, not: not), MoMikanFrom.search, tableRejected: rejected);
+  }
+
+  /// 对照表给的 [tableId] 那一页是不是这个条目的。页上没有 bgm.tv 链接时没法核对，照表的用。
+  ///
+  /// 链接是别的条目时，只有一种情况还算对：一季在 Bangumi 上分成了两个条目，蜜柑上是同一页。看表里那个条目
+  /// 是不是也指向这一页，而且两个条目的开播日期差得不远（[date] 是这个条目自己的，表里没有时用）。
+  Future<bool> isPageOf(int bgmId, int tableId, MoMikanBangumi page, {String? date}) async {
+    final linked = page.bgmId;
+    if (linked == null || linked == bgmId) return true;
+    final d = await data();
+    if ((d.mikanOf(linked) ?? await _serviceIdOf(linked)) != tableId) return false;
+    final a = d.startOf(bgmId) ?? DateTime.tryParse(date ?? ''), b = d.startOf(linked);
+    return a == null || b == null || a.difference(b).inDays.abs() <= sharedPageMaxDays;
+  }
+
+  /// 对照表给的 [tableId] 不对（或者蜜柑上没有）：改用搜索，搜索时跳过这一页。
+  Future<MoMikanMatch> reject(int bgmId, int tableId, {required String nameCn, required String name}) async {
+    final id = await _search(bgmId, nameCn, name, not: (id: tableId, at: _clock().millisecondsSinceEpoch));
+    return MoMikanMatch(id, MoMikanFrom.search, tableRejected: true);
+  }
+
+  /// 搜蜜柑，逐个打开候选页核对，结果存进缓存。[not] 是对照表里判错的 id 和判错的时间，跳过它并一起存下。
+  Future<int?> _search(int bgmId, String nameCn, String name, {({int id, int at})? not}) async {
+    Future<void> save(int? id) async => cache?.write('mikan_map', '$bgmId',
+        jsonEncode({'mikan': id, if (not != null) ...{'not': not.id, 'not_at': not.at}}), _clock());
     var opened = 0;
-    final tried = <int>{};
+    final tried = <int>{if (not != null) not.id};
     for (final q in queries(nameCn, name)) {
       final hits = await client.search(q);
       for (final h in hits) {
@@ -517,7 +596,7 @@ class MoMikanMatcher {
         try {
           final page = (await client.bangumi(h.id)).value;
           if (page.bgmId == bgmId) {
-            await cache?.write('mikan_map', '$bgmId', jsonEncode({'mikan': h.id}), _clock());
+            await save(h.id);
             return h.id;
           }
         } on MoMikanNotFound {
@@ -526,7 +605,7 @@ class MoMikanMatcher {
       }
       if (opened >= maxCandidates) break;
     }
-    await cache?.write('mikan_map', '$bgmId', jsonEncode({'mikan': null}), _clock());
+    await save(null);
     return null;
   }
 }

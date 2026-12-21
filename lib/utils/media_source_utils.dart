@@ -3,6 +3,7 @@ import 'package:nipaplay/services/webdav_service.dart';
 import 'package:nipaplay/services/webdav_proxy_service.dart';
 import 'package:nipaplay/services/smb_service.dart';
 import 'package:nipaplay/services/smb_proxy_service.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
 
 class MediaSourceUtils {
   MediaSourceUtils._();
@@ -14,6 +15,7 @@ class MediaSourceUtils {
     if (mediaPath == null ||
         !(isNewWebDavPath(mediaPath) ||
             isNewSmbPath(mediaPath) ||
+            MoPeerPaths.isPeerPath(mediaPath) ||
             isWebDavPath(mediaPath) ||
             isSmbPath(mediaPath))) {
       return message;
@@ -176,6 +178,12 @@ class MediaSourceUtils {
     if (filePath.isEmpty) return false;
     return filePath.toLowerCase().startsWith('smb://');
   }
+
+  /// 摩多：存得住的远程路径（WebDAV、SMB、另一台摩多），播放时才换成现在的地址。
+  static bool isStableRemotePath(String filePath) =>
+      isNewWebDavPath(filePath) ||
+      isNewSmbPath(filePath) ||
+      MoPeerPaths.isPeerPath(filePath);
 
   /// 构建稳定 WebDAV 路径。旧数据中的连接名称仍可作为兼容引用。
   static String buildWebDavPath(
@@ -486,6 +494,9 @@ class MediaSourceUtils {
     }
     if (isNewSmbPath(filePath)) {
       return resolveSmbPathToUrl(filePath);
+    }
+    if (MoPeerPaths.isPeerPath(filePath)) {
+      return MoPeerPaths.streamUrlOf(filePath);
     }
     return filePath;
   }

@@ -18,6 +18,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../tool/fake_qbittorrent/fake_qbittorrent.dart';
 import '../tool/fake_rss/fake_rss.dart';
+import 'package:nipaplay/moduo/subscribe/mo_aired.dart';
 
 /// 自动下载对着本机假订阅源和假 qBittorrent 跑，时钟和定时器都换成假的。
 class _FakeTimer implements Timer {
@@ -34,6 +35,22 @@ class _FakeTimer implements Timer {
 class _ChapterDownloads extends MoDownloads {
   _ChapterDownloads({super.settings, super.source, super.importer, super.store, super.clock});
   List<MoBgmEpisode>? chapters;
+
+  /// 每加一条之前调：模拟加的时候用户在改订阅。
+  Future<void> Function()? onAdd;
+
+  @override
+  Future<String?> add({
+    String? magnet,
+    ({String name, List<int> bytes})? torrentFile,
+    String? savePath,
+    bool sequential = false,
+    MoDownloadGuess? guess,
+  }) async {
+    await onAdd?.call();
+    return super.add(magnet: magnet, torrentFile: torrentFile, savePath: savePath, sequential: sequential, guess: guess);
+  }
+
   @override
   Future<({Set<int> ids, List<MoBgmEpisode>? chapters})> libraryChaptersOf(int subjectId) async =>
       (ids: const <int>{}, chapters: chapters);
@@ -54,7 +71,8 @@ void main() {
   // 订阅源里的条目是 2026-11-14 12:00（UTC）往前推的；时钟从 12:30 开始。
   var now = DateTime.utc(2026, 11, 14, 12, 30);
 
-  FakeRssItem item(String title, int minutesAgo, {String? hash}) => FakeRssItem(
+  FakeRssItem item(String title, int minutesAgo, {String? hash, bool dated = true}) => FakeRssItem(
+        dated: dated,
         title: title,
         guid: title,
         hash: hash ?? (FakeRss.sha(title) * 3).substring(0, 40),
@@ -132,6 +150,7 @@ void main() {
 
   test('总开关关着：没有定时器，跑一轮也一条都不加；开着但没有订阅开自动下载：也没有定时器', () async {
     rss.items = [item('[Group] Kusuriya no Hitorigoto - 55 [1080p]', 0)];
+    await auto.settings.save(enabled: false);
     final sub = await subscribe();
     await auto.attach();
     await auto.idle();
@@ -147,6 +166,198 @@ void main() {
     await subs.setAuto(subs.byId(sub.id)!, false);
     expect(auto.hasTimer, isFalse);
     expect(timers.single.cancelled, isTrue);
+  });
+
+  test('修正版：只有修正版的照下，两版都在的只下修正版；打开以前就出了的旧集补了修正版也不下；下过的不换', () async {
+    rss.items = [
+      item('[Group] Kusuriya no Hitorigoto - 56v2 [1080p]', 5),
+      item('[Group] Kusuriya no Hitorigoto - 55v2 [1080p]', 10),
+      item('[Group] Kusuriya no Hitorigoto - 55 [1080p]', 20),
+      item('[Group] Kusuriya no Hitorigoto - 54v2 [1080p]', 15),
+      item('[Group] Kusuriya no Hitorigoto - 54 [1080p]', 24 * 60), // 打开之前
+    ];
+    final sub = await subscribe();
+    now = DateTime.utc(2026, 11, 14, 11);
+    await subs.setAuto(sub, true);
+    now = DateTime.utc(2026, 11, 14, 12, 30);
+    await auto.settings.save(enabled: true);
+    await auto.attach();
+    await auto.idle();
+    await auto.runOnce();
+    const got = {'[Group] Kusuriya no Hitorigoto - 55v2 [1080p]', '[Group] Kusuriya no Hitorigoto - 56v2 [1080p]'};
+    expect({for (final t in qb.torrents.values) t['name']}, got);
+
+    // 下过以后又出了更高的修正版：不换。
+    rss.items = [item('[Group] Kusuriya no Hitorigoto - 55v3 [1080p]', -60), ...rss.items];
+    now = DateTime.utc(2026, 11, 14, 14);
+    await auto.runOnce();
+    await auto.idle();
+    expect({for (final t in qb.torrents.values) t['name']}, got);
+  });
+
+  group('一轮进行中用户在改', () {
+    Future<MoSubscription> ready() async {
+      rss.items = [for (var i = 0; i < 2; i++) item('[Group] Kusuriya no Hitorigoto - 5${5 + i} [1080p]', 10 - i)];
+      final sub = await subscribe();
+      now = DateTime.utc(2026, 11, 14, 11);
+      await subs.setAuto(sub, true);
+      now = DateTime.utc(2026, 11, 14, 12, 30);
+      await auto.settings.save(enabled: true);
+      return sub;
+    }
+
+    test('拉订阅源时关掉了：这一轮不加', () async {
+      final sub = await ready();
+      var off = false;
+      void listen() {
+        if (off || !feeds.feeds.any((v) => v.fetching)) return;
+        off = true;
+        unawaited(subs.setAuto(sub, false));
+      }
+
+      now = now.add(const Duration(minutes: 35)); // 到点该拉了
+      feeds.addListener(listen);
+      addTearDown(() => feeds.removeListener(listen));
+      await auto.runOnce();
+      expect(off, isTrue);
+      expect(qb.torrents, isEmpty);
+      expect(subs.byId(sub.id)!.rule.auto, isFalse);
+    });
+
+    test('加第一条时关掉了、改了规则：剩下的不加，改的都留着，数记上', () async {
+      final sub = await ready();
+      (downloads as _ChapterDownloads).onAdd = () async {
+        await subs.setAuto(subs.byId(sub.id)!, false);
+        await subs.updateRule(subs.byId(sub.id)!.rule.copyWith(totalCap: 7));
+      };
+      await auto.runOnce();
+      expect(qb.torrents, hasLength(1));
+      final rule = subs.byId(sub.id)!.rule;
+      expect((rule.auto, rule.totalCap, rule.addedCount), (false, 7, 1));
+    });
+
+    test('加第一条时取消了订阅：不会又冒出来', () async {
+      final sub = await ready();
+      (downloads as _ChapterDownloads).onAdd = () => subs.remove(sub.id);
+      await auto.runOnce();
+      expect(qb.torrents, hasLength(1));
+      expect(subs.byId(sub.id), isNull);
+      final again = MoSubscriptions(feeds: feeds, downloads: downloads, store: () async => store, clock: () => now);
+      await again.load();
+      expect(again.subscriptions, isEmpty);
+    });
+  });
+
+  // 标题里没有单集号时，作品名末尾的两位数会被认成集号。标了「合集」的一律不加，也不让订阅停下。
+  group('合集', () {
+    // 作品名和源里单独发的几集；「Show 11」没有单独的第 11 集。
+    const shows = {'Show 88': [9, 10], '86': [9, 10], 'Show 11': [9, 10, 12]};
+    for (final MapEntry(key: name, value: eps) in shows.entries) {
+      for (final feedScoped in [true, false]) {
+        for (final chapters in [true, false]) {
+          test('「$name」，${feedScoped ? '蜜柑订阅源' : '按番剧'}，${chapters ? '有' : '没有'}章节：只加单集，订阅还开着；「下载已出的」也一样', () async {
+            if (chapters) {
+              (downloads as _ChapterDownloads).chapters = [
+                for (var i = 1; i <= 12; i++) MoBgmEpisode(id: i, type: 0, sort: i.toDouble(), ep: i.toDouble()),
+              ];
+            }
+            String single(int ep) => '[Group] $name - ${'$ep'.padLeft(2, '0')} [1080p]';
+            final singles = [for (final (i, ep) in eps.indexed) item(single(ep), 20 - i)];
+            final batches = [
+              for (final (i, b) in ['[01-12 合集]', '[第01-12话 合集]', '[合集]', '[Batch]'].indexed) item('[Group] $name $b[1080p]', 10 - i),
+            ];
+            Future<MoSubscription> make() async {
+              final f = await feeds.add(rss.url('/rss').toString());
+              final sub = await subs.create(
+                  title: name, subjectId: 400, feedIds: [f.id], aliases: [name], groups: const ['Group'], feedScoped: feedScoped, subjectScoped: !feedScoped);
+              await feeds.refresh(f.id);
+              return sub;
+            }
+
+            // 没有合集时会加的几集：有合集时应该一模一样。
+            rss.items = singles;
+            final sub = await make();
+            Future<MoAired> aired() async =>
+                MoAired.of(subs.check(subs.byId(sub.id)!.rule, await subs.contextFor(subjectId: 400, ruleId: sub.id)));
+            final want = {for (final e in (await aired()).entries) e.item.title};
+            if (name != '86') expect(want, {for (final ep in eps) single(ep)});
+
+            rss.items = [...batches, ...singles];
+            now = DateTime.utc(2026, 11, 14, 11);
+            await subs.setAuto(sub, true);
+            now = DateTime.utc(2026, 11, 14, 14);
+            await feeds.refresh(sub.rule.feedIds.single);
+            expect({for (final e in (await aired()).entries) e.item.title}, want, reason: '「下载已出的」');
+            expect((await aired()).local, 0, reason: '合集不算本机已有');
+
+            await auto.settings.save(enabled: true);
+            // 每轮最多加 2 条，多跑两轮：合集一直不加。
+            for (var i = 0; i < 3; i++) {
+              await auto.runOnce();
+              await auto.idle();
+              now = now.add(const Duration(minutes: 31));
+            }
+            expect({for (final t in qb.torrents.values) t['name']}, want);
+            final rule = subs.byId(sub.id)!.rule;
+            expect((rule.auto, rule.pausedReason), (true, null));
+          });
+        }
+      }
+    }
+
+    test('源里大多是合集：不拿合集的名字去比，单集照加', () async {
+      rss.items = [
+        item('[Group] Show 88 - 10 [1080p]', 5),
+        for (final (i, res) in ['1080p', '720p', '2160p'].indexed) item('[Group] Show 88 [01-12 合集][$res]', 60 + i),
+      ];
+      final f = await feeds.add(rss.url('/rss').toString());
+      final sub = await subs.create(title: 'Show 88', feedIds: [f.id], aliases: const ['某番'], feedScoped: true);
+      now = DateTime.utc(2026, 11, 14, 11, 30);
+      await subs.setAuto(sub, true);
+      now = DateTime.utc(2026, 11, 14, 14);
+      await auto.settings.save(enabled: true);
+      await auto.runOnce();
+      await auto.idle();
+      expect({for (final t in qb.torrents.values) t['name']}, {'[Group] Show 88 - 10 [1080p]'});
+      expect(subs.byId(sub.id)!.rule.auto, isTrue);
+    });
+
+    test('自己勾合集：整包加进去，不记成某一集；单独的那一集之后照加', () async {
+      rss.items = [item('[Group] Show 11 [01-12 合集][1080p]', 60)];
+      final f = await feeds.add(rss.url('/rss').toString());
+      final sub = await subs.create(title: 'Show 11', subjectId: 400, feedIds: [f.id], aliases: const ['Show 11'], groups: const ['Group'], feedScoped: true);
+      await feeds.refresh(f.id);
+      final batch = subs.entriesForRule(sub.rule).single.entry;
+      expect(await subs.download(sub, [batch]), 1);
+      expect(qb.torrents.values.single['name'], '[Group] Show 11 [01-12 合集][1080p]');
+      expect('${qb.torrents.values.single['tags']}', isNot(contains('ep:')));
+      expect((await subs.records(ruleId: sub.id, state: 'added')).single.episode, isNull);
+
+      rss.items = [item('[Group] Show 11 - 11 [1080p]', -60), ...rss.items];
+      now = DateTime.utc(2026, 11, 14, 12, 40);
+      await subs.setAuto(sub, true);
+      now = DateTime.utc(2026, 11, 14, 15);
+      await auto.settings.save(enabled: true);
+      await auto.runOnce();
+      await auto.idle();
+      expect({for (final t in qb.torrents.values) t['name']}, {'[Group] Show 11 [01-12 合集][1080p]', '[Group] Show 11 - 11 [1080p]'});
+    });
+  });
+
+  test('修正版没写发布时间：按这一集最早那版算，不耽误别的集', () async {
+    rss.items = [
+      item('[Group] Kusuriya no Hitorigoto - 55v2 [1080p]', 5, dated: false),
+      item('[Group] Kusuriya no Hitorigoto - 55 [1080p]', 20),
+      item('[Group] Kusuriya no Hitorigoto - 56 [1080p]', 10),
+    ];
+    final sub = await subscribe();
+    now = DateTime.utc(2026, 11, 14, 11);
+    await subs.setAuto(sub, true);
+    now = DateTime.utc(2026, 11, 14, 12, 30);
+    await auto.settings.save(enabled: true);
+    await auto.runOnce();
+    expect({for (final t in qb.torrents.values) t['name']},
+        {'[Group] Kusuriya no Hitorigoto - 55v2 [1080p]', '[Group] Kusuriya no Hitorigoto - 56 [1080p]'});
   });
 
   test('只下打开之后发布的；关着自动下载的订阅一条都不加；记录写「auto」', () async {
@@ -319,6 +530,71 @@ void main() {
     expect(qb.torrents, hasLength(2));
     auto2.dispose();
     expect(sub.id, isNotEmpty);
+  });
+
+  group('总开关默认开', () {
+    /// 已经开着自动下载的一条订阅，打开的时间早于两集的发布时间。
+    Future<MoSubscription> withBacklog() async {
+      rss.items = [item('[Group] Kusuriya no Hitorigoto - 55 [1080p]', 0), item('[Group] Kusuriya no Hitorigoto - 54 [1080p]', 5)];
+      final sub = await subscribe();
+      now = DateTime.utc(2026, 11, 13);
+      await subs.setAuto(sub, true);
+      now = DateTime.utc(2026, 11, 14, 12, 30);
+      return sub;
+    }
+
+    for (final stored in [null, false]) {
+      test('以前${stored == null ? '没动过' : '存过「关」'}：改成开，关着时发布的不补，之后新出的照下；各条开关不动', () async {
+        SharedPreferences.setMockInitialValues({if (stored != null) MoAutoSettings.enabledKey: stored});
+        final on = await withBacklog();
+        final off = await subs.create(title: '另一条', feedIds: on.rule.feedIds, aliases: const ['Kusuriya no Hitorigoto'], groups: const ['Other']);
+        await auto.attach();
+        await auto.idle();
+        expect(auto.settings.enabled, isTrue);
+        expect(auto.hasTimer, isTrue);
+        expect(qb.torrents, isEmpty);
+        expect(subs.byId(on.id)!.rule.autoSince!.isAtSameMomentAs(now), isTrue);
+        expect((subs.byId(off.id)!.rule.auto, subs.byId(off.id)!.rule.autoSince), (false, null));
+        final p = await SharedPreferences.getInstance();
+        expect((p.getBool(MoAutoSettings.enabledKey), p.getBool(MoAutoSettings.defaultOnKey)), (true, true));
+
+        rss.items = [item('[Group] Kusuriya no Hitorigoto - 56 [1080p]', -40), ...rss.items];
+        now = now.add(const Duration(minutes: 31));
+        await auto.runOnce();
+        expect(qb.torrents, hasLength(1));
+        expectNoStateChanges();
+      });
+    }
+
+    test('以前就开着：不动打开的时间，攒下的照旧补', () async {
+      SharedPreferences.setMockInitialValues({MoAutoSettings.enabledKey: true});
+      final sub = await withBacklog();
+      await auto.attach();
+      await auto.idle();
+      expect(subs.byId(sub.id)!.rule.autoSince!.isAtSameMomentAs(DateTime.utc(2026, 11, 13)), isTrue);
+      expect(qb.torrents, hasLength(2));
+      expect((await SharedPreferences.getInstance()).getBool(MoAutoSettings.defaultOnKey), isTrue);
+    });
+
+    test('转过以后用户再关，下次启动还是关着', () async {
+      SharedPreferences.setMockInitialValues({MoAutoSettings.enabledKey: false});
+      await auto.attach();
+      expect(auto.settings.enabled, isTrue);
+      await auto.settings.save(enabled: false);
+      final again = MoAutoSettings();
+      await again.load();
+      expect((again.enabled, again.needsDefaultOn), (false, false));
+    });
+
+    test('没转完就退出：下次启动再来一次', () async {
+      SharedPreferences.setMockInitialValues({MoAutoSettings.enabledKey: false});
+      final first = MoAutoSettings();
+      await first.load();
+      expect((first.enabled, first.needsDefaultOn, first.openedByDefault), (true, true, true));
+      final second = MoAutoSettings();
+      await second.load();
+      expect(second.openedByDefault, isTrue);
+    });
   });
 
   test('自动加了任务时通知一次（外框出提示条）', () async {

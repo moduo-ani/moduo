@@ -158,7 +158,7 @@ class MoRemoteChecks extends ChangeNotifier with WidgetsBindingObserver {
     if (!_attached) return;
     Set<MoSourceRef> remote;
     try {
-      remote = {for (final r in await (await _storeOf()).roots()) if (r.source.kind.isRemote) r.source};
+      remote = {for (final r in await (await _storeOf()).roots()) if (r.source.kind.isRemote && r.source.kind.ownedHere) r.source};
     } catch (_) {
       return;
     }

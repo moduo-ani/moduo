@@ -186,7 +186,7 @@ extension MoLibraryFolders on MoLibraryStore {
     final rows = await database.query(
       'files',
       columns: ['source_kind', 'source_id', 'rel_path', 'dir_path', 'name', 'locator', 'size'],
-      where: 'subject_id IS NULL AND $moPresentSql',
+      where: 'subject_id IS NULL AND $moPresentSql AND $moOwnedHereSql',
       orderBy: 'source_kind, source_id, dir_path, name',
       limit: limit,
     );
@@ -205,9 +205,9 @@ extension MoLibraryFolders on MoLibraryStore {
     ];
   }
 
-  /// 没对上番剧的视频有几个（未识别只有这一个算法）。
+  /// 没对上番剧的视频有几个（未识别只有这一个算法）。只数本机能处理的，另一台摩多上的不算。
   Future<int> unrecognizedVideoCount() async {
-    final r = await database.rawQuery('SELECT COUNT(*) AS n FROM files WHERE subject_id IS NULL AND $moPresentSql');
+    final r = await database.rawQuery('SELECT COUNT(*) AS n FROM files WHERE subject_id IS NULL AND $moPresentSql AND $moOwnedHereSql');
     return (r.first['n'] as int?) ?? 0;
   }
 

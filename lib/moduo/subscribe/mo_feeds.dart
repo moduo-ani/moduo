@@ -43,7 +43,11 @@ class MoFeedEntry {
     return out;
   }
 
-  double? get episode => release.episode;
+  /// 是不是合集：标题里标了（「合集」「Batch」），或者写的是一段集号。
+  bool get isBatch => release.batchMarked || (release.episodeEnd != null && release.episodeEnd != release.episode);
+
+  /// 第几集；合集没有。标了「合集」又认不出集号时，作品名末尾的两位数会被认成集号（`Show 88 [01-12 合集]`）。
+  double? get episode => isBatch ? null : release.episode;
   String? get group => release.groups.isEmpty ? null : release.groups.first;
   String? get resolution => release.resolution;
 }
@@ -380,10 +384,16 @@ class MoFeeds extends ChangeNotifier {
   }
 
   /// 手动刷新。出错时留着上次拉到的条目，记下失败原因和次数（自动下载的退避用）。没到最短间隔时
-  /// 什么都不做（这次运行里还没有条目时不受限制，不然重开以后要等）。
-  Future<void> refresh(String id) async {
+  /// 什么都不做（这次运行里还没有条目时不受限制，不然重开以后要等）。已经在拉的等那一次。
+  Future<void> refresh(String id) => _refreshing[id] ??= _refresh(id).whenComplete(() {
+        _refreshing.remove(id);
+      });
+
+  final Map<String, Future<void>> _refreshing = {};
+
+  Future<void> _refresh(String id) async {
     final feed = _feeds.where((f) => f.id == id).firstOrNull;
-    if (feed == null || _fetching.contains(id)) return;
+    if (feed == null) return;
     if (_items.containsKey(id) && refreshAvailableAt(feed) != null) return;
     // 站点在冷却：这次不拉，也不算失败。
     if (_blocked(feed, _clock()) != null) return;

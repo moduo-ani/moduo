@@ -19,6 +19,8 @@ import 'package:nipaplay/moduo/shell/mo_split_view.dart';
 import 'package:nipaplay/moduo/theme/mo_theme.dart';
 import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 import 'package:nipaplay/settings/unified_settings_entries.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
 
 /// 最近入库页的文字。
 abstract final class MoRecentText {
@@ -50,7 +52,6 @@ abstract final class MoRecentText {
     return d.year == now.year ? md : '${d.year} 年 $md';
   }
 
-  static String source(MoSourceKind k) => switch (k) { MoSourceKind.local => '本机', MoSourceKind.webdav => 'WebDAV', MoSourceKind.smb => 'SMB' };
 }
 
 /// 库里的一个视频（最近入库用）：还在的（「找不到了」的不列），带第一次进库的时间。
@@ -83,11 +84,11 @@ class MoRecentFile {
   final String? seriesTitle;
 }
 
-/// 读库里还在的视频，第一次进库的从新到旧。只读本机数据库。
+/// 读库里还在的视频，第一次进库的从新到旧。只读本机数据库。另一台摩多上没认出来的不列（要在那台上指定）。
 Future<List<MoRecentFile>> moRecentFiles(MoLibraryStore store) async {
   final rows = await store.database.query('files',
       columns: ['source_kind', 'source_id', 'rel_path', 'dir_path', 'name', 'locator', 'first_seen', 'subject_id', 'episode_number', 'episode', 'series_title'],
-      where: moPresentSql,
+      where: '$moPresentSql AND ($moOwnedHereSql OR subject_id IS NOT NULL)',
       orderBy: 'first_seen DESC');
   return [
     for (final r in rows)
@@ -133,11 +134,17 @@ class MoRecentCard {
     return files.reduce((a, b) => b.firstSeen < a.firstSeen ? b : a);
   }
 
+  /// 播放键放哪个文件：[first] 那一集有几个来源时，先放这台自己的，再是连得上的（[down] 说放不了的不要）。
+  MoRecentFile playable(bool Function(MoRecentFile f) down) {
+    final same = first.episode == null ? [first] : files.where((f) => f.episode == first.episode).toList();
+    return same.where((f) => f.source.kind.ownedHere).firstOrNull ?? same.where((f) => !down(f)).firstOrNull ?? first;
+  }
+
   /// 作品文件夹的名字（没认出来的卡片上写它；认出来的没有番名时也用它）。
   String get folderName {
     final d = groupDir ?? moRecognitionGroupDir(files.first.dirPath);
     final i = d.lastIndexOf('/');
-    return d.isEmpty ? MoRecentText.source((source ?? files.first.source).kind) : d.substring(i + 1);
+    return d.isEmpty ? MoSourceName.of(source ?? files.first.source) : d.substring(i + 1);
   }
 }
 
@@ -333,7 +340,7 @@ class _MoLibraryRecentPageState extends State<MoLibraryRecentPage> {
   }
 
   String _meta(MoRecentCard card) {
-    if (!card.recognized) return '${MoRecentText.files(card.files.length)} · ${MoRecentText.source(card.source!.kind)}';
+    if (!card.recognized) return '${MoRecentText.files(card.files.length)} · ${MoSourceName.short(card.source!)}';
     final eps = moRecentEpisodes(card.files.map((f) => f.episode)) ?? MoRecentText.files(card.files.length);
     final group = _groupLabel.putIfAbsent(card.key, () => moRecentReleaseGroup(card));
     return group == null ? eps : '$eps · $group';
@@ -472,7 +479,7 @@ class _MoLibraryRecentPageState extends State<MoLibraryRecentPage> {
                   Center(
                     child: MoPressable(
                       key: ValueKey('mo-recent-play-${card.key}'),
-                      onTap: () => unawaited(moPlayVideoPath(card.first.playablePath)),
+                      onTap: () => unawaited(moPlayVideoPath(card.playable((f) => MoPeerSync.instance.unreachablePath(f.playablePath)).playablePath)),
                       tooltip: MoRecentText.play,
                       semanticLabel: MoRecentText.play,
                       focusRadius: 22,

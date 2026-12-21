@@ -182,6 +182,7 @@ class IncrementalSyncDataFilter {
         lower.startsWith('webdav://') ||
         lower.startsWith('dav://') ||
         lower.startsWith('smb://') ||
+        lower.startsWith('moduo://') ||
         lower.startsWith('jellyfin://') ||
         lower.startsWith('emby://') ||
         lower.startsWith('dandanplay://')) {

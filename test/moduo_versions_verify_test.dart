@@ -104,8 +104,8 @@ void main() {
         _e('[G] Show - 05 [1080p][简繁内封].mkv', hoursAgo: 2),
         _e('[G] Show - 05v2 [1080p][简繁内封].mkv', hoursAgo: 1),
       ]);
-      expect(v2.where((c) => c.willAdd).single.entry.release.version, isNull);
-      expect(v2.where((c) => c.skip == MoSkipReason.v2), hasLength(1));
+      expect(v2.where((c) => c.willAdd).single.entry.release.version, 2, reason: '都没下过，要修正版');
+      expect(v2.where((c) => c.skip == MoSkipReason.otherVersion), hasLength(1));
       final plain = moEvaluateRule(_rule(), [
         _e('[G] Show - 05 [1080p].mkv', hoursAgo: 2),
         _e('[G] Show - 05 [1080p][简繁].mkv', hoursAgo: 1),

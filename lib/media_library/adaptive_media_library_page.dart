@@ -36,6 +36,7 @@ import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/utils/globals.dart' as globals;
 import 'package:nipaplay/utils/settings_storage.dart';
 import 'package:nipaplay/utils/tab_change_notifier.dart';
+import 'package:nipaplay/moduo/moduo_services.dart';
 
 class AdaptiveMediaLibraryPage extends StatefulWidget {
   const AdaptiveMediaLibraryPage({
@@ -51,6 +52,9 @@ class AdaptiveMediaLibraryPage extends StatefulWidget {
 }
 
 class _AdaptiveMediaLibraryPageState extends State<AdaptiveMediaLibraryPage> {
+  /// 摩多：本机、WebDAV、SMB、共享这几个标签不出（见 [ModuoServices.oldLibraryTabsAllowed]）。
+  static bool get _oldTabs => ModuoServices.oldLibraryTabsAllowed;
+
   String _selectedSectionId = MediaLibrarySectionIds.local;
   LibraryManagementViewMode _managementViewMode =
       LibraryManagementViewMode.icons;
@@ -234,26 +238,30 @@ class _AdaptiveMediaLibraryPageState extends State<AdaptiveMediaLibraryPage> {
     return applyMediaLibrarySectionOrder(
       buildUnifiedMediaLibrarySections(
         MediaLibraryAvailability(
-          showLocal: _showLocalMediaLibrary(),
-          showWebDAVLibrary: watchHistoryProvider.isLoaded &&
+          showLocal: _oldTabs && _showLocalMediaLibrary(),
+          showWebDAVLibrary: _oldTabs && watchHistoryProvider.isLoaded &&
               mediaLibraryHasItemsForSource(
                 watchHistoryProvider.history,
                 UnifiedMediaLibrarySource.webdav,
               ),
-          showWebDAVManagement: kIsWeb
+          showWebDAVManagement: !_oldTabs
+              ? false
+              : kIsWeb
               ? sharedProvider.webdavConnections.isNotEmpty
               : _connectionsInitialized &&
                   WebDAVService.instance.connections.isNotEmpty,
-          showSMBLibrary: watchHistoryProvider.isLoaded &&
+          showSMBLibrary: _oldTabs && watchHistoryProvider.isLoaded &&
               mediaLibraryHasItemsForSource(
                 watchHistoryProvider.history,
                 UnifiedMediaLibrarySource.smb,
               ),
-          showSMBManagement: kIsWeb
+          showSMBManagement: !_oldTabs
+              ? false
+              : kIsWeb
               ? sharedProvider.smbConnections.isNotEmpty
               : _connectionsInitialized &&
                   SMBService.instance.connections.isNotEmpty,
-          showShared: sharedProvider.hasReachableActiveHost || kIsWeb,
+          showShared: _oldTabs && (sharedProvider.hasReachableActiveHost || kIsWeb),
           showDandanplay: dandanProvider.isConnected,
           showJellyfin: jellyfinProvider.isConnected,
           showEmby: embyProvider.isConnected,
@@ -296,26 +304,30 @@ class _AdaptiveMediaLibraryPageState extends State<AdaptiveMediaLibraryPage> {
         final sections = applyMediaLibrarySectionOrder(
           buildUnifiedMediaLibrarySections(
             MediaLibraryAvailability(
-              showLocal: _showLocalMediaLibrary(),
-              showWebDAVLibrary: watchHistoryProvider.isLoaded &&
+              showLocal: _oldTabs && _showLocalMediaLibrary(),
+              showWebDAVLibrary: _oldTabs && watchHistoryProvider.isLoaded &&
                   mediaLibraryHasItemsForSource(
                     watchHistoryProvider.history,
                     UnifiedMediaLibrarySource.webdav,
                   ),
-              showWebDAVManagement: kIsWeb
+              showWebDAVManagement: !_oldTabs
+                  ? false
+                  : kIsWeb
                   ? sharedProvider.webdavConnections.isNotEmpty
                   : _connectionsInitialized &&
                       WebDAVService.instance.connections.isNotEmpty,
-              showSMBLibrary: watchHistoryProvider.isLoaded &&
+              showSMBLibrary: _oldTabs && watchHistoryProvider.isLoaded &&
                   mediaLibraryHasItemsForSource(
                     watchHistoryProvider.history,
                     UnifiedMediaLibrarySource.smb,
                   ),
-              showSMBManagement: kIsWeb
+              showSMBManagement: !_oldTabs
+                  ? false
+                  : kIsWeb
                   ? sharedProvider.smbConnections.isNotEmpty
                   : _connectionsInitialized &&
                       SMBService.instance.connections.isNotEmpty,
-              showShared: sharedProvider.hasReachableActiveHost || kIsWeb,
+              showShared: _oldTabs && (sharedProvider.hasReachableActiveHost || kIsWeb),
               showDandanplay: dandanProvider.isConnected,
               showJellyfin: jellyfinProvider.isConnected,
               showEmby: embyProvider.isConnected,

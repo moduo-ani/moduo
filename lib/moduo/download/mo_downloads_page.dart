@@ -25,7 +25,6 @@ import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions_view.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
-import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/library/mo_series_index.dart';
 import 'package:nipaplay/moduo/media/mo_release_name.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_router.dart';
@@ -38,6 +37,7 @@ import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 import 'package:nipaplay/settings/unified_settings_entries.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/widgets/in_view_dialog.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 文案。以后会有摩多托管的
 /// qBittorrent，空状态不写死成只适合外接的说法。
@@ -821,7 +821,9 @@ class _MoDownloadsPageState extends State<MoDownloadsPage> {
               subs: _subs,
               banner: _dimmed ? _banner(context, _d.connection) : null,
               onSubscribe: (g) => unawaited(moShowSubscribeDialog(context, _subs, _d,
-                  work: g, onGoSee: () => _go(const MoDownloadsRoute(view: MoDlView.subscriptions)))),
+                  work: g,
+                  onGoSee: () => _go(const MoDownloadsRoute(view: MoDlView.subscriptions)),
+                  onGoTasks: () => _go(const MoDownloadsRoute()))),
               onOpenSub: (id) => _go(MoDownloadsRoute(subscriptionId: id)),
             ),
           ),
@@ -1778,8 +1780,6 @@ class _MoDownloadDetailState extends State<_MoDownloadDetail> {
   Text _value(BuildContext context, String s) =>
       Text(s, textAlign: TextAlign.right, style: MoText.num(MoText.bodySm).copyWith(color: context.mo.textPrimary));
 
-  String _sourceLabel(MoSourceRef s) => s.label.isNotEmpty ? s.label : s.id;
-
   @override
   Widget build(BuildContext context) {
     final live = widget.downloads.connection == MoDownloadsConnection.connected;
@@ -1820,7 +1820,7 @@ class _MoDownloadDetailState extends State<_MoDownloadDetail> {
       MoImportState.imported => _value(context, '${MoDlText.imported}${imp.relPath == null ? '' : ' · ${imp.relPath}'}'),
       MoImportState.working => _value(context, MoDlText.importing),
       MoImportState.failed => _value(context, '${MoDlText.failedShort}：${imp.message}'),
-      MoImportState.notFinished => at == null ? warnLine(MoDlText.unmapped) : _value(context, MoDlText.willImport(_sourceLabel(at.source))),
+      MoImportState.notFinished => at == null ? warnLine(MoDlText.unmapped) : _value(context, MoDlText.willImport(MoSourceName.of(at.source))),
     };
     final main = _mainOf(d, t);
     final stall = live ? d.stallOf(t, trackers: _trackers) : null;
@@ -2294,7 +2294,7 @@ class _MoAddDownloadDialogState extends State<MoAddDownloadDialog> {
             at == null
                 ? MoDlText.addUnmapped
                 : MoDlText.willImport(
-                    '${at.source.label.isNotEmpty ? at.source.label : at.source.id}${at.relPath.isEmpty ? '' : ' · ${at.relPath}'}'),
+                    '${MoSourceName.of(at.source)}${at.relPath.isEmpty ? '' : ' · ${at.relPath}'}'),
             key: const ValueKey('mo-dl-add-maps-to'),
             style: MoText.caption.copyWith(color: c.textTertiary),
           ),

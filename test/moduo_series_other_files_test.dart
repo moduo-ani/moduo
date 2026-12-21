@@ -436,7 +436,7 @@ void main() {
       expect(find.text('TV/药屋'), findsOneWidget);
       expect(find.text('TV/药屋 · 等章节'), findsOneWidget);
       expect(find.text('杂 · 别的番'), findsOneWidget);
-      expect(find.text('NAS'), findsNothing);
+      expect(find.text('NAS'), findsOneWidget, reason: '直接放在来源根下的写来源的名字');
       expect(find.text('还有 50 个'), findsOneWidget);
       expect(find.byKey(const ValueKey('mo-series-other-maybe-more')), findsNothing);
       expect(find.text('指定'), findsNWidgets(4));

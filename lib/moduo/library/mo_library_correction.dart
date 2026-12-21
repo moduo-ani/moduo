@@ -11,6 +11,7 @@ import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/library/mo_library_store.dart';
 import 'package:nipaplay/moduo/library/mo_recognizer.dart';
 import 'package:nipaplay/moduo/net/mo_net.dart';
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 「这是哪部」对话框要显示的一个作品组。
 class MoCorrectionTarget {
@@ -68,7 +69,7 @@ class MoCorrectionTarget {
   /// 文件夹名（作品组文件夹的最后一段）。
   /// 显示的名字：拆开的组（混着几部番的文件夹里的一部）写那一部的作品名；别的写文件夹名。
   String get folderName =>
-      moGroupTitleOf(groupDir) ?? (groupDir.isEmpty ? source.label : groupDir.split('/').last);
+      moGroupTitleOf(groupDir) ?? (groupDir.isEmpty ? MoSourceName.outline(source) : groupDir.split('/').last);
 }
 
 /// 改集数规则时的预览：前几个正片文件各对到哪一集。

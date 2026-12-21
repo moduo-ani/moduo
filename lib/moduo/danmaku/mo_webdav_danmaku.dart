@@ -3,8 +3,9 @@ import 'package:flutter/foundation.dart';
 import 'package:nipaplay/services/webdav_service.dart';
 import 'package:nipaplay/utils/webdav_http_auth.dart';
 import 'package:path/path.dart' as p;
+import 'package:nipaplay/moduo/remote/mo_peer_paths.dart';
 
-/// WebDAV 视频旁同名的弹幕文件。
+/// WebDAV、另一台摩多上的视频旁同名的弹幕文件。
 ///
 /// 本机视频由底座在视频所在文件夹里找同名的 `.xml` / `.json`；WebDAV 视频走的是
 /// 本机代理地址，底座那一段直接跳过。这里只在播放这个视频时取**同名的 `.xml` 这一个
@@ -18,9 +19,9 @@ abstract final class MoWebDavDanmaku {
   static Future<Uint8List?> Function(String webDavPath)? debugFetch;
 
   /// 播放路径对应的 WebDAV 稳定路径（`webdav://连接/…/视频`）。本机代理地址
-  /// （`…/api/media/local/manage/stream?path=webdav://…`）也认。不是 WebDAV 时 null。
+  /// （`…/api/media/local/manage/stream?path=webdav://…`）也认。另一台摩多的 `moduo://…` 原样返回。都不是时 null。
   static String? webDavPathOf(String videoPath) {
-    if (videoPath.toLowerCase().startsWith('webdav://')) return videoPath;
+    if (videoPath.toLowerCase().startsWith('webdav://') || MoPeerPaths.isPeerPath(videoPath)) return videoPath;
     final uri = Uri.tryParse(videoPath);
     if (uri == null || !uri.hasScheme || !uri.scheme.startsWith('http')) return null;
     final lowerPath = uri.path.toLowerCase();
@@ -45,7 +46,11 @@ abstract final class MoWebDavDanmaku {
     final sibling = siblingXmlOf(webDavPath);
     try {
       final fetch = debugFetch;
-      final bytes = fetch != null ? await fetch(sibling) : await _download(sibling);
+      final bytes = fetch != null
+          ? await fetch(sibling)
+          : MoPeerPaths.isPeerPath(webDavPath)
+              ? await peerFetch?.call(webDavPath, sibling.substring(sibling.lastIndexOf('/') + 1))
+              : await _download(sibling);
       if (bytes == null || bytes.isEmpty || bytes.length > maxBytes) return null;
       return (sibling, bytes);
     } catch (e) {
@@ -53,6 +58,9 @@ abstract final class MoWebDavDanmaku {
       return null;
     }
   }
+
+  /// 从另一台摩多取视频旁边的一个文件（由 [MoPeerSync] 设上）。
+  static Future<Uint8List?> Function(String videoPath, String name)? peerFetch;
 
   static Future<Uint8List?> _download(String sibling) async {
     await WebDAVService.instance.initialize();

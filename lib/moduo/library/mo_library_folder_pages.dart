@@ -29,6 +29,9 @@ import 'package:nipaplay/moduo/shell/mo_split_view.dart';
 import 'package:nipaplay/moduo/theme/mo_theme.dart';
 import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 import 'package:nipaplay/settings/unified_settings_entries.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
+import 'package:nipaplay/moduo/settings/mo_settings_sources.dart' show moEditPeer, moRescanPeer;
+import 'package:nipaplay/moduo/library/mo_source_name.dart';
 
 /// 文件管理的文字。
 abstract final class MoFolderText {
@@ -121,6 +124,16 @@ abstract final class MoFolderText {
   static String sourceScanning(int dirs) => dirs > 0 ? '正在扫描… $dirs 个文件夹' : scanning;
   static String sourceUnreachable(String? day) => day == null ? unreachable : '$unreachable · 上次扫描 $day';
   static String unrecognizedCount(int n) => '$n 个文件未识别';
+
+  // 另一台摩多。
+  static String rescanStarted(String name) => '$name开始重新扫描';
+  static const peerOld = '版本较旧，更新后番剧才会并进列表';
+  static const peerTokenWrong = '访问令牌不对';
+  static String peerDown(String name) => '连不上$name';
+  static const peerDownBody = '那台电脑要开着摩多，并打开远程访问';
+  static String peerTokenTitle(String name) => '$name的访问令牌不对';
+  static const peerTokenBody = '在那台电脑的「设置 → 远程访问」复制';
+  static const peerEdit = '编辑连接';
   static const local = '本机';
   static const webdav = 'WebDAV';
   static const smb = 'SMB';
@@ -151,9 +164,6 @@ String moFileSize(int bytes) {
   if (bytes >= 1 << 10) return '${(bytes / (1 << 10)).round()} KB';
   return '$bytes B';
 }
-
-/// 来源的显示名（本机的写文件夹名）。
-String moSourceLabel(MoSourceRef s) => moSourceDisplayName(s);
 
 /// 名字开头一长段相同的几个文件夹的第二行：[names] 开头相同的部分超过 12 个字符时省去，
 /// 前面写「…」；断在空格后面或左括号前面，不切开一个词。省去以后什么都不剩、相同的不到 12 个字符、或者断在
@@ -194,6 +204,14 @@ Map<String, String> moSiblingSubtitles(List<MoDirNode> siblings, {int visible = 
     if (same.length < 2) continue;
     final short = moFolderShortName(a.name, same);
     if (short != a.name) out[a.key] = short;
+  }
+  // 两个来源名字一样（`D:\番剧` 和 `E:\番剧`）：写完整的路径或地址。
+  final sources = [for (final s in siblings) if (s.isSource) s];
+  for (final a in sources) {
+    final name = MoSourceName.outline(a.source);
+    if (!sources.any((b) => b != a && MoSourceName.outline(b.source) == name)) continue;
+    final where = a.source.kind == MoSourceKind.local ? moFolderFullPath(a.source, '') : a.source.address;
+    if (where.isNotEmpty) out[a.key] = where;
   }
   return out;
 }
@@ -388,7 +406,9 @@ class _MoHiddenSegments extends StatelessWidget {
 class MoMenuButtonItem {
   const MoMenuButtonItem(this.label, this.onTap, {required this.key, this.icon});
   final String label;
-  final VoidCallback onTap;
+
+  /// null：这一项现在点不了。
+  final VoidCallback? onTap;
   final String key;
 
   /// 前面的小图标（全部来源那一块的「更多」）；null 时不放。
@@ -444,7 +464,7 @@ class _MoMenuButtonState extends State<MoMenuButton> {
                 onPressed: it.onTap,
                 style: moMenuItemStyle(context, minWidth: width - MoSpace.s2 * 2 - 2),
                 leadingIcon: it.icon == null ? null : Icon(it.icon, size: MoSize.icon.sm, color: c.textSecondary),
-                child: Text(it.label, style: MoText.bodySm.copyWith(color: c.textPrimary)),
+                child: Text(it.label, style: MoText.bodySm.copyWith(color: it.onTap == null ? c.textDisabled : c.textPrimary)),
               ),
             ),
         ]),
@@ -749,12 +769,16 @@ class _MoFolderPageState extends State<MoFolderPage> {
 
   /// 地址栏右边的刷新键：把这个文件夹重新列一次，多了、少了文件原地更新，新文件照常识别；
   /// 已经认过的不重新识别（那是「更多」里的「重新识别该文件夹内容」）。
+  ///
+  /// 另一台摩多：只让它把这一层重新列一次，扫描、识别都是那台自己的事。
   Future<void> _refresh() async {
     setState(() => _scanning = true);
     try {
       final f = widget.rescan;
       if (f != null) {
         await f(_source, _rel);
+      } else if (!_source.kind.ownedHere) {
+        return await _list(force: true);
       } else {
         await MoLibraryScanner.instance.scanFolder(_source, _rel, priority: MoScanPriority.user);
       }
@@ -804,6 +828,10 @@ class _MoFolderPageState extends State<MoFolderPage> {
 
   bool get _canOpen => _source.kind == MoSourceKind.local;
 
+  /// 另一台摩多上的文件夹：不能指定、重新识别、打开位置。
+  bool get _remote => !_source.kind.ownedHere;
+  MoPeer? get _peer => MoPeerSync.instance.peerOf(_source);
+
   Future<void> _locate(String rel, {bool select = false}) async {
     final source = _source;
     if (source.kind == MoSourceKind.local) {
@@ -837,6 +865,12 @@ class _MoFolderPageState extends State<MoFolderPage> {
     return [
       if (openSeries && subjects.length == 1)
         MoMenuButtonItem(MoFolderText.openSeries, () => widget.onOpenSeries(subjects.single), key: '$keyPrefix-series'),
+      if (!_remote) ..._ownFolderMenu(n, keyPrefix: keyPrefix),
+    ];
+  }
+
+  List<MoMenuButtonItem> _ownFolderMenu(MoDirNode n, {required String keyPrefix}) {
+    return [
       if (_assignable(n))
         MoMenuButtonItem(n.videos - n.unrecognized > 0 ? MoFolderText.reassign : MoFolderText.assign, () => unawaited(_assign(n.rel)),
             key: '$keyPrefix-assign'),
@@ -889,16 +923,17 @@ class _MoFolderPageState extends State<MoFolderPage> {
       widget.onOpenFolder(d.key);
     } else if (it.video != null) {
       if (!widget.index.unreachable(_source)) unawaited(moPlayVideoPath(it.video!.playablePath));
-    } else {
+    } else if (!_remote) {
       unawaited(_locate(it.rel, select: true));
     }
   }
 
   /// 能「指定番剧」的：视频，和自己就是一个作品组的文件夹。字幕和别的文件不算。
-  bool _canAssign(_MoItem it) => it.video != null || (it.dir != null && _assignable(it.dir!));
+  bool _canAssign(_MoItem it) => !_remote && (it.video != null || (it.dir != null && _assignable(it.dir!)));
 
   /// 能「重新识别」的：视频，和里面有视频的文件夹。
-  bool _canReidentify(_MoItem it) => it.video != null || (it.dir != null && !it.dir!.virtual && it.dir!.videos > 0);
+  bool _canReidentify(_MoItem it) => !_remote && _hasVideos(it);
+  static bool _hasVideos(_MoItem it) => it.video != null || (it.dir != null && !it.dir!.virtual && it.dir!.videos > 0);
 
   /// 选中的视频和文件夹一起指定到同一部。只有一个时照单个的对话框（能选集数对法）。
   Future<void> _assignSelection(List<_MoItem> items) async {
@@ -989,6 +1024,7 @@ class _MoFolderPageState extends State<MoFolderPage> {
   /// 右键：先选中点的那一项（已经在选中里就不变），菜单是两个操作加「打开位置」。
   Future<void> _contextMenu(_MoItem it, Offset at) async {
     _sel.press(it.key);
+    if (_remote) return;
     final items = _selectedItems;
     final down = widget.index.unreachable(_source);
     final busy = _scanning || _working;
@@ -1025,6 +1061,7 @@ class _MoFolderPageState extends State<MoFolderPage> {
     }
     final source = _source;
     final down = widget.index.unreachable(source);
+    if (_remote && (down || _peer?.state == MoPeerState.connecting && node.children.isEmpty)) return _peerDown(context, node);
     final videos = _videos ?? const <MoFolderFile>[];
     final extras = widget.index.extrasOf(node.key);
     final last = widget.index.sources[source.key]?.lastScanAt;
@@ -1041,7 +1078,7 @@ class _MoFolderPageState extends State<MoFolderPage> {
       unrecognized: 0,
     );
     // 文件夹里的视频一个都没认出来：灰字后面直接一个「指定番剧」。
-    final noneRecognized = _assignable(node) && node.videos > 0 && node.unrecognized == node.videos;
+    final noneRecognized = !_remote && _assignable(node) && node.videos > 0 && node.unrecognized == node.videos;
     final parent = node.parent;
     final items = _items(node, videos, extras);
     _lastItems = items;
@@ -1050,7 +1087,7 @@ class _MoFolderPageState extends State<MoFolderPage> {
     // 地址栏右边的「更多」：打开番剧页、指定番剧、打开位置 / 复制路径（不单独放键），重新识别该文件夹内容。
     final menu = [
       ..._folderMenu(node, keyPrefix: 'mo-folder-bar-more', openSeries: true),
-      if (!down && !_scanning) MoMenuButtonItem(MoFolderText.reidentify, () => unawaited(_reidentify()), key: 'mo-folder-bar-more-reidentify'),
+      if (!_remote && !down && !_scanning) MoMenuButtonItem(MoFolderText.reidentify, () => unawaited(_reidentify()), key: 'mo-folder-bar-more-reidentify'),
     ];
     final empty = node.children.isEmpty && files == 0 && _videos != null;
     return MoSelectionKeys(
@@ -1079,7 +1116,7 @@ class _MoFolderPageState extends State<MoFolderPage> {
                       Icon(Icons.info_outlined, size: MoSize.icon.md, color: c.textSecondary),
                       const SizedBox(width: MoSpace.s5),
                       Expanded(
-                        child: Text(MoFolderText.unreachableBanner(moSourceLabel(source), last == null ? null : moScanWhen(last, now)),
+                        child: Text(MoFolderText.unreachableBanner(MoSourceName.of(source), last == null ? null : moScanWhen(last, now)),
                             style: MoText.bodySm.copyWith(color: c.textPrimary)),
                       ),
                       MoButton(key: const ValueKey('mo-folder-retry'), label: MoFolderText.retry, small: true, onTap: () => unawaited(_list(force: true))),
@@ -1103,7 +1140,7 @@ class _MoFolderPageState extends State<MoFolderPage> {
                         tooltip: MoFolderText.refresh,
                         onTap: down || node.virtual ? null : () => unawaited(_refresh()),
                       ),
-                    moMoreButton(menu, key: const ValueKey('mo-folder-bar-more')),
+                    if (menu.isNotEmpty) moMoreButton(menu, key: const ValueKey('mo-folder-bar-more')),
                   ],
                 ),
                 const SizedBox(height: MoSpace.s3),
@@ -1131,6 +1168,69 @@ class _MoFolderPageState extends State<MoFolderPage> {
     );
   }
 
+  bool _connecting = false;
+
+  /// 「重试」：再连一次；连上了就把这一层现列出来。
+  Future<void> _retryPeer() async {
+    final id = _peer?.host.id;
+    if (id == null || _connecting) return;
+    setState(() => _connecting = true);
+    await MoPeerSync.instance.sync(id, fresh: true);
+    if (!mounted) return;
+    setState(() => _connecting = false);
+    if (!widget.index.unreachable(_source)) await _list(force: true);
+  }
+
+  /// 另一台摩多连不上：地址栏照旧，下面是空状态。上次列过的文件不显示，连不上时它们也放不了。第一次连接还没有结果时只转圈。
+  Widget _peerDown(BuildContext context, MoDirNode node) {
+    final c = context.mo;
+    final px = moContentPaddingX(context);
+    final peer = _peer;
+    final name = MoSourceName.of(_source);
+    final token = peer?.state == MoPeerState.badToken;
+    final first = peer?.state == MoPeerState.connecting;
+    return Padding(
+      key: ValueKey('mo-folder-page-${widget.folderKey}'),
+      padding: EdgeInsets.fromLTRB(px, MoSize.layout.contentPaddingTop, px, MoSpace.s11),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        MoFolderBar(
+          segments: moFolderSegments(node, onOpen: widget.onOpenFolder),
+          onUp: () => widget.onOpenFolder(node.parent?.key),
+          actions: const [
+            MoIconButton(key: ValueKey('mo-folder-rescan'), icon: Icons.refresh_rounded, small: true, tooltip: MoFolderText.refresh, onTap: null),
+          ],
+        ),
+        Expanded(
+          child: Center(
+            child: first
+                ? const SizedBox(
+                    key: ValueKey('mo-folder-peer-connecting'), width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : Column(key: const ValueKey('mo-folder-peer-down'), mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.cloud_off_outlined, size: MoSize.icon.empty, color: c.textTertiary),
+                    const SizedBox(height: MoSpace.s5),
+                    Text(token ? MoFolderText.peerTokenTitle(name) : MoFolderText.peerDown(name),
+                        textAlign: TextAlign.center, style: MoText.body.copyWith(color: c.textPrimary, fontWeight: MoFont.bold)),
+                    const SizedBox(height: MoSpace.s2),
+                    Text(token ? MoFolderText.peerTokenBody : MoFolderText.peerDownBody,
+                        textAlign: TextAlign.center, style: MoText.bodySm.copyWith(color: c.textSecondary)),
+                    const SizedBox(height: MoSpace.s7),
+                    if (token)
+                      MoButton(
+                          key: const ValueKey('mo-folder-peer-edit'),
+                          label: MoFolderText.peerEdit,
+                          onTap: () => unawaited(moEditPeer(context, peer!.host.id)))
+                    else
+                      MoButton(
+                          key: const ValueKey('mo-folder-peer-retry'),
+                          label: MoFolderText.retry,
+                          onTap: _connecting ? null : () => unawaited(_retryPeer())),
+                  ]),
+          ),
+        ),
+      ]),
+    );
+  }
+
   /// 地址栏下面的工具条：左边平时是灰字，选中以后是「已选 N 项」、总大小、「指定番剧」「重新识别」「×」；右边是看法键。
   Widget _toolbar(BuildContext context,
       {required String meta, required bool noneRecognized, required MoDirNode node, required bool down, required MoFolderView view}) {
@@ -1144,7 +1244,7 @@ class _MoFolderPageState extends State<MoFolderPage> {
         child: moMetaLine(context,
             key: const ValueKey('mo-folder-meta'),
             text: busyText ?? meta,
-            unrecognized: busyText == null ? node.unrecognized : 0,
+            unrecognized: busyText == null && !_remote ? node.unrecognized : 0,
             linkKey: const ValueKey('mo-folder-meta-unrecognized'),
             onUnrecognized: widget.onOpenUnrecognized,
             style: MoText.num(MoText.bodySm).copyWith(color: c.textTertiary)),
@@ -1180,22 +1280,25 @@ class _MoFolderPageState extends State<MoFolderPage> {
               style: MoText.num(MoText.bodySm).copyWith(color: c.textTertiary)),
         ),
         const SizedBox(width: MoSpace.s6),
-        MoButton(
-          key: const ValueKey('mo-folder-sel-assign'),
-          label: MoFolderViewText.assign,
-          small: true,
-          // 选中的只有不是作品文件夹的文件夹（下面又分了几部）：禁用，悬停说为什么。
-          tooltip: !canAssign && sel.any((i) => i.dir != null && i.dir!.videos > 0) ? MoFolderText.notOneSeries : null,
-          onTap: canAssign && !busy ? () => unawaited(_assignSelection(sel)) : null,
-        ),
-        const SizedBox(width: MoSpace.s4),
-        MoButton(
-          key: const ValueKey('mo-folder-sel-reidentify'),
-          label: MoFolderViewText.reidentify,
-          small: true,
-          onTap: canRe && !busy && !down ? () => unawaited(_reidentifySelection(sel)) : null,
-        ),
-        const SizedBox(width: MoSpace.s4),
+        // 另一台摩多上的文件：指定、重新识别都在那台上做。
+        if (!_remote) ...[
+          MoButton(
+            key: const ValueKey('mo-folder-sel-assign'),
+            label: MoFolderViewText.assign,
+            small: true,
+            // 选中的只有不是作品文件夹的文件夹（下面又分了几部）：禁用，悬停说为什么。
+            tooltip: !canAssign && sel.any((i) => i.dir != null && i.dir!.videos > 0) ? MoFolderText.notOneSeries : null,
+            onTap: canAssign && !busy ? () => unawaited(_assignSelection(sel)) : null,
+          ),
+          const SizedBox(width: MoSpace.s4),
+          MoButton(
+            key: const ValueKey('mo-folder-sel-reidentify'),
+            label: MoFolderViewText.reidentify,
+            small: true,
+            onTap: canRe && !busy && !down ? () => unawaited(_reidentifySelection(sel)) : null,
+          ),
+          const SizedBox(width: MoSpace.s4),
+        ],
         MoIconButton(key: const ValueKey('mo-folder-sel-clear'), icon: Icons.close_rounded, small: true, tooltip: MoFolderViewText.clear, onTap: _sel.clear),
       ]);
     }
@@ -1239,6 +1342,10 @@ class _MoFolderPageState extends State<MoFolderPage> {
     final cell = MoText.num(MoText.caption).copyWith(color: c.textTertiary);
     final head = MoText.caption.copyWith(color: c.textTertiary);
     final subtitles = moSiblingSubtitles(node.children, visible: 48);
+    // 旧版的摩多不说认成了什么，没打开过的文件夹里有几个文件也不知道：都空着。
+    final old = _remote && (_peer?.legacy ?? false);
+    Widget moreOf(List<MoMenuButtonItem> Function() items, String key) =>
+        _remote ? SizedBox(width: MoSize.control.iconButtonSm) : moMoreButton(items(), key: ValueKey(key));
     Widget row(int i,
         {required _MoItem item,
         required IconData icon,
@@ -1458,7 +1565,7 @@ class _MoFolderPageState extends State<MoFolderPage> {
           item: it,
           icon: Icons.folder_outlined,
           name: nameText(d.name, sub: subtitles[d.key]),
-          as: d.unrecognized > 0
+          as: d.unrecognized > 0 && !_remote
               ? Text(MoFolderText.nUnrecognized(d.unrecognized),
                   key: ValueKey('mo-folder-dir-unrecognized-${d.key}'),
                   maxLines: 1,
@@ -1466,13 +1573,15 @@ class _MoFolderPageState extends State<MoFolderPage> {
                   style: MoText.num(MoText.bodySm).copyWith(color: c.statusWarning))
               : null,
           type: moFolderType.label,
-          size: MoFolderText.nFiles(d.videos),
+          size: old && d.videos == 0 ? '' : MoFolderText.nFiles(d.videos),
           modified: d.modified,
-          more: moMoreButton(_folderMenu(d, keyPrefix: 'mo-folder-dir-more'), key: ValueKey('mo-folder-dir-more-${d.key}')),
+          more: moreOf(() => _folderMenu(d, keyPrefix: 'mo-folder-dir-more'), 'mo-folder-dir-more-${d.key}'),
         ));
       } else if (v != null) {
         Widget as;
-        if (!v.recognized) {
+        if (!v.recognized && _remote) {
+          as = old ? const SizedBox() : Text(MoFolderText.unrecognized, style: MoText.bodySm.copyWith(color: c.textTertiary));
+        } else if (!v.recognized) {
           as = Row(children: [
             Text(MoFolderText.unrecognized, style: MoText.bodySm.copyWith(color: c.textTertiary)),
             const SizedBox(width: MoSpace.s4),
@@ -1523,11 +1632,11 @@ class _MoFolderPageState extends State<MoFolderPage> {
             tooltip: MoFolderText.play,
             onTap: down ? null : () => unawaited(moPlayVideoPath(v.playablePath)),
           ),
-          more: moMoreButton([
+          more: moreOf(() => [
             MoMenuButtonItem(MoFolderText.assign, () => unawaited(_assign(moRecognitionGroupDir(v.dirPath), fileRelPath: v.relPath)), key: 'mo-folder-more-assign'),
             MoMenuButtonItem(_canOpen ? MoFolderText.openLocation : MoFolderText.copyPath, () => unawaited(_locate(v.relPath, select: true)),
                 key: 'mo-folder-more-locate'),
-          ], key: ValueKey('mo-folder-more-${v.relPath}')),
+          ], 'mo-folder-more-${v.relPath}'),
         ));
       } else if (e != null) {
         rows.add(row(
@@ -1538,10 +1647,10 @@ class _MoFolderPageState extends State<MoFolderPage> {
           type: moFileTypeOf(e.name).label,
           size: e.size == null ? '' : moFileSize(e.size!),
           modified: e.modified,
-          more: moMoreButton([
+          more: moreOf(() => [
             MoMenuButtonItem(_canOpen ? MoFolderText.openLocation : MoFolderText.copyPath, () => unawaited(_locate(it.rel, select: true)),
                 key: 'mo-folder-more-locate'),
-          ], key: ValueKey('mo-folder-more-${it.rel}')),
+          ], 'mo-folder-more-${it.rel}'),
         ));
       }
     }
@@ -1781,7 +1890,13 @@ class _MoAllSourcesPageState extends State<MoAllSourcesPage> {
     return null;
   }
 
-  Future<void> _rescan(MoSourceRef src) => (widget.onRescan ?? (s) => MoLibraryScanner.instance.scan(only: s))(src);
+  Future<void> _rescan(MoSourceRef src) async {
+    final f = widget.onRescan;
+    if (f != null) return f(src);
+    final peer = MoPeerSync.instance.peerOf(src);
+    if (peer == null) return MoLibraryScanner.instance.scan(only: src).then((_) {});
+    if (mounted) await moRescanPeer(context, peer);
+  }
 
   /// 来源那一块的「移除」（本机文件夹）：先确认，只从媒体库去掉，文件不动。
   Future<void> _remove(MoSourceRef src) async {
@@ -1806,7 +1921,7 @@ class _MoAllSourcesPageState extends State<MoAllSourcesPage> {
     final px = moContentPaddingX(context);
     final now = (widget.clock ?? DateTime.now)();
     final index = widget.index;
-    final sources = index.sources.values.toList()..sort((a, b) => moSourceLabel(a.source).compareTo(moSourceLabel(b.source)));
+    final sources = index.sources.values.toList()..sort((a, b) => moCompareSources(a.source, b.source));
     _sel.setOrder([for (final s in sources) s.source.key]);
     MoFolderSource? byKey(String k) => sources.where((s) => s.source.key == k).firstOrNull;
     return MoSelectionKeys(
@@ -1881,21 +1996,29 @@ class _MoAllSourcesPageState extends State<MoAllSourcesPage> {
       MoSourceKind.local => (Icons.computer_outlined, '文件夹'),
       MoSourceKind.webdav => (Icons.dns_outlined, MoFolderText.webdav),
       MoSourceKind.smb => (Icons.lan_outlined, MoFolderText.smb),
+      MoSourceKind.moduo => (Icons.devices_outlined, moPeerSourceLabel),
     };
     final address = src.kind == MoSourceKind.local ? moFolderFullPath(src, '') : (src.address.isNotEmpty ? src.address : '');
     final folders = tree?.children.length ?? s.roots.length;
     final files = tree?.videos ?? 0;
     final unrecognized = tree?.unrecognized ?? 0;
-    final counts = MoFolderText.sourceCounts(folders: folders, videos: files, unrecognized: 0);
+    final peer = MoPeerSync.instance.peerOf(src);
+    final old = peer?.legacy ?? false;
+    // 旧版的摩多不给视频数，只知道打开过的那几层有几个，不写。未识别只数本机能处理的。
+    final counts = MoFolderText.sourceCounts(folders: folders, videos: old ? 0 : files, unrecognized: 0);
     final scanner = MoLibraryScanner.instance;
-    final scanning = scanner.isForegroundScanning &&
-        (scanner.scanningOnly?.key == src.key || (scanner.scanningOnly == null && scanner.progress.sourceLabel == moSourceLabel(src)));
+    final scanning = peer != null
+        ? peer.scanning
+        : scanner.isForegroundScanning &&
+            (scanner.scanningOnly?.key == src.key || (scanner.scanningOnly == null && scanner.progress.sourceLabel == MoSourceName.of(src)));
+    final canRescan = peer == null || (peer.state == MoPeerState.online && !peer.scanning);
     final down = index.unreachable(src);
     final last = s.lastScanAt;
     final label = MoText.num(MoText.caption);
     Widget status;
     if (scanning) {
-      final n = scanner.progress.dirsRead;
+      // 那台只说在不在扫，不说扫了几个文件夹。
+      final n = peer != null ? 0 : scanner.progress.dirsRead;
       status = Row(key: ValueKey('mo-folder-source-scanning-${src.key}'), children: [
         const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5)),
         const SizedBox(width: MoSpace.s3),
@@ -1904,8 +2027,14 @@ class _MoAllSourcesPageState extends State<MoAllSourcesPage> {
         ),
       ]);
     } else if (down) {
-      status = Text(MoFolderText.sourceUnreachable(last == null ? null : moScanDay(last, now)),
+      status = Text(
+          peer?.state == MoPeerState.badToken
+              ? MoFolderText.peerTokenWrong
+              : MoFolderText.sourceUnreachable(last == null ? null : moScanDay(last, now)),
           key: ValueKey('mo-folder-source-down-${src.key}'), maxLines: 1, overflow: TextOverflow.ellipsis, style: label.copyWith(color: c.statusWarning));
+    } else if (old) {
+      status = Text(MoFolderText.peerOld,
+          key: ValueKey('mo-folder-source-old-${src.key}'), maxLines: 1, overflow: TextOverflow.ellipsis, style: label.copyWith(color: c.textSecondary));
     } else {
       status = Text(last == null ? '' : MoFolderText.scannedAt(moScanWhen(last, now)),
           maxLines: 1, overflow: TextOverflow.ellipsis, style: label.copyWith(color: c.textTertiary));
@@ -1914,14 +2043,14 @@ class _MoAllSourcesPageState extends State<MoAllSourcesPage> {
     return MoSelectable(
       key: ValueKey('mo-folder-source-${src.key}'),
       selected: selected,
-      semanticLabel: moSourceLabel(src),
+      semanticLabel: MoSourceName.of(src),
       onSelect: ({required ctrl, required shift}) => _sel.click(src.key),
       onOpen: () => _open(s),
       // 右键：先选中，菜单和右上角的「更多」一样。
       onContextMenu: (at) async {
         _sel.press(src.key);
         final picked = await moShowSelectionMenu(context, at, [
-          (value: 'rescan', label: MoFolderText.rescan, enabled: true),
+          if (!old) (value: 'rescan', label: MoFolderText.rescan, enabled: canRescan),
           if (src.kind == MoSourceKind.local) (value: 'remove', label: MoRemoveFolderText.remove, enabled: true),
           (value: 'manage', label: MoFolderText.manageSources, enabled: true),
         ]);
@@ -1951,8 +2080,12 @@ class _MoAllSourcesPageState extends State<MoAllSourcesPage> {
                   padding: const EdgeInsets.only(right: MoSpace.s8),
                   child: Row(children: [
                     Flexible(
-                      child: Text(moSourceLabel(src),
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.body.copyWith(color: c.textPrimary, fontWeight: MoFont.bold)),
+                      child: Tooltip(
+                        message: MoSourceName.of(src),
+                        waitDuration: const Duration(milliseconds: 600),
+                        child: Text(MoSourceName.of(src),
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.body.copyWith(color: c.textPrimary, fontWeight: MoFont.bold)),
+                      ),
                     ),
                     const SizedBox(width: MoSpace.s4),
                     MoTag(kind, outline: true),
@@ -1968,7 +2101,7 @@ class _MoAllSourcesPageState extends State<MoAllSourcesPage> {
                 moMetaLine(context,
                     key: ValueKey('mo-folder-source-counts-${src.key}'),
                     text: counts,
-                    unrecognized: unrecognized,
+                    unrecognized: peer == null ? unrecognized : 0,
                     linkKey: ValueKey('mo-folder-source-unrecognized-${src.key}'),
                     onUnrecognized: widget.onOpenUnrecognized,
                     style: label.copyWith(color: c.textTertiary)),
@@ -1982,8 +2115,9 @@ class _MoAllSourcesPageState extends State<MoAllSourcesPage> {
             right: -MoSpace.s4,
             child: MoSelectClaim(
               child: moMoreButton([
-                MoMenuButtonItem(MoFolderText.rescan, () => unawaited(_rescan(src)),
-                    key: 'mo-folder-source-rescan-${src.key}', icon: Icons.refresh_rounded),
+                if (!old)
+                  MoMenuButtonItem(MoFolderText.rescan, canRescan ? () => unawaited(_rescan(src)) : null,
+                      key: 'mo-folder-source-rescan-${src.key}', icon: Icons.refresh_rounded),
                 if (src.kind == MoSourceKind.local)
                   MoMenuButtonItem(MoRemoveFolderText.remove, () => unawaited(_remove(src)),
                       key: 'mo-folder-source-remove-${src.key}', icon: Icons.remove_circle_outline_rounded),

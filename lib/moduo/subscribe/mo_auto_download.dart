@@ -21,8 +21,21 @@ class MoAutoSettings extends ChangeNotifier {
   static const intervalKey = 'moduo_auto_interval_min';
   static const waitKey = 'moduo_auto_prefer_wait_min';
 
-  /// 总开关，默认关。
-  bool enabled = false;
+  /// 「总开关默认开」已经生效过。
+  static const defaultOnKey = 'moduo_auto_default_on';
+
+  /// 总开关，默认开；关掉就是暂停全部订阅的自动下载。
+  bool enabled = true;
+
+  bool _defaultOnDone = true;
+  bool _openedByDefault = false;
+
+  /// 总开关以前默认关。还没有 [defaultOnKey] 标记的设置要转一次：存着「关」的也改成开，由
+  /// [MoAutoDownloader.attach] 做完以后调 [finishDefaultOn] 记下；之后用户再关，就一直关着。
+  bool get needsDefaultOn => _loaded && !_defaultOnDone;
+
+  /// 这一次转换把总开关从关变成了开（原来就开着的不算）。
+  bool get openedByDefault => needsDefaultOn && _openedByDefault;
 
   /// 每轮全局最多加几条。
   int perRound = 3;
@@ -51,7 +64,10 @@ class MoAutoSettings extends ChangeNotifier {
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
-    enabled = p.getBool(enabledKey) ?? false;
+    final stored = p.getBool(enabledKey);
+    _defaultOnDone = p.getBool(defaultOnKey) ?? false;
+    _openedByDefault = stored != true;
+    enabled = _defaultOnDone ? stored ?? true : true;
     perRound = p.getInt(perRoundKey) ?? 3;
     perRule = p.getInt(perRuleKey) ?? 2;
     defaultTotalCap = p.getInt(totalCapKey) ?? MoRule.defaultTotalCap;
@@ -62,9 +78,21 @@ class MoAutoSettings extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> finishDefaultOn() async {
+    final p = await SharedPreferences.getInstance();
+    await p.setBool(enabledKey, enabled);
+    await p.setBool(defaultOnKey, true);
+    _defaultOnDone = true;
+  }
+
   Future<void> save({bool? enabled, int? perRound, int? perRule, int? defaultTotalCap, int? minFreeGb, int? intervalMinutes, int? preferWaitMinutes}) async {
     final p = await SharedPreferences.getInstance();
-    if (enabled != null) await p.setBool(enabledKey, this.enabled = enabled);
+    if (enabled != null) {
+      await p.setBool(enabledKey, this.enabled = enabled);
+      // 用户自己定过了，不再转。
+      await p.setBool(defaultOnKey, true);
+      _defaultOnDone = true;
+    }
     if (perRound != null) await p.setInt(perRoundKey, this.perRound = perRound.clamp(1, 50));
     if (perRule != null) await p.setInt(perRuleKey, this.perRule = perRule.clamp(1, 50));
     if (defaultTotalCap != null) await p.setInt(totalCapKey, this.defaultTotalCap = defaultTotalCap.clamp(1, 9999));
@@ -333,6 +361,11 @@ class MoAutoDownloader extends ChangeNotifier {
     if (!subs.loaded) await subs.load();
     // 订阅源列表要先读出来（不然启动这一轮看不到订阅源，补不上；平时它在打开「订阅源」分页时才读）。
     if (!feeds.loaded) await feeds.load();
+    if (settings.needsDefaultOn) {
+      // 总开关关着的时候发布的不补：开着自动下载的订阅从现在算起。先改订阅再记标记，中途断了下次重来。
+      if (settings.openedByDefault) await subs.restartAuto();
+      await settings.finishDefaultOn();
+    }
     settings.addListener(_reschedule);
     subs.addListener(_reschedule);
     _reschedule();
@@ -416,7 +449,10 @@ class MoAutoDownloader extends ChangeNotifier {
     var total = 0;
     status.clear();
     for (final s0 in auto) {
-      final s = subs.byId(s0.id) ?? s0;
+      // 拉订阅源要等一阵：这期间暂停了全部、关掉了这条、取消了订阅，就不加。
+      if (_disposed || !settings.enabled) break;
+      final s = subs.byId(s0.id);
+      if (s == null || !s.rule.auto) continue;
       final ctx = await subs.contextFor(subjectId: s.follow.subjectId, ruleId: s.id);
       final checks = moEvaluateRule(
         s.rule,
@@ -432,9 +468,9 @@ class MoAutoDownloader extends ChangeNotifier {
         preferWait: settings.preferWait,
       );
       final since = s.rule.autoSince;
-      bool isNew(MoRuleCheck c) => since != null && c.entry.item.published != null && !c.entry.item.published!.isBefore(since);
-      final candidates = [for (final c in checks) if (c.willAdd && isNew(c)) c.entry]
-        ..sort((a, b) => a.item.published!.compareTo(b.item.published!));
+      bool isNew(MoRuleCheck c) => since != null && c.outAt != null && !c.outAt!.isBefore(since);
+      final news = [for (final c in checks) if (c.willAdd && isNew(c)) c]..sort((a, b) => a.outAt!.compareTo(b.outAt!));
+      final candidates = [for (final c in news) c.entry];
       final waiting = [
         for (final c in checks)
           if (c.skip == MoSkipReason.waitingPreferred && isNew(c) && c.entry.episode != null)
@@ -452,7 +488,7 @@ class MoAutoDownloader extends ChangeNotifier {
       // 防误匹配：匹配到别的番、或者集号超出这部番时，一条都不加，停下等用户看。
       // 集多只是积压（离开很久、字幕组补发），不停，照每轮上限慢慢下。
       final wide = moAutoTooWide(s.rule, candidates,
-          history: [for (final e in subs.entriesForRule(s.rule)) e.entry], chapters: ctx.library?.chapters);
+          history: [for (final e in subs.entriesForRule(s.rule)) if (!e.entry.isBatch) e.entry], chapters: ctx.library?.chapters);
       if (wide != null) {
         final skip = MoAutoPause.otherWorkOf(wide.reason) != null ? MoAutoSkip.otherWork : MoAutoSkip.outOfRange;
         for (final e in candidates) {

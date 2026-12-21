@@ -101,6 +101,8 @@ import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:nipaplay/moduo/tracking/mo_tracking.dart';
 import 'package:nipaplay/moduo/platform/mo_log_clock.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
+import 'package:nipaplay/providers/shared_remote_library_provider.dart';
 
 /// 摩多的应用外框：自绘标题栏 + 左侧栏 + 内容画布。
 ///
@@ -1059,6 +1061,10 @@ class MoShellFrameState extends State<MoShellFrame> with SingleTickerProviderSta
     unawaited(MoLibraryWatcher.instance.attach());
     // 网络来源（WebDAV、SMB）分三层定时检查；没有网络来源时不排定时器。
     unawaited(MoRemoteChecks.instance.attach());
+    // 另外几台摩多：接到来源列表和播放上；加过哪几台由底座读出来以后告诉它，一台都没加时不发请求。底座那份是用到才建的，
+    // 这里读一下，不然要等打开设置才去连。
+    MoPeerSync.instance.install();
+    context.read<SharedRemoteLibraryProvider?>();
     // 可选的 tvshow.nfo 写入（默认关）：识别每跑完一遍，给开着的本机文件夹写一遍。
     unawaited(MoNfoWriter.instance.attach());
     // 退出播放后的圆形小窗：读上次拖到的位置。

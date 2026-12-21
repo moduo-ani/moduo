@@ -103,7 +103,7 @@ Future<List<MoRecordSource>> moLocalRecordSources(MoLibraryStore store) async {
   final out = <MoRecordSource>[];
   for (final r in await store.roots()) {
     final s = r.source;
-    if (!seen.add(s.key)) continue;
+    if (!s.kind.ownedHere || !seen.add(s.key)) continue;
     out.add(MoRecordSource(kind: s.kind.name, id: s.id, label: s.label, root: _rootOf(s)));
   }
   return out;
@@ -120,6 +120,8 @@ String _rootOf(MoSourceRef s) {
       case MoSourceKind.smb:
         final c = SMBService.instance.connections.where((c) => c.id == s.id).firstOrNull;
         return c == null ? '' : (c.host.isNotEmpty ? c.host : c.wanHost);
+      case MoSourceKind.moduo:
+        return '';
     }
   } catch (_) {
     return '';

@@ -27,6 +27,8 @@ import 'package:nipaplay/utils/tab_change_notifier.dart';
 import 'package:nipaplay/widgets/in_view_dialog.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
+import 'package:nipaplay/moduo/library/mo_library_folder_pages.dart' show MoFolderText;
 
 /// 文案。
 abstract final class MoSourcesText {
@@ -43,6 +45,18 @@ abstract final class MoSourcesText {
   static const tokenHint = '见那台电脑的「设置 → 远程访问」';
   static const tokenWrong = '访问令牌不对';
   static const tokenLocked = '令牌错误次数过多，已被暂时拒绝';
+  static const connecting = '正在连接…';
+  static const unreachable = '连不上';
+  static const retry = '重试';
+  static const rescan = '重新扫描';
+  static const add = '添加';
+  static const addDesc = '那台电脑要先打开「设置 → 远程访问」';
+
+  /// 加的地址就是这台电脑自己的。
+  static const selfHost = '就是这台电脑，不用添加';
+  static const oldVersion = MoFolderText.peerOld;
+  static String online(int folders, int videos, {bool scanning = false}) =>
+      '${scanning ? '正在扫描' : '已连接'} · ${MoFolderText.sourceCounts(folders: folders, videos: videos, unrecognized: 0)}';
   static const removeTitle = '删除这台摩多？';
   static const removeBody = '只删除连接，那台电脑上的文件保留';
 }
@@ -214,6 +228,56 @@ class _MoSourcesPageState extends State<MoSourcesPage> {
     }
   }
 
+  /// 另一台摩多：一台一行（名称、地址、状态），最后一行是添加。
+  Widget _peerRow(BuildContext context, SharedRemoteLibraryProvider shared, SharedRemoteHost host, MoPeer? peer) {
+    final state = peer?.state ?? MoPeerState.connecting;
+    final id = host.id;
+    final scanning = peer?.scanning ?? false;
+    final retrying = _retrying.contains(id);
+    return MoPeerRow(
+      key: ValueKey('mo-host-$id'),
+      name: peer?.host.name ?? host.displayName,
+      address: MoPeerSync.addressOf(host.baseUrl),
+      peer: peer,
+      trailing: MoSetControls(children: [
+        if (state == MoPeerState.online && !peer!.legacy)
+          MoButton(
+            key: ValueKey('mo-host-rescan-$id'),
+            label: MoSourcesText.rescan,
+            kind: MoButtonKind.ghost,
+            small: true,
+            onTap: scanning ? null : () => unawaited(moRescanPeer(context, peer)),
+          )
+        else if (state == MoPeerState.offline || state == MoPeerState.badToken)
+          MoButton(
+            key: ValueKey('mo-host-retry-$id'),
+            label: MoSourcesText.retry,
+            kind: MoButtonKind.ghost,
+            small: true,
+            onTap: retrying ? null : () => unawaited(_retryPeer(id)),
+          ),
+        MoButton(
+          label: '删除',
+          kind: MoButtonKind.ghost,
+          small: true,
+          onTap: () => unawaited(_removeHost(shared, host)),
+        ),
+        MoButton(
+          label: '编辑',
+          small: true,
+          onTap: () => unawaited(moShowRemoteHostDialog(context, host: host)),
+        ),
+      ]),
+    );
+  }
+
+  final Set<String> _retrying = {};
+  Future<void> _retryPeer(String hostId) async {
+    setState(() => _retrying.add(hostId));
+    await MoPeerSync.instance.sync(hostId, fresh: true);
+    if (mounted) setState(() => _retrying.remove(hostId));
+  }
+
   Future<void> _removeHost(SharedRemoteLibraryProvider p, SharedRemoteHost host) async {
     final ok = await moConfirm(
       context,
@@ -264,7 +328,6 @@ class _MoSourcesPageState extends State<MoSourcesPage> {
       children: [
         // 扫描范围：摩多的媒体库只读这里选的目录。
         MoScanScopeSection(
-          onGoLibrary: () => _goLibrary(MediaLibrarySectionIds.localManagement),
           scope: widget.scope,
           checkStatusOf: widget.checkStatusOf,
           suspectOf: widget.suspectOf,
@@ -317,72 +380,23 @@ class _MoSourcesPageState extends State<MoSourcesPage> {
           ),
         ]),
         const MoSetGroup(MoSourcesText.otherModuo),
-        MoSetCard(key: const ValueKey('mo-sources-hosts'), children: [
-          for (final host in shared.hosts)
+        ListenableBuilder(
+          listenable: MoPeerSync.instance,
+          builder: (context, _) => MoSetCard(key: const ValueKey('mo-sources-hosts'), children: [
+            for (final host in shared.hosts) _peerRow(context, shared, host, MoPeerSync.instance.peerOfHost(host.id)),
             MoSetRow(
-              key: ValueKey('mo-host-${host.id}'),
-              title: host.displayName.isEmpty ? host.baseUrl : host.displayName,
-              description: host.baseUrl,
-              below: host.id == shared.activeHostId
-                  ? MoConnState(
-                      ok: host.isOnline,
-                      label: host.isOnline
-                          ? '正在使用'
-                          : shared.moAuthFailureStatus(host.id) == 401
-                              ? '访问令牌不对'
-                              : '连不上',
-                    )
-                  : null,
-              trailing: MoSetControls(children: [
-                if (host.id != shared.activeHostId)
-                  MoButton(
-                    label: '使用',
-                    kind: MoButtonKind.ghost,
-                    small: true,
-                    onTap: () => unawaited(shared.setActiveHost(host.id)),
-                  )
-                else
-                  MoButton(
-                    label: '刷新',
-                    kind: MoButtonKind.ghost,
-                    small: true,
-                    onTap: () => unawaited(shared.refreshLibrary(userInitiated: true)),
-                  ),
-                MoButton(
-                  label: '删除',
-                  kind: MoButtonKind.ghost,
-                  small: true,
-                  onTap: () => unawaited(_removeHost(shared, host)),
-                ),
-                MoButton(
-                  label: '编辑',
-                  small: true,
-                  onTap: () => unawaited(moShowRemoteHostDialog(context, host: host)),
-                ),
-              ]),
-            ),
-          MoSetRow(
-            title: shared.hosts.isEmpty ? '还没有添加' : '浏览共享的媒体库',
-            description: shared.hosts.isEmpty
-                ? '那台电脑要先打开「设置 → 远程访问」'
-                : '在媒体库页里看另一台摩多的番剧',
-            trailing: MoSetControls(children: [
-              if (shared.hasActiveHost)
-                MoButton(
-                  label: '去媒体库',
-                  kind: MoButtonKind.ghost,
-                  small: true,
-                  onTap: () => _goLibrary(MediaLibrarySectionIds.shared),
-                ),
-              MoButton(
+              title: MoSourcesText.addOther,
+              description: MoSourcesText.addDesc,
+              trailing: MoButton(
                 key: const ValueKey('mo-sources-add-host'),
-                label: MoSourcesText.addOther,
+                label: MoSourcesText.add,
+                kind: MoButtonKind.ghost,
                 small: true,
                 onTap: () => unawaited(moShowRemoteHostDialog(context)),
               ),
-            ]),
-          ),
-        ]),
+            ),
+          ]),
+        ),
         const MoSetGroup('连接媒体服务器时'),
         MoSetCard(children: [
           MoSetRow(
@@ -467,6 +481,75 @@ class _MoSourcesPageState extends State<MoSourcesPage> {
   }
 }
 
+/// 设置里另一台摩多的一行：名称、地址、状态三行字，高 78，右边的键在整行的中间。
+class MoPeerRow extends StatelessWidget {
+  const MoPeerRow({super.key, required this.name, required this.address, required this.peer, required this.trailing});
+  final String name;
+  final String address;
+  final MoPeer? peer;
+  final Widget trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.mo;
+    final p = peer;
+    final state = p?.state ?? MoPeerState.connecting;
+    final (text, color) = switch (state) {
+      MoPeerState.connecting => (MoSourcesText.connecting, c.textSecondary),
+      MoPeerState.offline => (MoSourcesText.unreachable, c.statusWarning),
+      MoPeerState.badToken => (MoSourcesText.tokenWrong, c.statusWarning),
+      MoPeerState.self => (MoSourcesText.selfHost, c.statusWarning),
+      MoPeerState.online when p!.legacy => ('已连接 · ${MoSourcesText.oldVersion}', c.textSecondary),
+      MoPeerState.online => (MoSourcesText.online(p!.folders, p.videos, scanning: p.scanning), c.textSecondary),
+    };
+    final busy = state == MoPeerState.connecting || (state == MoPeerState.online && p!.scanning);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 78),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: MoSpace.s6, vertical: MoSpace.s4),
+        child: Row(children: [
+          Expanded(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.body.copyWith(color: c.textPrimary)),
+              Text(address, maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.num(MoText.caption).copyWith(color: c.textTertiary)),
+              const SizedBox(height: MoSpace.s2),
+              Row(children: [
+                if (busy)
+                  const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 1.5))
+                else
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(color: state == MoPeerState.online ? c.statusSuccess : c.statusWarning, shape: BoxShape.circle),
+                  ),
+                const SizedBox(width: MoSpace.s3),
+                Flexible(
+                  child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.num(MoText.caption).copyWith(color: color)),
+                ),
+              ]),
+            ]),
+          ),
+          const SizedBox(width: MoSpace.s6),
+          moFlushEnd(trailing),
+        ]),
+      ),
+    );
+  }
+}
+
+/// 让那台重新扫描，出一条提示。
+Future<void> moRescanPeer(BuildContext context, MoPeer peer) async {
+  final ok = await MoPeerSync.instance.rescan(peer.host.id);
+  if (!context.mounted) return;
+  BlurSnackBar.show(context, ok ? MoFolderText.rescanStarted(peer.host.name) : MoFolderText.peerDown(peer.host.name));
+}
+
+/// 打开「编辑另一台摩多」。
+Future<void> moEditPeer(BuildContext context, String hostId) async {
+  final host = context.read<SharedRemoteLibraryProvider>().hosts.where((h) => h.id == hostId).firstOrNull;
+  if (host != null) await moShowRemoteHostDialog(context, host: host);
+}
+
 /// 「添加另一台摩多」/「编辑」对话框（560 宽）：名称、地址、访问
 /// 令牌。令牌框和 Bangumi 令牌一样遮住、右边「粘贴」和显示 / 隐藏；对方回 401
 /// 时令牌框变红并提示重新复制，对话框不关。
@@ -540,7 +623,7 @@ class _MoRemoteHostDialogState extends State<_MoRemoteHostDialog> {
     }
     final provider = context.read<SharedRemoteLibraryProvider>();
     final url = _url.text.trim().contains('://') ? _url.text.trim() : 'http://${_url.text.trim()}';
-    final name = _name.text.trim().isEmpty ? url : _name.text.trim();
+    final name = _name.text.trim().isEmpty ? MoPeerSync.addressOf(url) : _name.text.trim();
     final token = _token.text.trim();
     setState(() {
       _busy = true;
@@ -562,15 +645,21 @@ class _MoRemoteHostDialogState extends State<_MoRemoteHostDialog> {
         if (name != existing.displayName) await provider.renameHost(hostId, name);
         if (url != existing.baseUrl) await provider.updateHostUrl(hostId, url);
         await provider.updateHostAccessToken(hostId, token);
-        if (provider.activeHostId != hostId) await provider.setActiveHost(hostId);
       }
-      final status = provider.moAuthFailureStatus(hostId);
-      if (status != null) {
-        // 令牌不对：新加的这条先删掉，免得留下一条连不上的；对话框不关，改了再试。
+      await MoPeerSync.instance.sync(hostId, fresh: true);
+      final peer = MoPeerSync.instance.peerOfHost(hostId);
+      final self = peer?.state == MoPeerState.self;
+      if (self || peer?.state == MoPeerState.badToken) {
+        // 令牌不对、填的是自己的地址：新加的这条先删掉，免得留下一条没用的；对话框不关，改了再试。
         if (existing == null) await provider.removeHost(hostId);
         if (!mounted) return;
-        setState(() => _tokenError =
-            status == 429 ? MoSourcesText.tokenLocked : MoSourcesText.tokenWrong);
+        setState(() {
+          if (self) {
+            _urlError = MoSourcesText.selfHost;
+          } else {
+            _tokenError = peer!.locked ? MoSourcesText.tokenLocked : MoSourcesText.tokenWrong;
+          }
+        });
         return;
       }
       if (mounted) Navigator.of(context).pop();

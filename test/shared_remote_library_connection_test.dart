@@ -9,6 +9,10 @@ import 'package:nipaplay/models/shared_remote_library.dart';
 import 'package:nipaplay/providers/shared_remote_library_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nipaplay/moduo/moduo_services.dart';
+import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
+import 'package:nipaplay/utils/external_player_utils.dart';
+import 'package:nipaplay/models/playable_item.dart';
 
 const _macUrl = 'http://192.168.31.118:8080';
 const _otherUrl = 'http://192.168.31.119:1280';
@@ -23,6 +27,12 @@ http.Response _libraryResponse({int? animeId = 61}) => http.Response(
       }),
       200,
     );
+
+class _Peers extends MoPeerSync {
+  final told = <int>[];
+  @override
+  Future<void> setHosts(List<MoPeerHost> hosts) async => told.add(hosts.length);
+}
 
 Future<SharedRemoteLibraryProvider> _createProvider(
   WidgetTester tester,
@@ -63,6 +73,29 @@ Future<SharedRemoteLibraryProvider> _createProvider(
 }
 
 void main() {
+  testWidgets('存着的主机读坏了：不当成一台都没加，不去清记着的清单', (tester) async {
+    final peers = _Peers();
+    MoPeerSync.debugInstance = peers;
+    addTearDown(() => MoPeerSync.debugInstance = null);
+    for (final (raw, told) in [('[{"id":', <int>[]), ('[]', [0])]) {
+      SharedPreferences.setMockInitialValues({'shared_remote_hosts': raw});
+      final provider = SharedRemoteLibraryProvider();
+      await tester.pumpAndSettle();
+      expect(peers.told, told);
+      provider.dispose();
+    }
+  });
+
+  test('另一台摩多上的文件不交给外部播放器：那边取不到，令牌也不给别的程序', () async {
+    PlayableItem item(String path, {String? url}) => PlayableItem(videoPath: path, title: 'x', actualPlayUrl: url);
+    expect(await resolveExternalPlayerMediaPath(item('moduo://abc/D:/a.mkv')), isNull);
+    expect(await resolveExternalPlayerMediaPath(item('moduo://abc/D:/a.mkv', url: 'http://127.0.0.1:1290/api/media/local/manage/stream?path=x')), isNull);
+    expect(await resolveExternalPlayerMediaPath(item(r'D:\a.mkv')), r'D:\a.mkv');
+  });
+
+  setUp(() => ModuoServices.debugOldLibraryTabsAllowed = true);
+  tearDown(() => ModuoServices.debugOldLibraryTabsAllowed = null);
+
   testWidgets(
       'reselecting the active host immediately retries a closed response',
       (tester) async {
