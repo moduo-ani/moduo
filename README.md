@@ -1,74 +1,66 @@
-# 摩多（Moduo）
+<p align="center">
+  <img src="docs/images/banner.webp" alt="摩多，Windows 上的番剧应用。所看过的，在追的，都有归处。">
+</p>
 
-番剧播放和追番的 Windows 桌面应用：本地和网络片库、BT 下载（内置 qBittorrent）、播放（mpv）。
+<p align="center">
+  <a href="#功能">功能</a> ·
+  <a href="#现状">现状</a> ·
+  <a href="docs/building.md">构建</a> ·
+  <a href="#许可与来源">许可</a>
+</p>
 
-*Moduo is a Windows desktop app for watching and tracking anime: local and network libraries, built-in BitTorrent downloads and an mpv-based player.*
+硬盘里的，网络上的，都收在一处；看到哪一集，摩多替你记着。播放、弹幕、追番与下载，也都在同一个窗口里。
 
-还在开发中，没有正式版。
+*Moduo is a Windows desktop app for watching and tracking anime: local and network libraries, an mpv-based player with
+danmaku, and a built-in BitTorrent client. The interface is in Simplified Chinese.*
 
-在线弹幕接入了弹弹play开放弹幕网络（[www.dandanplay.com](https://www.dandanplay.com)）。播放认出来的集时直接从那里取弹幕，只发送番剧的
-Bangumi 条目号和弹弹play 的集编号；可以在 设置 › 弹幕 里关掉。用到的密钥不在仓库里，自己构建时要用自己申请的，填法见
-[docs/dandanplay-app.sample.json](docs/dandanplay-app.sample.json)，放到 `%APPDATA%\moduo\dandanplay-app.json`。
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/home-light.webp">
+  <img src="docs/images/home.webp" alt="摩多的首页：继续观看和每日放送">
+</picture>
 
-## 许可证
+## 功能
 
-- 摩多以 [AGPL-3.0](LICENSE) 发布。
-- 摩多基于 [NipaPlay-Reload](https://github.com/AimesSoft/NipaPlay-Reload)（MIT），上游的许可声明和仓库里带的第三方代码见 [NOTICE](NOTICE)。
-- 发版里带的第三方组件和许可证见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)，许可证全文在 [licenses/](licenses/)，
-  GPL / LGPL / MPL 部分的对应源码去哪拿见 [SOURCES.md](SOURCES.md)。
+- **媒体库**：收纳本机文件夹、WebDAV、SMB 共享，以及另一台电脑上的摩多。从文件名里认出番剧与集数，配好封面和资料。
+- **追番**：在看、想看、看过、搁置、抛弃，看到第几集，打了几分，一一记下。可以连接 Bangumi 同步。
+- **找番**：今天放送什么，这一季有哪些新番，打开便知；也可以按季度、类型、制作公司浏览。剧集、角色与关联作品，都在番剧页里。
+- **播放**：由 mpv 播放，支持内封与外挂字幕、多音轨、倍速和选集。上次停在哪里，便从哪里接着看。
+- **弹幕**：在线弹幕来自弹弹play开放弹幕网络，无需登录；本地弹幕文件同样可用。字号、透明度、位置、速度与屏蔽词，均可调整。
+- **订阅与下载**：内置 BT 下载工具（qBittorrent）。订阅之后，新的一集自动下载、自动入库；下载完成，默认继续做种。
 
-## 在 Windows 上构建
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/library.webp" alt="媒体库概览"></td>
+    <td width="50%"><img src="docs/images/series.webp" alt="番剧页"></td>
+  </tr>
+  <tr>
+    <td>媒体库</td>
+    <td>番剧页</td>
+  </tr>
+</table>
 
-### 要装的
+<img src="docs/images/player.webp" alt="播放和弹幕">
 
-- Flutter 3.44.6（stable）
-- Rust 1.93（MSVC 工具链，版本写在 `rust/rust-toolchain.toml`）
-- Visual Studio 2022 的「使用 C++ 的桌面开发」
-- Python 3（发版脚本用）；编安装包还要 Pillow 和 Inno Setup 6.7 以上
+<sub>截图中的番剧资料来自 Bangumi 番组计划，弹幕以色条示意；封面与画面的版权归各作品的权利人所有，此处仅作界面展示。</sub>
 
-### 取源码
+## 现状
 
-```
-git clone --recurse-submodules <仓库地址>
-```
+摩多仍在开发，尚无正式版，安装包也未公开。想先睹为快，可以[自行构建](docs/building.md)。
 
-`third_party/media-kit-upstream` 是子模块，Windows 构建要用。
+- 系统：Windows 10 / 11，64 位，处理器支持 AVX2。
+- 问题与建议，请写在 [Issues](https://github.com/moduo-ani/moduo/issues)。
 
-### 外部二进制（不在仓库里）
+## 联网
 
-| 什么 | 要不要 | 去哪拿 | 怎么给 |
-|---|---|---|---|
-| 带 Lua 的 libmpv | 必须 | shinchiro/mpv-winbuild-cmake 的发布 `20261111`，`mpv-dev-x86_64-v3-20261111-git-bcde6b93cc.7z` 里的 `libmpv-2.dll`（大小和 sha256 写在 `tool/release/build_release.py`） | `--libmpv <路径>` 或环境变量 `MODUO_LIBMPV` |
-| qbittorrent-nox | 可选 | 单独的构建仓库编出的目录（里面有 `qbittorrent-nox.exe`）；不给时应用里显示「下载组件缺失」 | `--qbt-nox <目录>` 或环境变量 `MODUO_QBT_NOX_DIR` |
+- 番剧资料与封面取自摩多服务（[moduo-server](https://github.com/moduo-ani/moduo-server)），源头是 [Bangumi 番组计划](https://bgm.tv)。
+- 在线弹幕取自弹弹play开放弹幕网络（[www.dandanplay.com](https://www.dandanplay.com)）。播放已认出的剧集时，直接向其请求弹幕，只发送番剧的 Bangumi 条目号和弹弹play 的集编号；可以在 设置 › 弹幕 中关闭。
 
-构建时还会自动下载这几样（都带校验）：media_kit 插件的 `mpv-dev-x86_64-20241021-git-0f78584.7z` 和 `ANGLE.7z`
-（放在 `build\windows\x64\`）、audioplayers / permission_handler 插件用的 NuGet 包、手柄插件的 SDL3 3.2.8 源码包。
-离线构建时：前两个先放进 `build\windows\x64\`，`nuget.exe` 放进 PATH 并预先装好 `Microsoft.Windows.ImplementationLibrary`，
-SDL3 用环境变量 `MODUO_SDL3_ZIP` 指到本地的 `SDL3-3.2.8.zip`。
+## 许可与来源
 
-### 编
+- 摩多以 [AGPL-3.0](LICENSE) 开源。
+- 摩多基于 [NipaPlay-Reload](https://github.com/AimesSoft/NipaPlay-Reload)（MIT）改写而来，谨此致谢。上游的许可声明与仓库内的第三方代码，见 [NOTICE](NOTICE)。
+- 随发行版附带的第三方组件与许可证，见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)；许可证全文收在 [licenses/](licenses/)；GPL / LGPL / MPL 部分的对应源码从何处取得，见 [SOURCES.md](SOURCES.md)。
 
-```
-flutter pub get
-python tool/release/build_release.py --libmpv <libmpv-2.dll> [--qbt-nox <qbittorrent-nox 目录>]
-```
+## 开发
 
-产物在 `build\windows\x64\runner\Release\`。不要直接用 `flutter build windows` 的结果：里面的 libmpv 是 media_kit
-自带、没有 Lua 的那份，播放界面和按键会不工作。
-
-### 测试
-
-```
-flutter analyze lib test tool
-flutter test
-```
-
-### 安装包
-
-```
-python tool/release/make_installer.py --build-dir build\windows\x64\runner\Release --out <输出目录>
-```
-
-## 其他平台
-
-仓库里还留着上游的 Android、iOS、macOS、Linux 和网页的平台目录，摩多现在只做 Windows，这些目录没有维护。
+构建、测试与打包的办法，见 [docs/building.md](docs/building.md)。服务端在 [moduo-server](https://github.com/moduo-ani/moduo-server)；随附的 qBittorrent，由 [qbittorrent-nox-windows](https://github.com/moduo-ani/qbittorrent-nox-windows) 编译而成。
