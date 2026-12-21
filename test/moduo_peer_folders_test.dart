@@ -16,12 +16,14 @@ import 'package:nipaplay/moduo/shell/mo_primitives.dart';
 import 'package:nipaplay/utils/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'moduo_shot_dir.dart';
+
 /// 来源目录里的另一台摩多：卡片、打开文件夹、连不上。设 `MODUO_SHOTS_DIR` 时把每个状态存成图。
 const _pc = MoSourceRef(MoSourceKind.moduo, 'pc', label: '客厅电脑', address: '192.168.1.20:1280');
 const _old = MoSourceRef(MoSourceKind.moduo, 'host-b', label: '书房电脑', address: '192.168.1.31:1280');
 const _disk = MoSourceRef(MoSourceKind.local, r'D:\番剧');
 final _now = DateTime(2026, 12, 17, 21);
-final _shotsDir = Platform.environment['MODUO_SHOTS_DIR'];
+final _shotsDir = moShotDir('MODUO_SHOTS_DIR');
 
 Future<void> _loadFonts() async {
   for (final (name, files) in [

@@ -76,6 +76,9 @@ class _BytesSrc implements _Src {
   Future<void> close() async {}
 }
 
+/// 系统不让写这个文件：拒绝访问（5）、正被别的程序占着（32）、当成病毒拦下（225）。多半是安全软件。
+bool moWriteDenied(FileSystemException e) => e is PathAccessException || const {5, 32, 225}.contains(e.osError?.errorCode);
+
 /// 只读的 zip 读取（PeerBanHelper 和 Java 运行时的压缩包、jar 里的配置模板）。只认普通 zip（不认 zip64、
 /// 加密），够这两种包用。解压前先用 [moZipSafeName] 查过所有路径。
 class MoZipReader {
@@ -197,12 +200,31 @@ class MoZipReader {
     return e == null ? null : read(e);
   }
 
-  /// 把 [prefix] 下面的内容解到 [dest]（去掉 prefix）。先查过全部路径，有一个不安全就整个不解。
-  Future<void> extractTo(String dest, {String prefix = '', bool Function()? cancelled}) async {
+  /// 测试用：写每个文件以前叫一下，抛出来就当写不进去。
+  static void Function(String name)? debugBeforeWrite;
+
+  Future<void> _write(MoZipEntry e, String target) async {
+    final sink = File(target).openWrite();
+    var written = 0;
+    try {
+      await for (final c in _content(e)) {
+        written += c.length;
+        sink.add(c);
+      }
+    } finally {
+      await sink.close();
+    }
+    if (written != e.size) throw MoZipException('size mismatch ${e.name}');
+  }
+
+  /// 把 [prefix] 下面的内容解到 [dest]（去掉 prefix）。先查过全部路径，有一个不安全就整个不解。[only]：只解这几项。
+  /// 给了 [denied]：系统不让写的（[moWriteDenied]）记在里面，接着解别的；不给就抛出来。
+  Future<void> extractTo(String dest,
+      {String prefix = '', bool Function()? cancelled, List<MoZipEntry>? only, Map<MoZipEntry, FileSystemException>? denied}) async {
     for (final e in entries) {
       if (!moZipSafeName(e.name)) throw MoZipException('unsafe path ${e.name}');
     }
-    for (final e in entries) {
+    for (final e in only ?? entries) {
       if (!e.name.startsWith(prefix) || e.name == prefix) continue;
       if (cancelled?.call() ?? false) throw const MoZipException('cancelled');
       final rel = e.name.substring(prefix.length);
@@ -211,18 +233,14 @@ class MoZipReader {
         await Directory(target).create(recursive: true);
         continue;
       }
-      await File(target).parent.create(recursive: true);
-      final sink = File(target).openWrite();
-      var written = 0;
       try {
-        await for (final c in _content(e)) {
-          written += c.length;
-          sink.add(c);
-        }
-      } finally {
-        await sink.close();
+        await File(target).parent.create(recursive: true);
+        debugBeforeWrite?.call(e.name);
+        await _write(e, target);
+      } on FileSystemException catch (x) {
+        if (denied == null || !moWriteDenied(x)) rethrow;
+        denied[e] = x;
       }
-      if (written != e.size) throw MoZipException('size mismatch ${e.name}');
     }
   }
 }

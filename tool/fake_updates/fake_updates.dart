@@ -4,7 +4,7 @@ import 'dart:io';
 /// 本地假的新集清单（测试用）。只听 127.0.0.1，数据在内存里，不向外发任何请求。
 ///
 /// `/v1/updates/mikan`、`/v1/updates/mikan/all` 是清单；`/_fake/…` 切换情况：
-/// - `new?m=…&g=…&e=…&p=…&t=…&maybe=1`：这个订阅源有新发布，序号加一。
+/// - `new?m=…&g=…&e=…&p=…&t=…&maybe=1`：这个订阅源有新发布，序号加一。`p` 写空的就是没写发布时间。
 /// - `stale?hours=…`：停了几小时，503 带上次检查的时间；`busy`：503 不带；`down`：直接断开；`off`：404；`ok`：恢复。
 /// - `epoch`：重建过，序号从头编；`old`：现有的都只在全部那份里；`spread?min=…`：随机等几分钟。
 /// - `status`：现在的情况，`gets` 是清单被取了几次。
@@ -38,7 +38,7 @@ class FakeUpdates {
           'n': ++latest,
           'e': num.tryParse(q['e'] ?? ''),
           't': int.tryParse(q['t'] ?? '') ?? _now(),
-          'p': int.tryParse(q['p'] ?? '') ?? _now() - 600,
+          'p': q['p'] == '' ? null : int.tryParse(q['p'] ?? '') ?? _now() - 600,
           if (q['maybe'] == '1') 'maybe': true,
         };
       case 'stale':

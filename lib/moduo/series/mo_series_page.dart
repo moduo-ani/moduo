@@ -62,6 +62,7 @@ import 'package:nipaplay/moduo/widgets/mo_controls.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
 import 'package:nipaplay/moduo/library/mo_source_name.dart';
+import 'package:nipaplay/moduo/net/mo_site_queue.dart';
 
 /// 番剧详情页的文字。
 abstract final class MoSeriesText {
@@ -278,6 +279,9 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
   MoBangumiAccount get _account => widget.account ?? MoBangumiAccount.instance;
   DateTime _now() => (widget.clock ?? DateTime.now)();
   int get _id => widget.item.id;
+
+  /// 这一页向资源站要的。离开这一页就取消。
+  final _requests = MoPageRequests();
   MoSeriesIndex get _index => widget.seriesIndex ?? MoSeriesIndex.instance;
 
   /// 用户点的那一集（[MoEpisodeCell.key]）；没点过、或者那一集不在了时是 null，跟着主按钮走。
@@ -395,6 +399,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
 
   @override
   void dispose() {
+    _requests.cancel();
     _remember();
     _downloads.removeListener(_downloadsChanged);
     _downloads.watch(this, false);
@@ -1820,6 +1825,7 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
         key: ValueKey('mo-ver-$_id'),
         subject: _item,
         versions: widget.versions,
+        requests: _requests,
         onOpenDownloads: widget.onOpenDownloads,
         onNetworkSettings: widget.onNetworkSettings,
         onMikanFound: widget.discover.noteOnMikan,

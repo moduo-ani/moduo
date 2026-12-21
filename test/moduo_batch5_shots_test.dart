@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'moduo_canvas.dart';
+import 'moduo_shot_dir.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -528,7 +529,7 @@ List<MoFeedItem> _items(String group, String name, List<int> eps) => [
     ];
 
 void main() {
-  final out = Platform.environment['MODUO_SHOTS_DIR'];
+  final out = moShotDir('MODUO_SHOTS_DIR');
   final skip = out == null;
   final key = GlobalKey();
   MoSeriesIndex? index;

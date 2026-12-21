@@ -262,10 +262,10 @@ void main() {
       expect(r.groups.single.name, isNull);
     });
 
-    test('联合组：A&B 算一组，名字照原样连起来', () {
+    test('联合组：A&B 算一组，名字写「A & B」', () {
       final r = MoSiteRelease(site: MoReleaseSite.dmhy, title: '[喵萌奶茶屋&LoliHouse] 某番 / Bou - 01 [WebRip 1080p]');
       expect(r.groupKey, '喵萌奶茶屋&lolihouse');
-      expect(moGroupSiteReleases([r], null).groups.single.name, '喵萌奶茶屋&LoliHouse');
+      expect(moGroupSiteReleases([r], null).groups.single.name, '喵萌奶茶屋 & LoliHouse');
     });
   });
 

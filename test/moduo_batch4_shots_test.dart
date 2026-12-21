@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'moduo_canvas.dart';
+import 'moduo_shot_dir.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -50,6 +51,7 @@ import 'package:nipaplay/moduo/library/mo_recognizer.dart';
 import 'package:nipaplay/moduo/library/mo_library_correction.dart';
 import 'package:nipaplay/moduo/library/mo_library_folders.dart';
 import 'package:nipaplay/moduo/library/mo_library_store.dart' show MoScanRoot;
+import 'package:nipaplay/moduo/library/mo_library_watcher.dart';
 import 'package:nipaplay/moduo/library/mo_series_index.dart';
 import 'package:nipaplay/moduo/platform/mo_secret_store.dart';
 import 'package:nipaplay/moduo/series/mo_series_page.dart';
@@ -401,7 +403,7 @@ http.Response? _shotFactsRoute(String p) {
 
 void main() {
   sqfliteFfiInit();
-  final out = Platform.environment['MODUO_SHOTS_DIR'];
+  final out = moShotDir('MODUO_SHOTS_DIR');
   final skip = out == null;
   final key = GlobalKey();
   final now = DateTime.now();
@@ -418,7 +420,8 @@ void main() {
   var shotFacts = false;
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    // 外框起来几秒以后会补扫一次、盯着扫描目录，都要开真的资料库：截图用编的数据，关掉。
+    SharedPreferences.setMockInitialValues({MoLibraryWatcher.startupKey: false, MoLibraryWatcher.watchKey: false});
     store = await MoFeedStore.openAt(inMemoryDatabasePath, factory: databaseFactoryFfi);
     tracking = MoTracking(store: () async => store, clock: () => now, episodesOf: (_) async => _eps(DateTime(2026, 10, 4)), subjectOf: (_) async => null);
     account = MoBangumiAccount(
@@ -622,6 +625,8 @@ void main() {
     ));
     await t.runAsync(() => index.refresh());
     await settle(t);
+    // 启动 1 分钟后的例行识别也要开真的资料库，走得久的几条会碰上。
+    MoLibraryRecognition.instance.debugCancelTimers();
     return index;
   }
 

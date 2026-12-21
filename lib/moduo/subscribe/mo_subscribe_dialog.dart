@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions.dart';
+import 'package:nipaplay/moduo/discover/mo_discover_versions_view.dart' show MoVersionText;
 import 'package:nipaplay/moduo/discover/sites/mo_release_site.dart';
 import 'package:nipaplay/moduo/discover/sites/mo_site_releases.dart';
 import 'package:nipaplay/moduo/discover/sites/mo_site_versions.dart';
@@ -12,6 +13,7 @@ import 'package:nipaplay/moduo/download/mo_downloads_page.dart';
 import 'package:nipaplay/moduo/library/mo_library_source.dart';
 import 'package:nipaplay/moduo/library/mo_source_name.dart';
 import 'package:nipaplay/moduo/meta/mo_meta_store.dart';
+import 'package:nipaplay/moduo/net/mo_site_queue.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_forms.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_network.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_router.dart';
@@ -206,6 +208,11 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
   bool _ticked = false;
   int _gen = 0;
   Timer? _grace;
+  final _requests = MoPageRequests();
+
+  /// 查了 10 秒还没回来的站（站名用「、」连着）。
+  String? _slow;
+  Timer? _slowTimer;
 
   /// 取过完整列表的组。
   final Set<int> _full = {};
@@ -356,6 +363,8 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
 
   @override
   void dispose() {
+    _requests.cancel();
+    _slowTimer?.cancel();
     _grace?.cancel();
     _debounce?.cancel();
     _scroll.dispose();
@@ -410,6 +419,10 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
     MoVersionsResult? mikan;
     var shown = false;
     MoShowVersions now() => MoShowVersions.of(mikan, {...sites}, single: moSubjectSingle(s));
+    _slowTimer = Timer(const Duration(seconds: 10), () {
+      final names = [if (mikan == null) 'mikan', for (final site in MoReleaseSite.values) if (!sites.containsKey(site)) site.id];
+      if (mounted && _looking && names.isNotEmpty) setState(() => _slow = names.map(MoVersionText.siteLabel).join('、'));
+    });
     Future<void> show() {
       shown = true;
       _grace?.cancel();
@@ -426,7 +439,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
 
     Future<void> ofMikan() async {
       try {
-        mikan = await v.versions(s);
+        mikan = await _requests.run(() => v.versions(s));
       } catch (e) {
         debugPrint('[MoSubscribe] 蜜柑计划没取到：$e');
         mikan = MoVersionsResult(MoVersionsState.unavailable, error: e);
@@ -436,7 +449,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
 
     Future<void> ofSite(MoReleaseSite site) async {
       try {
-        sites[site] = await v.siteVersions(s, site);
+        sites[site] = await _requests.run(() => v.siteVersions(s, site));
       } catch (e) {
         debugPrint('[MoSubscribe] ${site.id} 没取到：$e');
         sites[site] = MoSiteVersionsResult(site, MoSiteVersionsState.unavailable, error: e);
@@ -464,7 +477,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
       _looking = !last;
       final rows = [..._rows];
       for (final (g, entries) in groups) {
-        final sub = v.subscriptionOf(s.id, g, found.mikanId);
+        final sub = v.subscriptionOf(s.id, g, found.mikanId, all: found.groups);
         final at = rows.indexWhere((r) =>
             r.group?.id == g.id ||
             (sub != null && r.sub?.id == sub.id && (sub.rule.feedScoped || moSiteNorm(r.name) == moSiteNorm(g.name))));
@@ -475,7 +488,11 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
         if (!MoDiscoverVersions.canSubscribe(g, found)) continue;
         final site = MoDiscoverVersions.siteToSubscribe(g, found.sites);
         rows.add(MoSubGroupRow(
-          key: site == null ? MoDiscoverVersions.siteKeyOf(found.mikanId!, g.id) : '${site.id}:${moSiteNorm(g.name)}',
+          key: site != null
+              ? '${site.id}:${moSiteNorm(g.name)}'
+              : g.joint
+                  ? moJointRowKey(MoDiscoverVersions.siteKeyOf(found.mikanId!, g.mikanSource!), g.name)
+                  : MoDiscoverVersions.siteKeyOf(found.mikanId!, g.id),
           name: g.name,
           source: site?.label ?? MoSubGroupText.mikan,
           site: site?.id ?? 'mikan',
@@ -516,7 +533,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
       if (g == null || !g.hasMore || g.siteOnly || !_on.contains(r.key) || !_full.add(g.id)) continue;
       unawaited(() async {
         try {
-          final full = await widget.versions!.fullGroup(_found, g);
+          final full = await _requests.run(() => widget.versions!.fullGroup(_found, g));
           if (full == null) return;
           final entries = await widget.versions!.feedEntriesOf(full);
           if (mounted) _change(() => _rows = [for (final x in _rows) x.key == r.key ? x.found(full, entries) : x]);
@@ -903,7 +920,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
     final n = _rows.length + (_looking ? 1 : 0);
     final list = Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       for (final r in _rows) _groupRow(context, r),
-      if (_looking) line(MoSubText.lookingGroups, 'mo-sub-groups-looking'),
+      if (_looking) line(_slow == null ? MoSubText.lookingGroups : MoVersionText.siteSlow(_slow!), 'mo-sub-groups-looking'),
       if (n == 0) line(MoSubText.noGroups, 'mo-sub-groups-none'),
     ]);
     return Container(
@@ -946,7 +963,7 @@ class _MoSubscribeDialogState extends State<MoSubscribeDialog> {
         child: Row(children: [
           MoCheckBox(value: on),
           const SizedBox(width: MoSpace.s5),
-          Expanded(child: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.bodySm.copyWith(color: c.textPrimary))),
+          Expanded(child: MoOneLine(r.name, style: MoText.bodySm.copyWith(color: c.textPrimary))),
           const SizedBox(width: MoSpace.s5),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 240),

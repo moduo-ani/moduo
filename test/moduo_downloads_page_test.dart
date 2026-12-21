@@ -366,6 +366,7 @@ class _FakeSubs extends MoSubscriptions {
     bool strictVersions = false,
     bool feedScoped = false,
     bool subjectScoped = false,
+    bool feedGroups = false,
   }) async {
     created.add('${aliases.join(',')}|${groups.join(',')}|${resolutions.join(',')}|$subjectId');
     final now = DateTime(2026, 11, 14);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -18,6 +19,7 @@ import 'package:nipaplay/moduo/discover/sites/mo_site_versions.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
 import 'package:nipaplay/moduo/download/mo_downloads_settings.dart';
 import 'package:nipaplay/moduo/download/mo_qbit_models.dart';
+import 'package:nipaplay/moduo/net/mo_site_queue.dart';
 import 'package:nipaplay/moduo/platform/mo_secret_store.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscriptions.dart';
@@ -353,6 +355,84 @@ void main() {
       // 只列了一部分的组接着取完整列表，这个假站每次都要等 3 秒。
       await tester.pump(const Duration(seconds: 3));
       await tester.pumpAndSettle();
+    });
+
+    // 三个站都不回，等到超时；[reset] 里的站一连就断。
+    (MoDiscoverVersions, List<String>) stuck({Set<String> reset = const {}}) {
+      final sent = <String>[];
+      http.Client net() => MockClient((r) {
+            sent.add(r.url.host);
+            if (reset.contains(r.url.host)) throw const SocketException('down');
+            return Completer<http.Response>().future;
+          });
+      final mikan = MoMikanClient(client: net, host: () => 'mikan.test', clock: () => now, delay: (_) async {});
+      return (
+        MoDiscoverVersions(
+          client: mikan,
+          matcher: MoMikanMatcher(client: mikan, data: () async => MoBangumiData(const {537738: 4061}), clock: () => now),
+          downloads: dl,
+          subs: _Subs(),
+          siteClients: {for (final s in MoReleaseSite.values) s: MoSiteClient(s, client: net, host: () => '${s.id}.test', clock: () => now, delay: (_) async {})},
+        ),
+        sent
+      );
+    }
+
+    testWidgets('等的时候写正在查找，过 10 秒写响应较慢；到 60 秒写响应超时，和连不上分开写', (tester) async {
+      final (v, sent) = stuck(reset: {'acgrip.test'});
+      await pump(tester, v, toaru, settle: false);
+      await tester.pump(const Duration(seconds: 9));
+      expect(find.text('蜜柑计划、动漫花园 正在查找'), findsOneWidget);
+      expect(find.text('ACG.RIP 连不上'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('蜜柑计划、动漫花园 响应较慢，仍在查找'), findsOneWidget);
+      expect(find.byKey(const ValueKey('mo-ver-loading')), findsOneWidget);
+      await tester.pump(const Duration(seconds: 50));
+      await tester.pumpAndSettle();
+      expect(find.text('连不上ACG.RIP，蜜柑计划、动漫花园响应超时'), findsOneWidget);
+      expect(find.textContaining('响应较慢'), findsNothing);
+      expect(find.byKey(const ValueKey('mo-ver-retry')), findsOneWidget);
+      expect(sent.toSet(), {'mikan.test', 'dmhy.test', 'acgrip.test'});
+    });
+
+    testWidgets('都响应超时：不写连不上、不提代理', (tester) async {
+      final (v, _) = stuck();
+      await pump(tester, v, toaru, settle: false);
+      await tester.pump(const Duration(seconds: 61));
+      await tester.pumpAndSettle();
+      expect(find.text('版本来源都响应超时'), findsOneWidget);
+      expect(find.text('可重试，或更换站点地址'), findsOneWidget);
+      expect(find.textContaining('连不上'), findsNothing);
+      expect(find.textContaining('代理'), findsNothing);
+    });
+
+    testWidgets('等着的时候离开：取消，不留计时；番剧页给了请求的，翻到别的页签不取消', (tester) async {
+      final (v, sent) = stuck();
+      await pump(tester, v, toaru, settle: false);
+      await tester.pump(const Duration(seconds: 1));
+      // 走到这里以后还有 60 秒的计时没停的话，测试框架会报错。
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 10));
+      expect((await v.mikanClient()).coolingUntil, isNull);
+
+      final page = MoPageRequests();
+      Widget tab(bool sources) => MaterialApp(
+          theme: AppTheme.darkTheme(),
+          home: Scaffold(
+              body: SingleChildScrollView(
+                  child: sources ? MoDiscoverVersionsSection(subject: toaru, versions: v, clock: () => now, requests: page) : const SizedBox())));
+      sent.clear();
+      await tester.pumpWidget(tab(true));
+      await tester.pump(const Duration(seconds: 1));
+      expect(sent..sort(), ['acgrip.test', 'dmhy.test', 'mikan.test']);
+      await tester.pumpWidget(tab(false));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(tab(true));
+      await tester.pump(const Duration(seconds: 1));
+      expect(sent, hasLength(3), reason: '翻回来接着等，不再发');
+      page.cancel();
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 10));
     });
 
     testWidgets('蜜柑上没有这部番、别的站有：照样列版本，标题右边「蜜柑计划 没有找到」能点（打开搜索蜜柑计划）；别站的组也能订', (tester) async {

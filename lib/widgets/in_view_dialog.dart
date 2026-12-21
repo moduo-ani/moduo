@@ -3,8 +3,21 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
-/// 摩多：现在开着几个 [showInViewDialog] 的弹窗。先出的提示条照它让开，见 `BlurSnackBar.show`。
-final ValueNotifier<int> moInViewDialogs = ValueNotifier<int>(0);
+/// 摩多：[showInViewDialog] 的弹窗按打开的先后编号。[moTopInViewDialog] 是现在开着的里最后打开的那个，没有时是 0；
+/// [moLastInViewDialog] 是打开过的最后一个。先出的提示条照它们让开，见 `BlurSnackBar.show`。
+final ValueNotifier<int> moTopInViewDialog = ValueNotifier<int>(0);
+int get moLastInViewDialog => _lastDialog;
+int _lastDialog = 0;
+final Set<int> _openDialogs = {};
+
+/// 测试用：前一条测试里开着没关的弹窗不算。
+@visibleForTesting
+void debugForgetInViewDialogs() {
+  _openDialogs.clear();
+  _dialogsChanged();
+}
+
+void _dialogsChanged() => moTopInViewDialog.value = _openDialogs.fold(0, (a, b) => a > b ? a : b);
 
 /// Shows a Material dialog without letting Flutter Windowing promote it to a
 /// separate native window on Windows.
@@ -95,7 +108,12 @@ Future<T?> showInViewDialog<T>({
       },
     ),
   );
-  moInViewDialogs.value++;
-  unawaited(done.whenComplete(() => moInViewDialogs.value--));
+  final n = ++_lastDialog;
+  _openDialogs.add(n);
+  _dialogsChanged();
+  unawaited(done.whenComplete(() {
+    _openDialogs.remove(n);
+    _dialogsChanged();
+  }));
   return done;
 }

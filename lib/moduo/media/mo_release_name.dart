@@ -196,7 +196,7 @@ class MoReleaseName {
       _cache[fileName] = hit;
       return hit;
     }
-    final parsed = _Parser(fileName).run();
+    final parsed = _parse(fileName);
     _cache[fileName] = parsed;
     if (_cache.length > _cacheSize) _cache.remove(_cache.keys.first);
     return parsed;
@@ -205,10 +205,23 @@ class MoReleaseName {
   static const int _cacheSize = 8192;
   static final Map<String, MoReleaseName> _cache = <String, MoReleaseName>{};
 
+  /// 先理一理再解析，补两种写法：夹在作品名中间的「【】」去掉括号留下字（「用【循环利息】强制收回」）；几个译名用竖线
+  /// 隔开、每个后面都带集数的，把集数都去掉（「罗梅莉亚战记 12|ロメリア戦记 12❘…」，原来只去得掉最后一个）。
+  static MoReleaseName _parse(String fileName, {bool isFolder = false}) {
+    final name = fileName.replaceAllMapped(_innerBracket, (m) => _innerTag.hasMatch(m[1]!) ? m[0]! : m[1]!);
+    final r = _Parser(name, original: fileName, isFolder: isFolder).run();
+    final e = r.episode;
+    if (e == null || e != e.roundToDouble() || r.isBatch || !(r.title ?? '').contains(_aliasBar)) return r;
+    final cut = name.replaceAll(RegExp('(?<=\\S)\\s+0*${e.toInt()}(?=\\s*[|｜❘¦])'), '');
+    if (cut == name) return r;
+    final again = _Parser(cut, original: fileName, isFolder: isFolder).run();
+    return again.episode == e ? again : r;
+  }
+
   /// 解析一个文件夹名（发布组的文件夹和文件名几乎一样，按同样的办法解析，
   /// 只是不去扩展名）。
   static MoReleaseName parseFolderName(String folderName) =>
-      _Parser(folderName, isFolder: true).run();
+      _parse(folderName, isFolder: true);
 }
 
 /// 集数的写法：整数不带小数点，不补零（`49`、`12.5`）。
@@ -246,6 +259,18 @@ const String _b0 = r'(?<![A-Za-z0-9])';
 const String _b1 = r'(?![A-Za-z0-9])';
 
 RegExp _ci(String pattern) => RegExp(pattern, caseSensitive: false);
+
+const String _cjkChars = r'\u3040-\u30ff\u3400-\u9fff';
+
+/// 夹在作品名中间的「【】」：前后都紧挨着汉字或假名，里面也是字。
+final RegExp _innerBracket = RegExp('(?<=[$_cjkChars])【([$_cjkChars]{1,20})】(?=[$_cjkChars])');
+
+/// 里面是这些的是标记，不是作品名的一部分。
+final RegExp _innerTag = RegExp(
+    r'[简簡繁][体體中日]?|字幕|双语|雙語|内嵌|內嵌|内封|內封|外挂|外掛|合集|全集|全.+[话話集]|第.+[话話集季期部]|新番|月番|招募|招新|检索|檢索|[无無]修|国漫|國漫|完结|完結|先行|特典|剧场版|劇場版');
+
+/// 几个译名之间的竖线。
+final RegExp _aliasBar = RegExp(r'[|｜❘¦]');
 
 final RegExp _crcPattern = RegExp(r'^[0-9A-Fa-f]{8}$');
 final RegExp _yearOnly = RegExp(r'^(19[3-9]\d|20[0-4]\d)$');
@@ -538,9 +563,12 @@ class _Segment {
 }
 
 class _Parser {
-  _Parser(this.fileName, {this.isFolder = false});
+  _Parser(this.fileName, {this.isFolder = false, String? original}) : original = original ?? fileName;
 
   final String fileName;
+
+  /// 理过以前的文件名，结果里写这个。
+  final String original;
   final bool isFolder;
 
   final List<String> groups = <String>[];
@@ -591,7 +619,7 @@ class _Parser {
     audioCodecs.addAll((_audioAt.keys.toList()
           ..sort((a, b) => _audioAt[a]!.compareTo(_audioAt[b]!))));
     return MoReleaseName(
-      fileName: fileName,
+      fileName: original,
       groups: List<String>.unmodifiable(groups),
       title: title,
       season: season,

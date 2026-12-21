@@ -114,6 +114,7 @@ class MoSubscriptions extends ChangeNotifier {
     bool strictVersions = false,
     bool feedScoped = false,
     bool subjectScoped = false,
+    bool feedGroups = false,
   }) async {
     if (!_loaded) await load();
     final db = (await _store()).db;
@@ -143,6 +144,7 @@ class MoSubscriptions extends ChangeNotifier {
       strictVersions: strictVersions,
       feedScoped: feedScoped,
       subjectScoped: subjectScoped,
+      feedGroups: feedScoped && feedGroups,
       createdAt: now,
       updatedAt: now,
     );

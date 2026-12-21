@@ -292,8 +292,8 @@ class _Speed {
 // 解压
 // ----------------------------------------------------------------------
 
-/// 把压缩包里 [prefix] 下面的内容解到一个目录：先解到 `<dest>.new`，成了再改名；安全软件不让写 .dll 时换
-/// Windows 自带的 tar 再解一次。
+/// 把压缩包里 [prefix] 下面的内容解到一个目录：先解到 `<dest>.new`，成了再改名。安全软件不让写 .dll 时换 Windows
+/// 自带的 tar：很多文件写不进去就整个再解一次；只有几个写不进去（杀毒软件正在查那几个）就只补那几个，隔几秒再试。
 abstract final class MoComponentExtractor {
   /// 测试可以换掉：用哪个 tar（默认 System32 里的 bsdtar，Windows 10 1803 起自带、微软签名）。
   static String Function() tarExe = () => '${Platform.environment['SystemRoot'] ?? r'C:\Windows'}\\System32\\tar.exe';
@@ -303,39 +303,92 @@ abstract final class MoComponentExtractor {
     if (await staging.exists()) await staging.delete(recursive: true);
     await staging.create(recursive: true);
     final z = await MoZipReader.open(zip);
-    var denied = false;
     try {
-      await z.extractTo(staging.path, prefix: prefix);
-    } on FileSystemException catch (e) {
-      // 有的安全软件不让不认识的程序写 .dll（实测这台机器上 Java 运行时的 api-ms-win-*.dll 被拒）。路径已经
-      // 查过了，换 Windows 自带的 tar 再解一次。
-      if (!Platform.isWindows || !_accessDenied(e)) {
+      // 有的安全软件不让不认识的程序写 .dll（Java 运行时的 api-ms-win-*.dll 被拒过）。
+      final denied = <MoZipEntry, FileSystemException>{};
+      await z.extractTo(staging.path, prefix: prefix, denied: Platform.isWindows ? denied : null);
+      if (denied.length > few) {
+        _log(denied);
         await _drop(staging);
-        rethrow;
+        await staging.create(recursive: true);
+        await extractWithTar(zip, prefix, staging.path);
+      } else if (denied.isNotEmpty) {
+        await _fill(z, zip, prefix, staging.path, denied);
       }
-      denied = true;
     } catch (e) {
       await _drop(staging);
       rethrow;
     } finally {
       await z.close();
     }
-    if (denied) {
-      await _drop(staging);
-      await staging.create(recursive: true);
-      try {
-        await extractWithTar(zip, prefix, staging.path);
-      } catch (e) {
-        await _drop(staging);
-        rethrow;
-      }
-    }
     final d = Directory(dest);
     if (await d.exists()) await d.delete(recursive: true);
     await staging.rename(dest);
   }
 
-  static bool _accessDenied(FileSystemException e) => e is PathAccessException || e.osError?.errorCode == 5;
+  /// 写不进去的不超过这么多个时，只补这几个。
+  static const int few = 10;
+
+  /// 补那几个文件以前各等多久：先马上换 tar 试一次，再隔几秒。测试可以换掉 [wait]。
+  static const List<Duration> retryAfter = [Duration.zero, Duration(seconds: 3), Duration(seconds: 8)];
+  static Future<void> Function(Duration d) wait = Future<void>.delayed;
+
+  static void _log(Map<MoZipEntry, FileSystemException> denied) {
+    debugPrint('[MoComponent] 解压：${denied.length} 个文件写不进去');
+    for (final e in denied.entries.take(few)) {
+      debugPrint('[MoComponent] ${e.key.name}：系统错误 ${e.value.osError?.errorCode ?? '没给'} ${e.value.osError?.message ?? e.value.message}');
+    }
+  }
+
+  static Future<void> _fill(MoZipReader z, String zip, String prefix, String dest, Map<MoZipEntry, FileSystemException> denied) async {
+    var left = denied;
+    for (final d in retryAfter) {
+      _log(left);
+      if (d > Duration.zero) {
+        await wait(d);
+        final again = <MoZipEntry, FileSystemException>{};
+        await z.extractTo(dest, prefix: prefix, only: left.keys.toList(), denied: again);
+        left = again;
+      }
+      if (left.isNotEmpty) left = await _tarFew(zip, prefix, dest, left);
+      if (left.isEmpty) {
+        debugPrint('[MoComponent] 写不进去的补上了');
+        return;
+      }
+    }
+    _log(left);
+    throw left.values.first;
+  }
+
+  /// 用 tar 只解这几个，解出来大小对的挪到位。返回还是没有的。
+  static Future<Map<MoZipEntry, FileSystemException>> _tarFew(
+      String zip, String prefix, String dest, Map<MoZipEntry, FileSystemException> denied) async {
+    final sep = Platform.pathSeparator;
+    final tmp = Directory('$dest$sep.tar');
+    await tmp.create(recursive: true);
+    try {
+      final r = await Process.run(tarExe(), ['-xf', zip, '-C', tmp.path, for (final e in denied.keys) e.name]);
+      if (r.exitCode != 0) debugPrint('[MoComponent] tar ${r.exitCode}：${'${r.stderr}'.trim()}');
+      final left = <MoZipEntry, FileSystemException>{};
+      for (final MapEntry(key: e, value: x) in denied.entries) {
+        final f = File('${tmp.path}$sep${e.name.replaceAll('/', sep)}');
+        try {
+          if (!await f.exists() || await f.length() != e.size) {
+            left[e] = x;
+            continue;
+          }
+          final to = File('$dest$sep${e.name.substring(prefix.length).replaceAll('/', sep)}');
+          if (await to.exists()) await to.delete();
+          await f.rename(to.path);
+        } on FileSystemException catch (y) {
+          left[e] = y;
+        }
+      }
+      return left;
+    } finally {
+      await _drop(tmp);
+    }
+  }
 
   static Future<void> _drop(Directory d) async {
     try {
@@ -361,7 +414,7 @@ abstract final class MoComponentExtractor {
 
   /// 写不进文件（安全软件拦了写 .dll）。
   static bool blocked(Object e) =>
-      e is FileSystemException && (e is PathAccessException || e.osError?.errorCode == 5 || e.message.startsWith('tar '));
+      e is FileSystemException && (moWriteDenied(e) || e.message.startsWith('tar '));
 }
 
 /// 一个目录（和下面所有文件）占多少字节。

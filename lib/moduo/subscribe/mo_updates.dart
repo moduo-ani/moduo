@@ -234,6 +234,10 @@ class MoUpdates extends ChangeNotifier {
   /// 按时间比时留的余量：两边的钟可能差一点。
   static const margin = Duration(minutes: 10);
 
+  /// 单个字幕组的订阅源会比全站的晚出来：清单先看到的，拉的时候那边可能还没有。写了发布时间、手上又没有的，早这么久
+  /// 以内都再拉一次。
+  static const feedLate = Duration(days: 1);
+
   /// 平时那份清单管 7 天，留半天余量。
   static const window = Duration(days: 6, hours: 12);
 
@@ -389,7 +393,8 @@ class MoUpdates extends ChangeNotifier {
         continue;
       }
       final ok = v.feed.lastOk;
-      final old = done != null ? item.n <= done : ok != null && (item.seen.isBefore(ok.subtract(margin)) || _got(v, item));
+      final since = ok?.subtract(item.published == null ? margin : feedLate);
+      final old = done != null ? item.n <= done : since != null && (item.seen.isBefore(since) || _got(v, item));
       if (old) {
         _done[id] ??= item.n;
         continue;

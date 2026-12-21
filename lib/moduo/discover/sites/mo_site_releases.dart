@@ -113,8 +113,37 @@ String moReleaseTitleKey(String title) => title
     .trim()
     .toLowerCase();
 
-/// 字幕组的键：每个组名归一（简繁、大小写、空白和标点）后用 `&` 连起来。`[绿茶字幕组]`、`[綠茶字幕組]` 是同一个键。
-String moGroupKey(List<String> groups) => [for (final g in groups) moSiteNorm(g)].where((g) => g.isNotEmpty).join('&');
+/// 同一个字幕组的别的写法（归一以后）→ 摩多显示的名字。只放确定的：文件名、英文站常用英文名，蜜柑上是中文名。
+const moGroupAliases = {
+  'nekomoekissaten': '喵萌奶茶屋',
+  'ktxp': '极影字幕社',
+  'dmg': '动漫国字幕组',
+  'airota': '千夏字幕组',
+  'kamigami': '诸神字幕组',
+};
+
+/// 一个组名归一后的键，别名换成同一个（`Nekomoe kissaten` 和 `喵萌奶茶屋` 一样）。
+String moGroupNorm(String group) {
+  final n = moSiteNorm(group);
+  final alias = moGroupAliases[n];
+  return alias == null ? n : moSiteNorm(alias);
+}
+
+/// 字幕组的键：每个组名归一（简繁、大小写、空白和标点、别名）后用 `&` 连起来。`[绿茶字幕组]`、`[綠茶字幕組]` 是同一个键，
+/// `[Nekomoe kissaten&LoliHouse]`、`[喵萌奶茶屋&LoliHouse]` 也是。
+String moGroupKey(List<String> groups) => [for (final g in groups) moGroupNorm(g)].where((g) => g.isNotEmpty).join('&');
+
+/// 联名写法拆开：`喵萌奶茶屋 & LoliHouse` → `喵萌奶茶屋`、`LoliHouse`（和标题里认组的分隔一样：`&`、`＆`、`×`）。
+List<String> moGroupParts(String name) => [for (final p in name.split(RegExp(r'[&＆×]'))) if (p.trim().isNotEmpty) p.trim()];
+
+/// 一个组名（可能是联名）的键，和 [moGroupKey] 比。
+String moGroupKeyOfName(String name) => moGroupKey(moGroupParts(name));
+
+/// 联名的显示名：`喵萌奶茶屋 & LoliHouse`；别名换成摩多显示的名字。
+String moJointName(List<String> groups) => [for (final g in groups) moGroupAliases[moSiteNorm(g)] ?? g.trim()].join(' & ');
+
+/// 标题里认出来的组的显示名：一个组照写，联名写 [moJointName]；没有组时 null。
+String? moGroupNameOf(List<String> groups) => groups.isEmpty ? null : (groups.length == 1 ? groups.single : moJointName(groups));
 
 /// 标题里 `/` 分开的几个名字，去掉空的。
 List<String> moSplitTitleNames(String? title) {
@@ -316,7 +345,7 @@ class MoSiteGroup {
   /// [moGroupKey]；标题开头没有字幕组的那些在 `''` 这一组。
   final String key;
 
-  /// 给人看的组名：这个组最近一条发布标题里的写法（`A&B` 联合组照原样连起来）；没有组名时 null。
+  /// 给人看的组名：这个组最近一条发布标题里的写法（联名写「A & B」，见 [moGroupNameOf]）；没有组名时 null。
   final String? name;
 
   /// 从新到旧。
@@ -351,7 +380,7 @@ class MoSiteGroup {
       () {
         final list = [...e.value]..sort(_newerFirst);
         final named = list.where((r) => r.release.groups.isNotEmpty).firstOrNull;
-        return MoSiteGroup(key: e.key, name: named?.release.groups.join('&'), releases: list);
+        return MoSiteGroup(key: e.key, name: named == null ? null : moGroupNameOf(named.release.groups), releases: list);
       }(),
   ]..sort((a, b) => _newerFirst(a.releases.first, b.releases.first));
   return (groups: groups, unmatched: unmatched);

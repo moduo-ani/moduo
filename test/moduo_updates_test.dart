@@ -312,6 +312,54 @@ void main() {
     expect(pulls(), 1);
   });
 
+  group('第一次比（刚升级、服务端重建过、很久没人要又打开）', () {
+    /// 用了一阵以后服务端重建过。清单上的第 11 集是 [ago] 以前看到的，刚才拉订阅源时还没有它，拉完才有。返回又拉了
+    /// 几次、下了几个。
+    Future<(int, int)> first(Duration ago, {bool dated = true, bool had = false, bool later = true}) async {
+      final s = await subscribe(370);
+      await start();
+      now = now.add(const Duration(days: 3));
+      await fakeDo('epoch');
+      final seen = now.subtract(ago), at = seen.subtract(const Duration(minutes: 5));
+      await fakeDo('new?m=4088&g=370&e=11&t=${secs(seen)}&p=${dated ? secs(at) : ''}');
+      if (had) rss.items = [release(11, at), ...rss.items];
+      await feeds.refresh(s.rule.feedIds.single);
+      if (!had && later) rss.items = [release(11, at), ...rss.items];
+      rss.requests.clear();
+      await restart();
+      for (var i = 0; i < 30; i++) {
+        await minute();
+      }
+      return (pulls(), qb.torrents.length);
+    }
+
+    for (final m in [12, 20, 40, 60 * 23]) {
+      test('清单早 $m 分钟就有，拉的时候订阅源里还没有：补拉一次', () async {
+        expect(await first(Duration(minutes: m)), (1, 1));
+      });
+    }
+
+    test('手上已经有这一条：不拉', () async {
+      expect(await first(const Duration(minutes: 40), had: true), (0, 1));
+    });
+
+    test('早了一天以上：照旧当看过了', () async {
+      expect((await first(const Duration(hours: 25))).$1, 0);
+    });
+
+    test('没写发布时间，早 40 分钟：分不清手上有没有，照旧当看过了', () async {
+      expect((await first(const Duration(minutes: 40), dated: false)).$1, 0);
+    });
+
+    test('补拉了还是没有：照样过 1 小时再拉，不会一直拉', () async {
+      expect((await first(const Duration(minutes: 40), later: false)).$1, 1);
+      for (var i = 0; i < 12 * 24; i++) {
+        await minute(const Duration(minutes: 5));
+      }
+      expect(pulls(), 3);
+    });
+  });
+
   test('停了、太忙、连不上、没开这个功能：都只等，不去查资源站；恢复后补上', () async {
     await subscribe(370);
     await start();

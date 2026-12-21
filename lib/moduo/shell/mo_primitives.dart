@@ -631,3 +631,25 @@ class _MoBrandMarkPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _MoBrandMarkPainter oldDelegate) => false;
 }
+
+/// 一行字，放不下时省略，停上去写全（[tip] 给了时停上去写它）。
+class MoOneLine extends StatelessWidget {
+  const MoOneLine(this.text, {super.key, required this.style, this.tip});
+  final String text;
+  final TextStyle style;
+  final String? tip;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
+        final p = TextPainter(
+          text: TextSpan(text: text, style: DefaultTextStyle.of(context).style.merge(style)),
+          maxLines: 1,
+          textDirection: TextDirection.ltr,
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout();
+        final over = p.width > box.maxWidth;
+        p.dispose();
+        final line = Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+        return over ? Tooltip(message: tip ?? text, child: line) : line;
+      });
+}

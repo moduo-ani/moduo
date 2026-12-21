@@ -22,9 +22,11 @@ import 'package:nipaplay/utils/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nipaplay/moduo/bangumi/mo_bangumi_models.dart';
 
+import 'moduo_shot_dir.dart';
+
 /// 订阅时、打开自动下载时一起下载已出的几集。设 `MODUO_SHOTS_DIR` 时把每个状态存成图。
 const int _gb = 1 << 30;
-final _shotsDir = Platform.environment['MODUO_SHOTS_DIR'];
+final _shotsDir = moShotDir('MODUO_SHOTS_DIR');
 
 MoFeedEntry _entry(int ep, {String tags = '[1080p][HEVC][CHS&CHT]', int? size = _gb * 142 ~/ 100, int version = 1, int day = 1}) {
   final title = '[晨星字幕组] 群青调律师 - ${'$ep'.padLeft(2, '0')}${version > 1 ? 'v$version' : ''} $tags';

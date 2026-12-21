@@ -707,11 +707,11 @@ class _MoFeedsPanelState extends State<MoFeedsPanel> {
               child: Text(MoFeedText.episode(r) ?? '', style: MoText.bodySm.copyWith(color: c.textPrimary)),
             ),
           Expanded(
-            child: raw || e.group == null
+            child: raw || e.groupName == null
                 ? Text(it.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.bodySm.copyWith(color: c.textPrimary))
                 : Row(children: [
                     Flexible(
-                      child: Text(e.group!,
+                      child: Text(e.groupName!,
                           maxLines: 1, overflow: TextOverflow.ellipsis, style: MoText.bodySm.copyWith(color: c.textPrimary)),
                     ),
                     for (final t in tags) ...[const SizedBox(width: MoSpace.s2), MoTag(t)],

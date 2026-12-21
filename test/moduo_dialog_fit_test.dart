@@ -85,7 +85,7 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     // 前一条测试里开着没关的弹窗不算。
-    moInViewDialogs.value = 0;
+    debugForgetInViewDialogs();
   });
 
   MoDialogFrame frame(BuildContext context, Widget body, {bool bodyScrolls = false}) => MoDialogFrame(
@@ -175,8 +175,28 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('提示条'), findsNothing);
       await t.pump(const Duration(minutes: 2));
-      expect(moInViewDialogs.value, 0);
+      expect(moTopInViewDialog.value, 0);
     }
+  });
+
+  testWidgets('关掉弹窗的同一刻弹出的提示条：接着再开一个弹窗，照样让开', variant: moFitVariant, (t) async {
+    late BuildContext ctx;
+    await moPumpFitPage(t, moFitSizes.first, (c) => ctx = c);
+    show(ctx, (context) => frame(context, const SizedBox(height: 40)));
+    await t.pumpAndSettle();
+    Navigator.of(ctx, rootNavigator: true).pop();
+    BlurSnackBar.show(ctx, '提示条', duration: const Duration(minutes: 1));
+    show(ctx, (context) => frame(context, const SizedBox(height: 900)));
+    await t.pumpAndSettle();
+    expect(find.byType(MoDialogFrame), findsOneWidget);
+    expect(find.text('提示条'), findsNothing);
+    moExpectDialogFits(t);
+    Navigator.of(ctx, rootNavigator: true).pop();
+    await t.pumpAndSettle();
+    expect(find.text('提示条'), findsOneWidget);
+    await t.pump(const Duration(minutes: 2));
+    await t.pumpAndSettle();
+    expect(find.text('提示条'), findsNothing);
   });
 
   group('各个弹窗', () {

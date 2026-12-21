@@ -10,10 +10,12 @@ import 'package:nipaplay/moduo/discover/mo_discover_versions.dart';
 import 'package:nipaplay/moduo/discover/mo_source_board.dart';
 import 'package:nipaplay/moduo/discover/mo_source_card.dart';
 import 'package:nipaplay/moduo/discover/sites/mo_release_site.dart';
+import 'package:nipaplay/moduo/discover/sites/mo_site_client.dart';
 import 'package:nipaplay/moduo/discover/sites/mo_site_versions.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
 import 'package:nipaplay/moduo/download/mo_downloads_page.dart';
 import 'package:nipaplay/moduo/library/mo_folder_views.dart' show MoSelection;
+import 'package:nipaplay/moduo/net/mo_site_queue.dart';
 import 'package:nipaplay/moduo/series/mo_episode_grid.dart';
 import 'package:nipaplay/moduo/series/mo_episode_state.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_network.dart';
@@ -64,12 +66,15 @@ abstract final class MoVersionText {
   // 番剧页连不上时多一句可以换地址。
   static String unreachable(String host) => '连不上 $host，可能需要代理，或更换蜜柑计划地址';
   static const maybeProxy = '可能需要代理，或更换蜜柑计划地址';
+  // 连上了，60 秒没取完。
+  static String timedOutTitle(String host) => '$host 响应超时';
+  static String timedOut(String host) => '$host 响应超时，可重试，或更换蜜柑计划地址';
+  static const timedOutBody = '可重试，或更换蜜柑计划地址';
   static const retry = '重试';
   static const formatChanged = '蜜柑计划的页面格式变了，暂时无法读取';
   static const formatChangedBody = '需等摩多更新，可先粘贴 RSS 订阅';
   static String httpError(int status) => '蜜柑计划返回错误（$status）';
   static String tooFast(int minutes) => '请求过于频繁，$minutes 分钟后重试';
-  static const slow = '正在蜜柑计划上查找这部番…';
   static const searchTitle = '在蜜柑计划里找这部番';
   static const search = '搜索';
   static const noResult = '没有结果';
@@ -96,12 +101,18 @@ abstract final class MoVersionText {
   // 别的资源站。站名各处写全名，按蜜柑计划、动漫花园、ACG.RIP 的顺序。
   static String siteLabel(String source) => switch (source) { 'dmhy' => '动漫花园', 'acgrip' => 'ACG.RIP', _ => '蜜柑计划' };
   static String siteLoading(String names) => '$names 正在查找';
+  // 过了 10 秒还没回来。
+  static String siteSlow(String names) => '$names 响应较慢，仍在查找';
   static String siteNone(String names) => '$names 没有找到';
   static String siteDown(String names) => '$names 连不上';
+  static String siteTimedOut(String names) => '$names 响应超时';
   static String agoUpdated(String ago) => '$ago更新';
   static const allDown = '版本来源都连不上';
+  static const allTimedOut = '版本来源都响应超时';
   static String someDown(String names) => '连不上$names';
+  static String someTimedOut(String names) => '$names响应超时';
   static String downBody(String names) => '$names 可能需要代理，或更换站点地址';
+  static const sitesTimedOutBody = '可重试，或更换站点地址';
   static const mikanNoneTail = '。蜜柑计划上没有找到这部番';
   static const noneTitle = '没有找到这部番的版本';
   static String noneBody(String names) => '$names 上都没有找到。可在蜜柑计划里手动找，或粘贴字幕组的 RSS 地址';
@@ -114,6 +125,7 @@ abstract final class MoVersionText {
   static String more(String name) => '显示 $name 更早的发布';
   static String moreLoading(String name) => '正在取 $name 更早的发布';
   static String moreFailed(String name) => '连不上 $name';
+  static String moreTimedOut(String name) => '$name 响应超时';
   static String moreTip(String name) => '$name 一次只给 30 条';
 
   /// 9 → 「9」，9.5 → 「9.5」，个位数不补零。
@@ -146,7 +158,11 @@ class MoDiscoverVersionsSection extends StatefulWidget {
     this.board = MoEpisodeBoard.empty,
     this.at,
     this.onOpenTask,
+    this.requests,
   });
+
+  /// 番剧页的请求：整页关了才取消，翻到别的页签、再翻回来接着等。不给时这一块自己的，不在了就取消。
+  final MoPageRequests? requests;
 
   /// 这部番画哪几集、每一集什么状态（和「剧集」同一份）。
   final MoEpisodeBoard board;
@@ -208,8 +224,13 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
   List<MoVersionGroup> get _groups => _show.all;
 
   void _remerge() => _show = MoShowVersions.of(_r, _sites, single: moSubjectSingle(widget.subject), full: _full);
+
+  /// 过了 10 秒还有站没回来。
   bool _slow = false;
   Timer? _slowTimer;
+  static const _slowAfter = Duration(seconds: 10);
+
+  late MoPageRequests _requests = widget.requests ?? MoPageRequests();
 
   /// 选中的在哪一排（[MoSourceRow.key]）；只在同一排里选，点别的一排就重新选。
   String? _row;
@@ -261,6 +282,8 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
   void didUpdateWidget(MoDiscoverVersionsSection old) {
     super.didUpdateWidget(old);
     if (old.subject.id != widget.subject.id || old.versions != widget.versions) {
+      if (old.requests == null) _requests.cancel();
+      _requests = widget.requests ?? MoPageRequests();
       _reset();
       unawaited(_load());
     } else if (old.episode != widget.episode) {
@@ -281,6 +304,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
 
   @override
   void dispose() {
+    if (widget.requests == null) _requests.cancel();
     _slowTimer?.cancel();
     _scroll?.removeListener(_fill);
     _sel.dispose();
@@ -338,11 +362,10 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     for (final s in MoReleaseSite.values) {
       unawaited(_loadSite(s, gen, refresh: refresh));
     }
-    _slowTimer = Timer(const Duration(seconds: 10), () {
-      if (mounted && _loading) setState(() => _slow = true);
+    _slowTimer = Timer(_slowAfter, () {
+      if (mounted && _anyLoading) setState(() => _slow = true);
     });
-    final r = await _v.versions(widget.subject, refresh: refresh);
-    _slowTimer?.cancel();
+    final r = await _requests.run(() => _v.versions(widget.subject, refresh: refresh));
     if (!mounted || gen != _gen) return;
     // 对上了蜜柑的番，回到搜索结果时标「蜜柑计划收录」。
     if (r.mikanId != null) widget.onMikanFound?.call(widget.subject.id);
@@ -350,7 +373,6 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     setState(() {
       _r = r;
       _loading = false;
-      _slow = false;
       _remerge();
     });
   }
@@ -358,7 +380,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
   Future<void> _loadSite(MoReleaseSite site, int gen, {bool refresh = false}) async {
     MoSiteVersionsResult r;
     try {
-      r = await _v.siteVersions(widget.subject, site, refresh: refresh);
+      r = await _requests.run(() => _v.siteVersions(widget.subject, site, refresh: refresh));
     } catch (e) {
       debugPrint('[MoDiscoverVersions] ${site.id} 没取到：$e');
       r = MoSiteVersionsResult(site, MoSiteVersionsState.unavailable, error: e);
@@ -376,7 +398,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     final gen = _gen;
     setState(() => _moreLoading.add(site));
     try {
-      final r = await _v.siteVersionsMore(widget.subject, prev);
+      final r = await _requests.run(() => _v.siteVersionsMore(widget.subject, prev));
       if (!mounted || gen != _gen) return;
       setState(() {
         _sites[site] = r;
@@ -385,7 +407,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
       _moreFailed.remove(site);
     } catch (e) {
       debugPrint('[MoDiscoverVersions] ${site.id} 更早的发布没取到：$e');
-      if (mounted && gen == _gen) setState(() => _moreFailed.add(site));
+      if (mounted && gen == _gen) setState(() => _moreFailed[site] = e is MoSiteUnavailable && e.timedOut);
     } finally {
       if (mounted) setState(() => _moreLoading.remove(site));
     }
@@ -427,7 +449,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
   // ------------------------------------------------------------------ 订阅
 
   /// 这个字幕组从找番订阅过的那条（站点订阅源对得上）；粘贴 RSS 订的不算。
-  MoSubscription? _subOf(MoVersionGroup g) => _v.subscriptionOf(widget.subject.id, g, _show.mikanId);
+  MoSubscription? _subOf(MoVersionGroup g) => _v.subscriptionOf(widget.subject.id, g, _show.mikanId, all: _show.groups);
 
   /// 打开订阅框；[pick] 是在哪个组、哪一排上点的「订阅」。
   Future<void> _openSubscribe([MoSubscribePick? pick]) async {
@@ -544,7 +566,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
   Future<bool> _fetchFull(MoVersionGroup g) async {
     final gen = _gen;
     try {
-      final full = await _v.fullGroup(_show, g, refresh: _refreshed);
+      final full = await _requests.run(() => _v.fullGroup(_show, g, refresh: _refreshed));
       if (mounted && gen == _gen) setState(() => _full[g.id] = full ?? g);
       return true;
     } catch (e) {
@@ -807,6 +829,10 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
 
   bool get _anyLoading => _activeSources.any((s) => _stOf(s) == _SiteSt.loading);
 
+  /// 没取到的站里，连上了、等太久没取完的。
+  bool _timedOut(String source) =>
+      source == 'mikan' ? _r?.timedOut ?? false : _sites[MoReleaseSite.values.firstWhere((s) => s.id == source)]?.timedOut ?? false;
+
   /// 都取完以后的更新时间：蜜柑计划的；蜜柑计划没取到时取别的站里最近的。
   DateTime? get _fetchedAt {
     final r = _r;
@@ -934,7 +960,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
         Row(mainAxisSize: MainAxisSize.min, children: [
           const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2)),
           const SizedBox(width: MoSpace.s3),
-          Text(MoVersionText.siteLoading(names(l)), style: aside),
+          Text(_slow ? MoVersionText.siteSlow(names(l)) : MoVersionText.siteLoading(names(l)), key: const ValueKey('mo-ver-sites-loading'), style: aside),
         ]),
       if (by[_SiteSt.none] case final l?) ...[
         // 蜜柑计划没有找到时，这几个字能点：打开「在蜜柑计划里找这部番」。
@@ -947,8 +973,10 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
           ),
         if (l.any((s) => s != 'mikan')) Text(MoVersionText.siteNone(names([for (final s in l) if (s != 'mikan') s])), style: aside),
       ],
-      if (by[_SiteSt.down] case final l?)
+      if ((by[_SiteSt.down] ?? const <String>[]).where((s) => !_timedOut(s)).toList() case final l when l.isNotEmpty)
         Text(MoVersionText.siteDown(names(l)), key: const ValueKey('mo-ver-sites-down'), style: aside.copyWith(color: c.statusWarning)),
+      if ((by[_SiteSt.down] ?? const <String>[]).where(_timedOut).toList() case final l when l.isNotEmpty)
+        Text(MoVersionText.siteTimedOut(names(l)), key: const ValueKey('mo-ver-sites-timeout'), style: aside.copyWith(color: c.statusWarning)),
     ];
     final right = <Widget>[];
     for (var i = 0; i < items.length; i++) {
@@ -1032,8 +1060,15 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
       ];
     } else if (down.isNotEmpty) {
       icon = Icons.cloud_off_outlined;
-      title = down.length == active.length ? MoVersionText.allDown : MoVersionText.someDown(names(down));
-      body = MoVersionText.downBody(names(down)) + (none.contains('mikan') ? MoVersionText.mikanNoneTail : '');
+      final late = [for (final s in down) if (_timedOut(s)) s], cut = [for (final s in down) if (!_timedOut(s)) s];
+      final all = down.length == active.length;
+      title = all && late.isEmpty
+          ? MoVersionText.allDown
+          : all && cut.isEmpty
+              ? MoVersionText.allTimedOut
+              : [if (cut.isNotEmpty) MoVersionText.someDown(names(cut)), if (late.isNotEmpty) MoVersionText.someTimedOut(names(late))].join('，');
+      body = (cut.isEmpty ? MoVersionText.sitesTimedOutBody : MoVersionText.downBody(names(cut))) +
+          (none.contains('mikan') ? MoVersionText.mikanNoneTail : '');
       actions = [
         MoButton(key: const ValueKey('mo-ver-empty-net'), label: MoNetText.networkSettings, kind: MoButtonKind.secondary, onTap: _networkSettings),
         MoButton(key: const ValueKey('mo-ver-retry'), label: MoVersionText.retry, kind: MoButtonKind.ghost, onTap: () => unawaited(_load(refresh: true))),
@@ -1251,14 +1286,14 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
     return null;
   }
 
-  /// 取「更早的发布」失败的站（键前面写「连不上 ACG.RIP」，键换成「重试」）。
-  final Set<MoReleaseSite> _moreFailed = {};
+  /// 取「更早的发布」失败的站，是不是响应超时（键前面写「连不上 ACG.RIP」「ACG.RIP 响应超时」，键换成「重试」）。
+  final Map<MoReleaseSite, bool> _moreFailed = {};
 
   Widget _moreButton(BuildContext context, MoReleaseSite s) {
     final c = context.mo;
     final name = MoVersionText.siteLabel(s.id);
     final loading = _moreLoading.contains(s);
-    final failed = _moreFailed.contains(s);
+    final failed = _moreFailed[s];
     return Padding(
       key: ValueKey('mo-ver-more-${s.id}'),
       padding: const EdgeInsets.only(top: 12),
@@ -1268,14 +1303,14 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
           const SizedBox(width: MoSpace.s3),
           Text(MoVersionText.moreLoading(name), style: MoText.bodySm.copyWith(color: c.textTertiary)),
         ] else ...[
-          if (failed) ...[
-            Text(MoVersionText.moreFailed(name), style: MoText.bodySm.copyWith(color: c.statusWarning)),
+          if (failed != null) ...[
+            Text(failed ? MoVersionText.moreTimedOut(name) : MoVersionText.moreFailed(name), style: MoText.bodySm.copyWith(color: c.statusWarning)),
             const SizedBox(width: MoSpace.s3),
           ],
           MoButton(
             key: ValueKey('mo-ver-more-btn-${s.id}'),
-            label: failed ? MoVersionText.retry : MoVersionText.more(name),
-            icon: failed ? null : Icons.expand_more_rounded,
+            label: failed != null ? MoVersionText.retry : MoVersionText.more(name),
+            icon: failed != null ? null : Icons.expand_more_rounded,
             kind: MoButtonKind.ghost,
             small: true,
             tooltip: MoVersionText.moreTip(name),
@@ -1317,8 +1352,16 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
           _empty(
             context,
             Icons.cloud_off_outlined,
-            conn ? MoVersionText.unreachableTitle(_v.host) : _errorText(r.error),
-            body: conn ? MoVersionText.maybeProxy : null,
+            r.timedOut
+                ? MoVersionText.timedOutTitle(_v.host)
+                : conn
+                    ? MoVersionText.unreachableTitle(_v.host)
+                    : _errorText(r.error),
+            body: r.timedOut
+                ? MoVersionText.timedOutBody
+                : conn
+                    ? MoVersionText.maybeProxy
+                    : null,
             key: 'mo-ver-down',
             actions: [
               MoButton(key: const ValueKey('mo-ver-retry'), label: MoVersionText.retry, onTap: () => unawaited(_load(refresh: true))),
@@ -1338,6 +1381,7 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
 
   String _errorText(Object? e) {
     if (e is MoMikanUnavailable) {
+      if (e.timedOut) return MoVersionText.timedOut(_v.host);
       if (e.connectivity) return MoVersionText.unreachable(_v.host);
       final s = e.status;
       if (s != null && s != 429) return MoVersionText.httpError(s);
@@ -1389,10 +1433,11 @@ class _MoDiscoverVersionsSectionState extends State<MoDiscoverVersionsSection> {
   Widget _skeleton(BuildContext context) {
     final c = context.mo;
     return Column(key: const ValueKey('mo-ver-loading'), crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (_slow)
+      // 几个站时写在标题右边。
+      if (_slow && _mikanOnly)
         Padding(
           padding: const EdgeInsets.only(top: MoSpace.s5),
-          child: Text(MoVersionText.slow, key: const ValueKey('mo-ver-slow'), style: MoText.bodySm.copyWith(color: c.textTertiary)),
+          child: Text(MoVersionText.siteSlow(MoVersionText.siteLabel('mikan')), key: const ValueKey('mo-ver-slow'), style: MoText.bodySm.copyWith(color: c.textTertiary)),
         ),
       for (final h in const [112.0, 112.0, 56.0])
         Padding(padding: const EdgeInsets.only(top: MoSpace.s5), child: MoSkeleton(height: h, radius: MoRadius.lg)),
@@ -1638,6 +1683,11 @@ class _MoMikanSearchDialogState extends State<MoMikanSearchDialog> {
   bool _busy = false;
   Object? _error;
   int? _picked;
+  final _requests = MoPageRequests();
+
+  /// 过了 10 秒还没回来。
+  bool _slow = false;
+  Timer? _slowTimer;
 
   @override
   void initState() {
@@ -1647,6 +1697,8 @@ class _MoMikanSearchDialogState extends State<MoMikanSearchDialog> {
 
   @override
   void dispose() {
+    _requests.cancel();
+    _slowTimer?.cancel();
     _q.dispose();
     super.dispose();
   }
@@ -1658,8 +1710,11 @@ class _MoMikanSearchDialogState extends State<MoMikanSearchDialog> {
       _busy = true;
       _error = null;
     });
+    _slowTimer = Timer(_MoDiscoverVersionsSectionState._slowAfter, () {
+      if (mounted) setState(() => _slow = true);
+    });
     try {
-      final hits = await widget.versions.searchMikan(q);
+      final hits = await _requests.run(() => widget.versions.searchMikan(q));
       if (!mounted) return;
       setState(() {
         _hits = hits;
@@ -1669,7 +1724,13 @@ class _MoMikanSearchDialogState extends State<MoMikanSearchDialog> {
       if (!mounted) return;
       setState(() => _error = e);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _slowTimer?.cancel();
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _slow = false;
+        });
+      }
     }
   }
 
@@ -1678,10 +1739,16 @@ class _MoMikanSearchDialogState extends State<MoMikanSearchDialog> {
     final c = context.mo;
     final hits = _hits;
     Widget list;
-    if (_error != null) {
+    if (_slow) {
+      list = Padding(
+        padding: const EdgeInsets.symmetric(vertical: MoSpace.s7),
+        child: Text(MoVersionText.siteSlow(MoVersionText.siteLabel('mikan')),
+            key: const ValueKey('mo-mikan-search-slow'), textAlign: TextAlign.center, style: MoText.bodySm.copyWith(color: c.textTertiary)),
+      );
+    } else if (_error != null) {
       final e = _error;
       final text = e is MoMikanUnavailable && e.connectivity
-          ? MoVersionText.unreachable(widget.versions.host)
+          ? (e.timedOut ? MoVersionText.timedOut(widget.versions.host) : MoVersionText.unreachable(widget.versions.host))
           : e is MoMikanFormatChanged
               ? MoVersionText.formatChanged
               : e is MoMikanUnavailable && e.status != null && e.status != 429

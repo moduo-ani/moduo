@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/foundation.dart';
+import 'package:nipaplay/moduo/discover/sites/mo_site_releases.dart' show moGroupNameOf;
 import 'package:nipaplay/moduo/media/mo_chinese_variants.dart';
 import 'package:nipaplay/moduo/subscribe/mo_subscription_models.dart';
 import 'package:nipaplay/moduo/media/mo_release_name.dart';
@@ -51,6 +52,9 @@ class MoFeedEntry {
   /// 第几集；合集没有。标了「合集」又认不出集号时，作品名末尾的两位数会被认成集号（`Show 88 [01-12 合集]`）。
   double? get episode => isBatch ? null : release.episode;
   String? get group => release.groups.isEmpty ? null : release.groups.first;
+
+  /// 给人看的组名：联名写「喵萌奶茶屋 & LoliHouse」（[moGroupNameOf]），不只写第一个组。
+  String? get groupName => moGroupNameOf(release.groups);
   String? get resolution => release.resolution;
 }
 

@@ -42,6 +42,35 @@ void main() {
     });
   });
 
+  group('作品名里的括号和竖线', () {
+    // 发布标题走的是 parseFolderName：里面的「/」不是路径。
+    MoReleaseName p(String s) => MoReleaseName.parseFolderName(s);
+
+    test('夹在作品名中间的「【】」不截断作品名；标记还是标记', () {
+      final r = p('[GroupX]  用【循环利息】强制收回借出的魔力 - 12 [1080P][WEB-DL][AAC AVC][CHT][MP4]');
+      expect((r.title, r.episode, r.groups.single), ('用循环利息强制收回借出的魔力', 12, 'GroupX'));
+      expect(r.fileName, contains('【循环利息】'));
+      expect(p('[GroupY] 用【循环利息】强制收回借出的魔力 / Revo - 12 (1920x1080 AVC AAC MP4)').title, '用循环利息强制收回借出的魔力 / Revo');
+      expect(p('[GroupX] 某番【简体内嵌】第二版 - 03 [1080p]').title, isNot(contains('简体内嵌')));
+      final whole = p('[GroupX] 【我推的孩子】第三季 - 03 [1080P]');
+      expect((whole.title, whole.season, whole.episode), ('我推的孩子', 3, 3));
+    });
+
+    test('几个译名用竖线隔开、每个后面都有集数：都去掉；名字里本来的数字留着', () {
+      MoReleaseName r(int e) => p('[搬运][GroupX] 罗梅莉亚战记 $e|ロメリア戦记 $e❘Romelia War Chronicle $e(1080P 繁简中字 多国字幕)');
+      expect((r(12).title, r(12).episode), ('罗梅莉亚战记|ロメリア戦记❘Romelia War Chronicle', 12));
+      expect(r(11).title, r(12).title);
+      expect(p('[搬运][GroupX]苍き伝承 ウェルシュ＆シェダー 08|Aoki Denshou: Welsh & Shedar 08(1080P 无字幕)').title,
+          '苍き伝承 ウェルシュ＆シェダー|Aoki Denshou: Welsh & Shedar');
+      expect(p('[GroupX] 路人超能100|Mob Psycho 100 - 05 [1080p]').title, contains('100|'));
+    });
+
+    test('文件名一样认', () {
+      final r = MoReleaseName.parse('D:/Anime/[GroupX] 用【循环利息】强制收回借出的魔力 - 12 [1080P].mkv');
+      expect((r.title, r.episode, r.fileName), ('用循环利息强制收回借出的魔力', 12, '[GroupX] 用【循环利息】强制收回借出的魔力 - 12 [1080P].mkv'));
+    });
+  });
+
   group('合集', () {
     test('范围和合集一类的词', () {
       for (final s in [

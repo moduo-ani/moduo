@@ -69,7 +69,8 @@ class MoSubGroupRow {
     final seen = {for (final e in entries) e.item.keyHash};
     return MoSubGroupRow(
       key: key,
-      name: name,
+      // 以前从联名所在的那个组订的，挂到联名那张卡下以后写联名的名字。
+      name: group.joint ? group.name : name,
       source: source,
       site: site,
       sub: sub,
@@ -97,6 +98,9 @@ class MoSubGroupRow {
   }
 }
 
+/// 联名那张卡在订阅框里的一行的键：它所在的蜜柑组的订阅源键加上联名。
+String moJointRowKey(String siteKey, String name) => '$siteKey|${moGroupKeyOfName(name)}';
+
 /// 订着的一条是哪几个组：从番剧页订的一条一个组；粘贴的一条可以有几个，没选组的（不限）列出订阅源里有的，全算勾着。
 /// [off] 是这个订阅源里这部番还有的别的组，没订。
 ({List<MoSubGroupRow> on, List<MoSubGroupRow> off}) moSubRowsOf(MoSubscription s, MoSubscriptions subs) {
@@ -107,10 +111,12 @@ class MoSubGroupRow {
   final entries = [for (final e in subs.entriesForRule(r)) e.entry];
   if (r.feedScoped) {
     final name = r.groups.isNotEmpty ? r.groups.join('、') : (feed?.siteName ?? '');
+    final key = feed?.siteKey ?? 'sub:${s.id}';
     return (
       on: [
         MoSubGroupRow(
-          key: feed?.siteKey ?? 'sub:${s.id}',
+          // 联名那张卡订的和它所在的组共用一个订阅源：键里带上联名。
+          key: r.feedGroups ? moJointRowKey(key, name) : key,
           name: name.isEmpty ? MoSubShowText.anyGroup : name,
           source: MoSubGroupText.mikan,
           site: 'mikan',
@@ -138,7 +144,12 @@ class MoSubGroupRow {
   }
   final rows = moPastedRows(subs, r.aliases, r.feedIds.toSet(), sub: s, groups: r.groups, removed: removed);
   final names = {for (final g in r.groups) moNormalizeWork(g)};
-  bool on(MoSubGroupRow x) => names.isEmpty || names.contains(moNormalizeWork(x.name));
+  // 规则里写了联名里的一个组的，联名也算进去（以前就这样，见 `moRuleGroupMatches`），那一行也勾着。
+  bool on(MoSubGroupRow x) {
+    if (names.isEmpty || names.contains(moNormalizeWork(x.name))) return true;
+    final parts = moGroupParts(x.name);
+    return parts.length > 1 && parts.any((p) => names.contains(moNormalizeWork(p)));
+  }
   return (on: [for (final x in rows) if (on(x)) x], off: [for (final x in rows) if (!on(x)) x]);
 }
 
@@ -148,7 +159,8 @@ List<MoSubGroupRow> moPastedRows(MoSubscriptions subs, List<String> aliases, Set
   final entries = moWorkEntries(subs, aliases);
   final by = <String, List<MoFeedEntry>>{for (final g in groups) g: []};
   for (final (:entry, :feedId) in entries) {
-    final g = entry.group;
+    // 联名单独一行（「喵萌奶茶屋 & LoliHouse」），不挂在第一个组下面。
+    final g = entry.groupName;
     if (g == null) continue;
     final name = by.keys.where((k) => moNormalizeWork(k) == moNormalizeWork(g)).firstOrNull ?? g;
     final list = by[name] ??= [];

@@ -8,12 +8,14 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nipaplay/moduo/shell/mo_primitives.dart' show MoPressable;
 
+import 'moduo_shot_dir.dart';
+
 /// 截图集：设了 `MODUO_CANVAS_DIR` 时，各批离屏渲染测试里名字以「截图集」开头的几条，把每一屏存成
 /// `<编号>.png`（同一状态的 960 那张是 `<编号>-960.png`），旁边一个同名的 `.json` 写页面、状态、宽度、主题、缩放、
 /// 条件和对应的测试名。这些测试要串行跑，跑完再把图拼成一页。
 ///
 /// 编号以后不变：新加的状态往后排，删掉的号不再用。
-final String? moCanvasDir = Platform.environment['MODUO_CANVAS_DIR'];
+final String? moCanvasDir = moShotDir('MODUO_CANVAS_DIR');
 
 /// 没设 `MODUO_CANVAS_DIR` 时跳过（平时的全量测试不跑截图集）。
 bool get moCanvasSkip => moCanvasDir == null;

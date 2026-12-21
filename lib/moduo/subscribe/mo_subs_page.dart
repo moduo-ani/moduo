@@ -475,8 +475,8 @@ class _MoSubRow extends StatelessWidget {
   Widget _name(BuildContext context) {
     final c = context.mo;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
-      _OneLine(title, style: MoText.bodySm.copyWith(color: c.textPrimary)),
-      _OneLine(groups, style: MoText.caption.copyWith(color: c.textTertiary, height: 18 / 12)),
+      MoOneLine(title, style: MoText.bodySm.copyWith(color: c.textPrimary)),
+      MoOneLine(groups, style: MoText.caption.copyWith(color: c.textTertiary, height: 18 / 12)),
     ]);
   }
 
@@ -538,25 +538,4 @@ class _MoSubRow extends StatelessWidget {
       if (state.text.isNotEmpty) ...[const SizedBox(width: MoSpace.s5), Flexible(child: text)],
     ]);
   }
-}
-
-/// 一行字，放不下时省略，停上去写全。
-class _OneLine extends StatelessWidget {
-  const _OneLine(this.text, {required this.style});
-  final String text;
-  final TextStyle style;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
-        final p = TextPainter(
-          text: TextSpan(text: text, style: DefaultTextStyle.of(context).style.merge(style)),
-          maxLines: 1,
-          textDirection: TextDirection.ltr,
-          textScaler: MediaQuery.textScalerOf(context),
-        )..layout();
-        final over = p.width > box.maxWidth;
-        p.dispose();
-        final line = Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
-        return over ? Tooltip(message: text, child: line) : line;
-      });
 }

@@ -69,8 +69,8 @@ abstract final class MoAlText {
 
   // 怎么封
   static const gHow = '怎么封';
-  static const banDuration = '封禁时长';
-  static const banDurationDesc = '到时间自动解封';
+  static const banDuration = '最长封禁时长';
+  static const banDurationDesc = '有的规则更短，到时间自动解封';
   static String days(int d) => '$d 天';
   static const ignorePrivate = '不检查私有种子';
   static const ignorePrivateDesc = 'PT 站的种子不做反吸血';

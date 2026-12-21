@@ -54,6 +54,9 @@ class MoSiteVersionsResult {
 
   bool get connectivity => error is MoSiteUnavailable && (error as MoSiteUnavailable).connectivity;
 
+  /// 连上了，等太久没取完。
+  bool get timedOut => error is MoSiteUnavailable && (error as MoSiteUnavailable).timedOut;
+
   /// 有内容但这次没拿到新的（过期缓存）。
   bool get stale => state == MoSiteVersionsState.ok && error != null;
 }
@@ -253,7 +256,7 @@ MoMergedVersions moMergeVersions(MoMikanBangumi? page, Iterable<MoSiteVersionsRe
       if (r.groupKey.isNotEmpty && mi != null) {
         extraIntoMikan.putIfAbsent(mikanGroups[mi].id, () => []).add(row);
       } else {
-        final slot = own.putIfAbsent(r.groupKey, () => (name: r.release.groups.isEmpty ? null : r.release.groups.join('&'), rows: []));
+        final slot = own.putIfAbsent(r.groupKey, () => (name: moGroupNameOf(r.release.groups), rows: []));
         slot.rows.add(row);
       }
     }

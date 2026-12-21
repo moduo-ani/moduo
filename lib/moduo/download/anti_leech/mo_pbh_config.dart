@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 /// 在按两格缩进写的 YAML 里找 a.b.c 这一行（只认「key:」形式的映射键），返回行号。
 /// PeerBanHelper 自带的模板就是这样写的。找不到时抛 [StateError]。
@@ -86,7 +87,7 @@ class MoPbhSettings {
     this.multiDial = true,
     this.rangeBan = true,
     this.idle = false,
-    this.banDays = 14,
+    this.banDays = defaultBanDays,
     this.ignorePrivate = true,
     this.subscription = false,
     this.geo = false,
@@ -113,7 +114,7 @@ class MoPbhSettings {
   /// 占着连接不传输（idle-connection-dos-protection，它默认关）。
   final bool idle;
 
-  /// 封禁时长：1、7、14（它的默认）、30 天。
+  /// 最长封多久：1、7、14、30 天。它的规则各有各的时长，比这个短的照原来的，长的改成这个。
   final int banDays;
 
   /// 不检查私有种子（下载器的 ignore-private）。默认开：PT 站的种子默认不做反吸血。
@@ -133,6 +134,9 @@ class MoPbhSettings {
   final Set<String> touched;
 
   static const banDayOptions = [1, 7, 14, 30];
+
+  /// 真的吸血客户端再连上来马上又会被认出来，封得短没什么损失；误封的少等。
+  static const defaultBanDays = 1;
 
   /// 「需要联网的功能」开了任意一项：代理换成摩多的网络设置（否则指向一个没人监听的端口，零对外连接）。
   bool get needsNetwork => subscription || geo || btn;
@@ -171,7 +175,7 @@ class MoPbhSettings {
   factory MoPbhSettings.fromJson(Map<String, Object?> j) {
     final touched = {for (final k in (j['touched'] as List? ?? const [])) '$k'};
     bool b(String k, bool d) => j[k] is bool ? j[k] as bool : d;
-    final days = (j['ban_days'] as num?)?.toInt() ?? 14;
+    final days = (j['ban_days'] as num?)?.toInt() ?? defaultBanDays;
     return MoPbhSettings(
       progressCheat: b('progress_cheat', true),
       clientList: b('client_list', true),
@@ -179,8 +183,8 @@ class MoPbhSettings {
       multiDial: b('multi_dial', true),
       rangeBan: b('range_ban', true),
       idle: b('idle', false),
-      banDays: banDayOptions.contains(days) ? days : 14,
-      // 默认改成了开：用户没动过这一项的（包括以前没记「动过哪些」的）跟着新默认。
+      // 这两项改过默认值：用户没动过的（包括以前没记「动过哪些」的）跟着新默认。
+      banDays: touched.contains('ban_days') && banDayOptions.contains(days) ? days : defaultBanDays,
       ignorePrivate: touched.contains('ignore_private') ? b('ignore_private', true) : true,
       subscription: b('subscription', false),
       geo: b('geo', false),
@@ -300,11 +304,16 @@ String moPbhMainConfig(
   return '$text\n';
 }
 
-/// 从模板写 profile.yml：六个开关、封禁时长；订阅规则开关只动 all-in-one（模块一直开着）；不按流量限速。
+/// 从模板写 profile.yml：六个开关、最长封多久；订阅规则开关只动 all-in-one（模块一直开着）；不按流量限速；「谎报进度」不做
+/// 快速测试、不查进度倒退。
 String moPbhProfileConfig(String template, MoPbhSettings s) {
   final edits = <String, String>{
-    'ban-duration': '${s.banDays * 24 * 3600 * 1000}',
     'module.progress-cheat-blocker.enabled': '${s.progressCheat}',
+    // 下面两样会碰到正常下载的人，-1 是关。谎报进度照样查得出：进度差和超量下载都不靠它们。
+    // 快速测试：对方下满种子的 10% 就断开它一次、拦 15 秒。
+    'module.progress-cheat-blocker.fast-pcb-test-percentage': '-1',
+    // 进度倒退：记录按公网地址合并，两个人共用一个地址、同一个人删了重下，都会被当成倒退。
+    'module.progress-cheat-blocker.rewind-maximum-difference': '-1',
     'module.client-name-blacklist.enabled': '${s.clientList}',
     'module.peer-id-blacklist.enabled': '${s.clientList}',
     'module.anti-vampire.enabled': '${s.behavior}',
@@ -317,8 +326,12 @@ String moPbhProfileConfig(String template, MoPbhSettings s) {
   };
   var text = template.replaceAll('\r\n', '\n');
   edits.forEach((k, v) => text = moYamlSet(text, k, v));
-  return text;
+  // 最上面的总时长只管写着 `default` 的模块，别的各有各的：都不超过用户选的。
+  final most = Duration(days: s.banDays).inMilliseconds;
+  return text.replaceAllMapped(_banDuration, (m) => '${m[1]}${min(int.parse(m[2]!), most)}');
 }
+
+final _banDuration = RegExp(r'^( *ban-duration: *)(\d+)', multiLine: true);
 
 /// 它写回的 config.yml 里的 `installation-id`（没有时 null）。
 String? moPbhInstallationId(String configText) {

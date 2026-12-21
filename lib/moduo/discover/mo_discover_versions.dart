@@ -76,7 +76,7 @@ class MoVersionRow {
 
 /// 一个字幕组和它的几行版本。
 class MoVersionGroup {
-  const MoVersionGroup({required this.id, required this.name, required this.rows, this.hasMore = false});
+  const MoVersionGroup({required this.id, required this.name, required this.rows, this.hasMore = false, this.mikanSource});
   final int id;
   final String name;
   final List<MoVersionRow> rows;
@@ -84,11 +84,20 @@ class MoVersionGroup {
   /// 番剧页只显示了这个组的一部分发布。
   final bool hasMore;
 
+  /// 联名（`喵萌奶茶屋 & LoliHouse`）从蜜柑哪个组下面拆出来的：订阅、「显示更多」用那个组的。别的组是 null。
+  final int? mikanSource;
+
   /// 发布来自哪几个站（`mikan`、`dmhy`、`acgrip`）。
   Set<String> get sources => {for (final r in rows) for (final e in r.episodes) e.row.site ?? 'mikan'};
 
+  /// 订阅、「显示更多」用蜜柑哪个组：蜜柑的组是它自己，从蜜柑拆出来的联名是原来那个组；别的站的组没有。
+  int? get mikanGroupId => id > 0 ? id : mikanSource;
+
+  /// 从蜜柑的组里拆出来的联名（[mikanSource]）。
+  bool get joint => mikanSource != null;
+
   /// 只在别的资源站上有的组（id 是负数，见 `moSiteGroupId`），和「合集和其他」：没有蜜柑的订阅源和「显示更多」。
-  bool get siteOnly => id < 0;
+  bool get siteOnly => mikanGroupId == null;
 
   /// 「合集和其他」那一组（[moMiscGroupId]）。
   bool get misc => id == moMiscGroupId;
@@ -118,7 +127,30 @@ abstract final class MoVersionMiscText {
 List<MoVersionGroup> moBuildVersions(MoMikanBangumi page, {bool single = false, List<MoMikanRow> extraMisc = const []}) {
   final groups = <MoVersionGroup>[];
   final misc = <String, MoVersionEpisode>{};
+  // 联名：标题开头写了两个以上的组、和所在的组不是同一个的发布，单独一张卡（名字写「喵萌奶茶屋 & LoliHouse」），记着在蜜柑
+  // 哪个组下面（订阅用那个组的 RSS）。同一条在几个组下面都有时只放一次。
+  final joint = <String, ({String name, int? source, List<MoMikanRow> rows, Set<String> seen})>{};
+  final sources = <({int id, String name, List<MoMikanRow> rows, bool hasMore, int? source})>[];
   for (final g in page.groups) {
+    final own = moGroupKeyOfName(g.name);
+    final kept = <MoMikanRow>[];
+    for (final r in g.rows) {
+      final names = moReleaseOfTitle(r.title).groups;
+      final key = names.length > 1 ? moGroupKey(names) : '';
+      if (key.isEmpty || key == own) {
+        kept.add(r);
+        continue;
+      }
+      final slot = joint.putIfAbsent(key, () => (name: moJointName(names), source: g.id > 0 ? g.id : null, rows: [], seen: {}));
+      if (slot.seen.add(r.infoHash)) slot.rows.add(r);
+    }
+    sources.add((id: g.id, name: g.name, rows: kept, hasMore: g.hasMore, source: null));
+  }
+  for (final e in joint.entries) {
+    final from = page.groups.where((g) => g.id == e.value.source).firstOrNull;
+    sources.add((id: moSiteGroupId(e.key), name: e.value.name, rows: e.value.rows, hasMore: from?.hasMore ?? false, source: e.value.source));
+  }
+  for (final g in sources) {
     final byKey = <String, ({String? res, MoVersionSig sig, bool batch, Map<String, MoVersionEpisode> eps})>{};
     for (final r in g.rows) {
       final release = moReleaseOfTitle(r.title);
@@ -156,7 +188,7 @@ List<MoVersionGroup> moBuildVersions(MoMikanBangumi page, {bool single = false, 
         if (r != 0) return r;
         return (b.updated ?? DateTime(0)).compareTo(a.updated ?? DateTime(0));
       });
-    if (rows.isNotEmpty) groups.add(MoVersionGroup(id: g.id, name: g.name, rows: rows, hasMore: g.hasMore));
+    if (rows.isNotEmpty) groups.add(MoVersionGroup(id: g.id, name: g.name, rows: rows, hasMore: g.hasMore, mikanSource: g.source));
   }
   groups.sort((a, b) => (_groupUpdated(b) ?? DateTime(0)).compareTo(_groupUpdated(a) ?? DateTime(0)));
   for (final r in extraMisc) {
@@ -243,6 +275,9 @@ class MoVersionsResult {
   final Object? error;
   final DateTime? fetchedAt;
   bool get connectivity => error is MoMikanUnavailable && (error as MoMikanUnavailable).connectivity;
+
+  /// 连上了，等太久没取完。
+  bool get timedOut => error is MoMikanUnavailable && (error as MoMikanUnavailable).timedOut;
 
   /// 有内容但这次没拿到新的（过期缓存）。
   bool get stale => state == MoVersionsState.ok && error != null;
@@ -465,12 +500,22 @@ class MoDiscoverVersions {
   ///
   /// 蜜柑的按「这部番 × 这个组」认。别的站的按组名认，不管当时是从哪个站、用哪个关键词订的：在动漫花园订了以后，蜜柑上也
   /// 有了这个组的，还是它。
-  MoSubscription? subscriptionOf(int subjectId, MoVersionGroup g, int? mikanId) {
+  ///
+  /// 联名那张卡（[MoVersionGroup.joint]）：从它订的（同一个蜜柑组的订阅源、按联名筛的）；没有的话，以前从它所在的那个组
+  /// 订的（不筛组）在那个组拆空了、[all] 里没有它的时候也算这张卡的。[all] 是现在显示的几个组。
+  MoSubscription? subscriptionOf(int subjectId, MoVersionGroup g, int? mikanId, {List<MoVersionGroup> all = const []}) {
     if (g.misc) return null;
-    if (!g.siteOnly && mikanId != null) {
-      final key = siteKeyOf(mikanId, g.id);
-      for (final s in subs.subscriptions) {
-        if (s.rule.feedIds.any((id) => feeds.anyFeed(id)?.siteKey == key)) return s;
+    final source = g.mikanGroupId;
+    if (source != null && mikanId != null) {
+      final key = siteKeyOf(mikanId, source);
+      final onFeed = [for (final s in subs.subscriptions) if (s.rule.feedIds.any((id) => feeds.anyFeed(id)?.siteKey == key)) s];
+      final plain = onFeed.where((s) => !s.rule.feedGroups).firstOrNull;
+      if (!g.joint) {
+        if (plain != null) return plain;
+      } else {
+        final hit = jointSubscriptionFor(mikanId, g);
+        if (hit != null) return hit;
+        if (plain != null && !all.any((x) => x.id == source)) return plain;
       }
     }
     final name = moSiteNorm(g.name);
@@ -487,7 +532,9 @@ class MoDiscoverVersions {
   /// 订这个组。
   Future<MoSubscription> subscribeGroup(MoBgmCatalogItem subject, MoShowVersions v, MoVersionGroup g, MoRule draft, {bool auto = false}) {
     final site = siteToSubscribe(g, v.sites);
-    return site == null ? subscribe(subject, v.mikanId!, g, draft: draft, auto: auto) : subscribeSite(subject, v.sites[site]!, g, draft: draft, auto: auto);
+    return site == null
+        ? subscribe(subject, v.mikanId!, g, draft: draft, auto: auto, all: v.groups)
+        : subscribeSite(subject, v.sites[site]!, g, draft: draft, auto: auto);
   }
 
   /// 订着的几条里订阅源删掉了的，照原来的站和组再建一个，接着更新。自己粘贴的地址已经没了，建不回来，原样返回。
@@ -562,11 +609,22 @@ class MoDiscoverVersions {
   /// 站点订阅源的键：蜜柑的「这部番 × 这个字幕组」。
   static String siteKeyOf(int mikanId, int groupId) => 'mikan:$mikanId:$groupId';
 
-  /// 这个字幕组已经从找番订阅过了：返回那条订阅（同一个站点订阅源）；没有时 null。
+  /// 从联名那张卡订的那条：它所在的蜜柑组的订阅源、按这个联名筛的规则；没有时 null。
+  MoSubscription? jointSubscriptionFor(int mikanId, MoVersionGroup g) {
+    final source = g.mikanSource;
+    final feed = source == null ? null : feeds.bySiteKey(siteKeyOf(mikanId, source));
+    if (feed == null) return null;
+    final mine = moGroupKeyOfName(g.name);
+    return subs.subscriptions
+        .where((s) => s.rule.feedIds.contains(feed.id) && s.rule.feedGroups && s.rule.groups.any((x) => moGroupKeyOfName(x) == mine))
+        .firstOrNull;
+  }
+
+  /// 这个字幕组已经从找番订阅过了：返回那条订阅（同一个站点订阅源，不算从联名那张卡订的）；没有时 null。
   MoSubscription? subscriptionFor(int mikanId, int groupId) {
     final feed = feeds.bySiteKey(siteKeyOf(mikanId, groupId));
     if (feed == null) return null;
-    return subs.subscriptions.where((s) => s.rule.feedIds.contains(feed.id)).firstOrNull;
+    return subs.subscriptions.where((s) => s.rule.feedIds.contains(feed.id) && !s.rule.feedGroups).firstOrNull;
   }
 
   /// 同一部番已有的订阅（粘贴的订阅源建的也算；两者并存，不提示删除）。
@@ -579,16 +637,21 @@ class MoDiscoverVersions {
   /// [draft] 是确认框里的规则草稿（分辨率、版本偏好、只要选中的版本、保存位置、标题包含 / 排除、累计上限）；
   /// 没有时照 [row] 填。
   Future<MoSubscription> subscribe(MoBgmCatalogItem subject, int mikanId, MoVersionGroup group,
-      {MoVersionRow? row, MoRule? draft, bool auto = false}) async {
+      {MoVersionRow? row, MoRule? draft, bool auto = false, List<MoVersionGroup>? all}) async {
     assert(row != null || draft != null);
     if (!subs.loaded) await subs.load();
-    final existing = subscriptionFor(mikanId, group.id);
+    // 联名用它所在的那个蜜柑组的订阅源（和那个组共用），规则按联名筛。[all] 是番剧页上的几个组：以前从联名所在的组订过、
+    // 那个组拆空了的，就是那一条（见 [subscriptionOf]）。
+    final source = group.mikanGroupId ?? group.id;
+    final existing = group.joint
+        ? (all == null ? jointSubscriptionFor(mikanId, group) : subscriptionOf(subject.id, group, mikanId, all: all))
+        : subscriptionFor(mikanId, group.id);
     if (existing != null) return existing;
     final c = await _clientOf();
     final feed = await feeds.addSite(
-      c.rssUrl(mikanId, group.id),
+      c.rssUrl(mikanId, source),
       origin: MoMikanFeedGate.origin,
-      siteKey: siteKeyOf(mikanId, group.id),
+      siteKey: siteKeyOf(mikanId, source),
       siteName: group.name,
     );
     // 别名只给人看和「这部已订阅」用（按订阅源认的规则不比作品名）。
@@ -612,6 +675,7 @@ class MoDiscoverVersions {
       mustNot: d?.mustNot ?? const [],
       totalCap: d?.totalCap ?? MoRule.defaultTotalCap,
       feedScoped: true,
+      feedGroups: group.joint,
     );
     if (auto) await subs.setAuto(sub, true);
     return subs.byId(sub.id) ?? sub;
@@ -659,8 +723,10 @@ class MoDiscoverVersions {
   /// 那几条，按种子合起来；[extra] 是并进这个组的别站发布，再并一次（同一条留蜜柑的）。[refresh]：用户点了「刷新」。
   Future<MoVersionGroup?> expandGroup(int mikanId, MoVersionGroup group,
       {List<MoMikanRow> page = const [], List<MoMikanRow> extra = const [], bool refresh = false}) async {
+    // 联名的取它所在的那个蜜柑组，排好以后只留联名那张卡。
+    final source = group.mikanGroupId ?? group.id;
     final stored = await (await _clientOf())
-        .expand(mikanId, group.id, maxAge: refresh ? MoMikanClient.expandRefreshAfter : MoMikanClient.expandTtl);
+        .expand(mikanId, source, maxAge: refresh ? MoMikanClient.expandRefreshAfter : MoMikanClient.expandTtl);
     final fresh = {for (final r in page) r.infoHash};
     final rows = [...page, for (final r in stored) if (!fresh.contains(r.infoHash)) r];
     final hashes = {for (final r in rows) r.infoHash};
@@ -669,23 +735,25 @@ class MoDiscoverVersions {
       for (final r in extra)
         if (!hashes.contains(r.infoHash) && !titles.contains(r.title.trim().toLowerCase())) r,
     ];
-    final built = moBuildVersions(
-            MoMikanBangumi(id: mikanId, title: '', groups: [MoMikanGroup(id: group.id, name: group.name, rows: [...rows, ...more])]))
-        .where((g) => !g.misc)
-        .toList();
+    final built = moBuildVersions(MoMikanBangumi(
+            id: mikanId, title: '', groups: [MoMikanGroup(id: source, name: group.joint ? '' : group.name, rows: [...rows, ...more])]))
+        .where((g) => g.id == group.id)
+        .firstOrNull;
     // 取满了就是还有更早的。
-    return built.isEmpty
+    return built == null
         ? null
-        : MoVersionGroup(id: group.id, name: group.name, rows: built.first.rows, hasMore: stored.length >= MoMikanClient.expandTake);
+        : MoVersionGroup(
+            id: group.id, name: group.name, rows: built.rows, hasMore: stored.length >= MoMikanClient.expandTake, mikanSource: group.mikanSource);
   }
 
   /// [v] 里的一个组，取回它的完整列表；不用取、或者没有时 null。
   Future<MoVersionGroup?> fullGroup(MoShowVersions v, MoVersionGroup g, {bool refresh = false}) async {
     final id = v.mikanId;
-    if (id == null || g.siteOnly) return null;
+    final source = g.mikanGroupId;
+    if (id == null || source == null) return null;
     return expandGroup(id, g,
-        page: v.mikan?.page?.groups.where((x) => x.id == g.id).firstOrNull?.rows ?? const [],
-        extra: v.merged?.extraRows[g.id] ?? const [],
+        page: v.mikan?.page?.groups.where((x) => x.id == source).firstOrNull?.rows ?? const [],
+        extra: v.merged?.extraRows[source] ?? const [],
         refresh: refresh);
   }
 

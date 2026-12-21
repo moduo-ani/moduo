@@ -91,6 +91,7 @@ class MoRule {
     this.deleted = false,
     this.feedScoped = false,
     this.subjectScoped = false,
+    this.feedGroups = false,
   });
 
   /// 累计上限默认 30（一季 12–13 集加版本和特别篇的余量）。
@@ -149,6 +150,11 @@ class MoRule {
   /// 见 `MoSubjectNames`）认是不是这部番，字幕组从标题认、要对上 [groups]。订阅能匹配到的 = 番剧页那个组里列出来的。
   final bool subjectScoped;
 
+  /// 按订阅源认、再按标题里的组筛（`feed_scoped` 存 3）：从联名那张卡（`喵萌奶茶屋 & LoliHouse`）订的，订阅源是它所在的
+  /// 蜜柑组的 RSS，里面还可能有这个组单独发的、和别的组联名的，只要标题里的组和 [groups] 一样的（[moGroupKey]）。
+  /// 只在 [feedScoped] 时有意义。旧版本把 3 当成粘贴的订阅源。
+  final bool feedGroups;
+
   /// 从找番建的订阅（蜜柑的，或者别的资源站的）。
   bool get siteRule => feedScoped || subjectScoped;
 
@@ -192,7 +198,7 @@ class MoRule {
         'updated_at': updatedAt.millisecondsSinceEpoch,
         'deleted': deleted ? 1 : 0,
         // 关着时不写（用默认值）：旧版本的表里没有这一列。
-        if (feedScoped) 'feed_scoped': 1 else if (subjectScoped) 'feed_scoped': 2,
+        if (feedScoped) 'feed_scoped': feedGroups ? 3 : 1 else if (subjectScoped) 'feed_scoped': 2,
       };
 
   static MoRule fromRow(Map<String, Object?> r) => MoRule(
@@ -216,8 +222,9 @@ class MoRule {
         createdAt: DateTime.fromMillisecondsSinceEpoch(r['created_at']! as int),
         updatedAt: DateTime.fromMillisecondsSinceEpoch(r['updated_at']! as int),
         deleted: r['deleted'] == 1,
-        feedScoped: r['feed_scoped'] == 1,
+        feedScoped: r['feed_scoped'] == 1 || r['feed_scoped'] == 3,
         subjectScoped: r['feed_scoped'] == 2,
+        feedGroups: r['feed_scoped'] == 3,
       );
 
   MoRule copyWith({
@@ -263,6 +270,7 @@ class MoRule {
         deleted: deleted ?? this.deleted,
         feedScoped: feedScoped,
         subjectScoped: subjectScoped,
+        feedGroups: feedGroups,
       );
 }
 
@@ -583,12 +591,17 @@ List<MoFeedEntry> moRelevantEntries(MoRule rule, List<MoFeedEntry> entries, List
 /// 条目是不是规则要的字幕组发的；规则没选组时都算。
 bool moRuleGroupMatches(MoRule rule, MoReleaseName r) {
   if (rule.groups.isEmpty) return true;
+  final key = moGroupKey(r.groups);
   if (rule.subjectScoped) {
-    // 组名从标题认：`[喵萌奶茶屋&LoliHouse]` 和规则里的「喵萌奶茶屋&LoliHouse」一样（繁简、大小写、标点不算）。
+    // 组名从标题认：`[喵萌奶茶屋&LoliHouse]` 和规则里的「喵萌奶茶屋 & LoliHouse」一样（繁简、大小写、标点、别名不算）。
     final mine = moSiteNorm(r.groups.join('&'));
-    return mine.isNotEmpty && rule.groups.any((w) => moSiteNorm(w) == mine);
+    return mine.isNotEmpty && rule.groups.any((w) => moSiteNorm(w) == mine || (key.isNotEmpty && moGroupKeyOfName(w) == key));
   }
-  return rule.feedScoped || r.groups.any((g) => rule.groups.any((w) => moNormalizeWork(w) == moNormalizeWork(g)));
+  // 从联名那张卡订的：标题里的组要整个对上（这个组单独发的、和别的组联名的都不要）。
+  if (rule.feedScoped) return !rule.feedGroups || (key.isNotEmpty && rule.groups.any((w) => moGroupKeyOfName(w) == key));
+  // 粘贴的：联名里有一个组对上就算（以前就这样）；规则里写的是联名（「喵萌奶茶屋 & LoliHouse」）的，整个对上也算。
+  return r.groups.any((g) => rule.groups.any((w) => moNormalizeWork(w) == moNormalizeWork(g))) ||
+      (r.groups.length > 1 && rule.groups.any((w) => moGroupKeyOfName(w) == key));
 }
 
 /// 用规则检查订阅源里的条目（试运行）。只看作品名在 [MoRule.aliases] 里的条目，别的作品不列。

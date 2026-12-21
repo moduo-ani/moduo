@@ -125,17 +125,35 @@ ignore-peers-from-addresses:
 module:
   peer-id-blacklist:
     enabled: true
+    # 封禁时间，单位：毫秒，使用 default 则跟随全局设置
+    ban-duration: 259200000
   client-name-blacklist:
     enabled: true
+    ban-duration: 259200000
   progress-cheat-blocker:
     enabled: true
-    ban-duration: 259200000
+    minimum-size: 50000000
+    maximum-difference: 0.1
+    rewind-maximum-difference: 0.07
+    block-excessive-clients: true
+    excessive-threshold: 1.5
+    ban-duration: 2592000000
+    max-wait-duration: 30000
+    # 设置为 -1 以禁用
+    fast-pcb-test-percentage: 0.1
+    fast-pcb-test-block-duration: 15000
   auto-range-ban:
     enabled: true
+    ban-duration: 604800000
   multi-dialing-blocker:
     enabled: true
+    ban-duration: 1296000000
+  expression-engine:
+    enabled: true
+    ban-duration: default
   ip-address-blocker-rules:
     enabled: true
+    ban-duration: 259200000
     rules:
       all-in-one:
         enabled: true
@@ -145,8 +163,10 @@ module:
       enabled: true
   idle-connection-dos-protection:
     enabled: false
+    ban-duration: 900000
   anti-vampire:
     enabled: true
+    ban-duration: 14400000
 ''';
 
 /// 假的 PeerBanHelper 压缩包（jar 里有 git.properties 和两个模板）。

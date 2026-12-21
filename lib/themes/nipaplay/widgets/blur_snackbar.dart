@@ -62,7 +62,7 @@ class BlurSnackBar {
       return;
     }
     // 摩多：提示条在右下角，窗口窄时会盖住弹窗下面那排键。弹窗是后开的就先收起来，关了弹窗再接着显示。
-    final dialogsBefore = behindDialogs ? 0 : moInViewDialogs.value;
+    final dialogsBefore = behindDialogs ? 0 : moLastInViewDialog;
     late final OverlayEntry overlayEntry;
     late final Animation<double> animation;
     late final Animation<Offset> slideAnimation;
@@ -247,8 +247,8 @@ class BlurSnackBar {
         );
 
         final animated = ValueListenableBuilder<int>(
-          valueListenable: moInViewDialogs,
-          builder: (context, open, child) => Visibility(visible: open <= dialogsBefore, maintainState: true, child: child!),
+          valueListenable: moTopInViewDialog,
+          builder: (context, top, child) => Visibility(visible: top <= dialogsBefore, maintainState: true, child: child!),
           child: FadeTransition(
             opacity: animation,
             child: SlideTransition(

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -62,6 +63,8 @@ void main() {
   late List<String> requests;
   late Map<String, String> pages;
   late bool down;
+  // 设了就一直不回，等到超时。
+  late bool stuck;
   late bool expandFails;
   late DateTime clock;
   MoMemoryBangumiCache? stored;
@@ -70,6 +73,7 @@ void main() {
     final client = MockClient((r) async {
       requests.add('${r.url.path}${r.url.hasQuery ? '?${r.url.query}' : ''}');
       if (down) throw const SocketException('down');
+      if (stuck) return Completer<http.Response>().future;
       if (r.url.path == '/Home/Search') {
         final q = r.url.queryParameters['searchstr']!;
         return http.Response.bytes(utf8.encode(q.contains('芙莉莲') ? _f('search-hits.html') : _f('search-none.html')), 200);
@@ -93,7 +97,7 @@ void main() {
     );
   }
 
-  Future<void> pump(WidgetTester tester, MoDiscoverVersions v, MoBgmCatalogItem subject, {double height = 1600}) async {
+  Future<void> pump(WidgetTester tester, MoDiscoverVersions v, MoBgmCatalogItem subject, {double height = 1600, bool settle = true}) async {
     tester.view.physicalSize = Size(1440, height);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -108,13 +112,14 @@ void main() {
         ),
       ),
     ));
-    await tester.pumpAndSettle();
+    settle ? await tester.pumpAndSettle() : await tester.pump(const Duration(seconds: 1));
   }
 
   setUp(() {
     dl = _Dl();
     requests = [];
     down = false;
+    stuck = false;
     expandFails = false;
     clock = now;
     stored = null;
@@ -477,5 +482,55 @@ void main() {
     expect(find.text('连不上 mikan.example.test'), findsOneWidget);
     expect(find.text('可能需要代理，或更换蜜柑计划地址'), findsOneWidget);
     expect(find.text('网络设置'), findsOneWidget);
+  });
+
+  testWidgets('只开了蜜柑计划：过 10 秒写响应较慢；超时写「响应超时」，不提代理；有存下来的时横幅也这么写', (tester) async {
+    stuck = true;
+    stored = MoMemoryBangumiCache();
+    await pump(tester, versions(), toaru, settle: false);
+    expect(find.byKey(const ValueKey('mo-ver-loading')), findsOneWidget);
+    expect(find.byKey(const ValueKey('mo-ver-slow')), findsNothing);
+    await tester.pump(const Duration(seconds: 11));
+    expect(find.text('蜜柑计划 响应较慢，仍在查找'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 50));
+    await tester.pumpAndSettle();
+    expect(find.text('mikan.example.test 响应超时'), findsOneWidget);
+    expect(find.text('可重试，或更换蜜柑计划地址'), findsOneWidget);
+    expect(find.textContaining('代理'), findsNothing);
+
+    stuck = false;
+    clock = clock.add(const Duration(minutes: 5));
+    await tester.tap(find.byKey(const ValueKey('mo-ver-retry')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('mo-ver-group-382')), findsOneWidget);
+    stuck = true;
+    await tester.tap(find.byKey(const ValueKey('mo-ver-refresh')));
+    await tester.pump(const Duration(seconds: 61));
+    await tester.pumpAndSettle();
+    expect(find.text('mikan.example.test 响应超时，可重试，或更换蜜柑计划地址'), findsOneWidget);
+  });
+
+  testWidgets('搜索蜜柑计划：过 10 秒写响应较慢，超时写清；等着时关掉对话框就取消', (tester) async {
+    final v = versions(data: const {});
+    Future<void> openDialog() async {
+      await tester.pumpWidget(MaterialApp(
+          theme: AppTheme.darkTheme(), home: Scaffold(body: MoMikanSearchDialog(key: UniqueKey(), versions: v, initial: '葬送的芙莉莲'))));
+      await tester.pump(const Duration(seconds: 1));
+    }
+
+    stuck = true;
+    await openDialog();
+    expect(find.byKey(const ValueKey('mo-mikan-search-slow')), findsNothing);
+    await tester.pump(const Duration(seconds: 10));
+    expect(find.text('蜜柑计划 响应较慢，仍在查找'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 50));
+    expect(find.text('mikan.example.test 响应超时，可重试，或更换蜜柑计划地址'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mo-mikan-search-slow')), findsNothing);
+
+    clock = clock.add(const Duration(minutes: 5));
+    await openDialog();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 10));
+    expect((await v.mikanClient()).coolingUntil!.isAfter(clock), isFalse, reason: '自己关掉的不算没取到');
   });
 }

@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nipaplay/moduo/download/anti_leech/mo_anti_leech.dart';
 import 'package:nipaplay/moduo/download/anti_leech/mo_pbh_api.dart';
@@ -8,6 +10,7 @@ import 'package:nipaplay/moduo/download/anti_leech/mo_pbh_install.dart';
 import 'package:nipaplay/moduo/download/anti_leech/mo_pbh_manifest.dart';
 import 'package:nipaplay/moduo/download/anti_leech/mo_pbh_process.dart';
 import 'package:nipaplay/moduo/download/anti_leech/mo_zip.dart';
+import 'package:nipaplay/moduo/download/components/mo_component.dart';
 import 'package:nipaplay/moduo/net/mo_net.dart';
 import 'package:nipaplay/moduo/platform/mo_secret_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -110,14 +113,12 @@ void main() {
       expect(moYamlGet(b, 'proxy.setting'), '0');
     });
 
-    test('profile.yml：六个开关和它那边检测项的对应、封禁时长（毫秒）、订阅只动 all-in-one、不按流量限速', () {
+    test('profile.yml：六个开关和它那边检测项的对应、订阅只动 all-in-one、不按流量限速', () {
       final t = moPbhProfileConfig(
           moTestProfileTemplate,
           const MoPbhSettings(
               progressCheat: false, clientList: false, behavior: false, multiDial: false, rangeBan: false, idle: true, banDays: 7));
-      expect(moYamlGet(t, 'ban-duration'), '${7 * 24 * 3600 * 1000}');
       expect(moYamlGet(t, 'module.progress-cheat-blocker.enabled'), 'false');
-      expect(moYamlGet(t, 'module.progress-cheat-blocker.ban-duration'), '259200000');
       expect(moYamlGet(t, 'module.client-name-blacklist.enabled'), 'false');
       expect(moYamlGet(t, 'module.peer-id-blacklist.enabled'), 'false');
       expect(moYamlGet(t, 'module.anti-vampire.enabled'), 'false');
@@ -129,13 +130,45 @@ void main() {
       expect(moYamlGet(t, 'module.active-monitoring.traffic-sliding-capping.enabled'), 'false');
     });
 
-    test('默认值：前五个开、占着连接不传输关、14 天、联网的三项关', () {
+    test('最长封多久：每个模块自己的时长和选的比，取短的；本来就短的不拉长，写 default 的跟着总的', () {
+      const hour = 3600 * 1000, day = 24 * hour;
+      List<Object?> of(int days) {
+        final t = moPbhProfileConfig(moTestProfileTemplate, MoPbhSettings(banDays: days));
+        return [
+          for (final k in ['', 'module.progress-cheat-blocker.', 'module.multi-dialing-blocker.', 'module.auto-range-ban.', 'module.client-name-blacklist.', 'module.peer-id-blacklist.', 'module.ip-address-blocker-rules.', 'module.anti-vampire.', 'module.idle-connection-dos-protection.', 'module.expression-engine.'])
+            if (moYamlGet(t, '${k}ban-duration') case final v) int.tryParse(v!) ?? v,
+        ];
+      }
+
+      expect(of(1), [day, day, day, day, day, day, day, 4 * hour, hour ~/ 4, 'default']);
+      expect(of(7), [7 * day, 7 * day, 7 * day, 7 * day, 3 * day, 3 * day, 3 * day, 4 * hour, hour ~/ 4, 'default']);
+      expect(of(14), [14 * day, 14 * day, 14 * day, 7 * day, 3 * day, 3 * day, 3 * day, 4 * hour, hour ~/ 4, 'default']);
+      expect(of(30), [14 * day, 30 * day, 15 * day, 7 * day, 3 * day, 3 * day, 3 * day, 4 * hour, hour ~/ 4, 'default']);
+    });
+
+    test('「谎报进度」的快速测试和进度倒退一直关着，开关怎么设都一样；它那一块别的检查和默认值不动', () {
+      const block = 'module.progress-cheat-blocker';
+      for (final on in [true, false]) {
+        final t = moPbhProfileConfig(moTestProfileTemplate, MoPbhSettings(progressCheat: on));
+        expect(moYamlGet(t, '$block.fast-pcb-test-percentage'), '-1');
+        expect(moYamlGet(t, '$block.rewind-maximum-difference'), '-1');
+        for (final k in ['minimum-size', 'maximum-difference', 'block-excessive-clients', 'excessive-threshold', 'max-wait-duration', 'fast-pcb-test-block-duration']) {
+          expect(moYamlGet(t, '$block.$k'), moYamlGet(moTestProfileTemplate, '$block.$k'), reason: k);
+        }
+      }
+    });
+
+    test('默认值：前五个开、占着连接不传输关、最长封 1 天、联网的三项关', () {
       const s = MoPbhSettings();
       expect([s.progressCheat, s.clientList, s.behavior, s.multiDial, s.rangeBan], everyElement(isTrue));
       expect(s.idle, isFalse);
-      expect(s.banDays, 14);
+      expect(s.banDays, 1);
       expect(s.needsNetwork, isFalse);
-      expect(MoPbhSettings.fromJson({'ban_days': 3}).banDays, 14);
+      // 以前默认 14 天：存下的 14 没记「动过」，是默认值，跟着新的；自己选过的不改。
+      expect(MoPbhSettings.fromJson({'ban_days': 14}).banDays, 1);
+      expect(MoPbhSettings.fromJson({'ban_days': 14, 'touched': ['idle']}).banDays, 1);
+      expect(MoPbhSettings.fromJson({'ban_days': 14, 'touched': ['ban_days']}).banDays, 14);
+      expect(MoPbhSettings.fromJson({'ban_days': 3, 'touched': ['ban_days']}).banDays, 1, reason: '没有这一档');
       // 「不检查私有种子」默认开；以前存下的设置里没记「动过」的跟着新默认，动过的不改。
       expect(s.ignorePrivate, isTrue);
       expect(MoPbhSettings.fromJson({'ignore_private': false}).ignorePrivate, isTrue);
@@ -143,6 +176,7 @@ void main() {
       final changed = s.copyWith(ignorePrivate: false, banDays: 7).markTouched(s);
       expect(changed.touched, {'ignore_private', 'ban_days'});
       expect(MoPbhSettings.fromJson(changed.toJson()).ignorePrivate, isFalse);
+      expect(MoPbhSettings.fromJson(changed.toJson()).banDays, 7);
     });
 
     test('启动参数：只绑 127.0.0.1、内存上限 512 MB、临时目录、没开归属地时关 IP 库', () {
@@ -196,6 +230,63 @@ void main() {
       expect(File('${dest.path}${Platform.pathSeparator}bin${Platform.pathSeparator}java.exe').readAsStringSync(), 'java');
       expect(File('${dest.path}${Platform.pathSeparator}release').existsSync(), isTrue);
       expect(Directory('${dest.path}${Platform.pathSeparator}.tar').existsSync(), isFalse);
+    }, skip: !Platform.isWindows);
+
+    group('只有几个文件写不进去', () {
+      final waits = <Duration>[];
+      late Map<String, int> deny;
+      late File zip;
+      late String dest;
+      final oldTar = MoComponentExtractor.tarExe;
+      setUp(() {
+        waits.clear();
+        MoComponentExtractor.wait = (d) async => waits.add(d);
+        // 每个名字还要拦几次。
+        deny = {};
+        MoZipReader.debugBeforeWrite = (name) {
+          final n = deny[name] ?? 0;
+          if (n <= 0) return;
+          deny[name] = n - 1;
+          throw FileSystemException('Cannot create file', name, const OSError('拒绝访问。', 5));
+        };
+        zip = File('${tmp.path}${Platform.pathSeparator}jre.zip')..writeAsBytesSync(moTestJreZip('25.0.5'));
+        dest = '${tmp.path}${Platform.pathSeparator}jre';
+      });
+      tearDown(() {
+        MoComponentExtractor.tarExe = oldTar;
+        MoComponentExtractor.wait = Future<void>.delayed;
+        MoZipReader.debugBeforeWrite = null;
+      });
+      String java() => File('$dest${Platform.pathSeparator}bin${Platform.pathSeparator}java.exe').readAsStringSync();
+
+      test('马上用 tar 补那一个', () async {
+        deny['jdk-25.0.5-jre/bin/java.exe'] = 9;
+        await MoComponentExtractor.extract(zip.path, 'jdk-25.0.5-jre/', dest);
+        expect(java(), 'java');
+        expect(waits, isEmpty);
+        expect(Directory('$dest${Platform.pathSeparator}.tar').existsSync(), isFalse);
+      });
+
+      test('tar 也不行：隔几秒再试，成了就装好', () async {
+        MoComponentExtractor.tarExe = () => r'C:\Windows\System32\whoami.exe';
+        deny['jdk-25.0.5-jre/bin/java.exe'] = 2;
+        await MoComponentExtractor.extract(zip.path, 'jdk-25.0.5-jre/', dest);
+        expect(java(), 'java');
+        expect(waits, const [Duration(seconds: 3), Duration(seconds: 8)]);
+      });
+
+      test('一直不行：算被拦了，日志有系统错误码，不留半截', () async {
+        final logs = <String>[];
+        final old = debugPrint;
+        debugPrint = (s, {wrapWidth}) => logs.add('$s');
+        addTearDown(() => debugPrint = old);
+        MoComponentExtractor.tarExe = () => r'C:\Windows\System32\whoami.exe';
+        deny['jdk-25.0.5-jre/bin/java.exe'] = 99;
+        await expectLater(MoComponentExtractor.extract(zip.path, 'jdk-25.0.5-jre/', dest), throwsA(predicate(MoComponentExtractor.blocked)));
+        expect(logs, contains('[MoComponent] jdk-25.0.5-jre/bin/java.exe：系统错误 5 拒绝访问。'));
+        expect(Directory(dest).existsSync(), isFalse);
+        expect(Directory('$dest.new').existsSync(), isFalse);
+      });
     }, skip: !Platform.isWindows);
 
     test('版本比较', () {
@@ -354,6 +445,57 @@ void main() {
       await again.shutdownForExit();
     });
 
+    test('以前装好的：升级以后一启动就换成新配置，不用重装；用户自己选过的封禁时长还在', () async {
+      final old = make();
+      await old.load();
+      await old.downloadAndEnable();
+      await until(() => old.phase == MoAlPhase.running);
+      await old.updateSettings(old.settings.copyWith(banDays: 7));
+      await until(() => old.phase == MoAlPhase.running);
+      await old.shutdownForExit();
+      // 上一版写的那份：这几样还是它自己的默认值。
+      final profile = File((await old.paths()).profileConfig);
+      const block = 'module.progress-cheat-blocker';
+      var before = profile.readAsStringSync();
+      for (final (k, v) in [('fast-pcb-test-percentage', '0.1'), ('rewind-maximum-difference', '0.07'), ('ban-duration', '2592000000')]) {
+        before = moYamlSet(before, '$block.$k', v);
+      }
+      profile.writeAsStringSync(before);
+      lab.started.clear();
+
+      final upgraded = make();
+      await upgraded.load();
+      await upgraded.retry();
+      expect(upgraded.phase, MoAlPhase.running);
+      expect(lab.started, hasLength(1));
+      final now = profile.readAsStringSync();
+      expect([for (final k in ['fast-pcb-test-percentage', 'rewind-maximum-difference', 'enabled', 'ban-duration']) moYamlGet(now, '$block.$k')],
+          ['-1', '-1', 'true', '${7 * 86400000}']);
+      await upgraded.shutdownForExit();
+    });
+
+    test('以前装好的、没动过封禁时长：存着的 14 天当默认值，升级后按 1 天写', () async {
+      final old = make();
+      await old.load();
+      await old.downloadAndEnable();
+      await until(() => old.phase == MoAlPhase.running);
+      await old.updateSettings(old.settings.copyWith(idle: true));
+      await until(() => old.phase == MoAlPhase.running);
+      await old.shutdownForExit();
+      final prefs = await SharedPreferences.getInstance();
+      final saved = jsonDecode(prefs.getString(MoAntiLeech.settingsKey)!) as Map;
+      expect(saved['touched'], ['idle']);
+      await prefs.setString(MoAntiLeech.settingsKey, jsonEncode({...saved, 'ban_days': 14}));
+
+      final upgraded = make();
+      await upgraded.load();
+      expect((upgraded.settings.banDays, upgraded.settings.idle), (1, true));
+      await upgraded.retry();
+      final now = File((await upgraded.paths()).profileConfig).readAsStringSync();
+      expect([moYamlGet(now, 'ban-duration'), moYamlGet(now, 'module.progress-cheat-blocker.ban-duration')], everyElement('86400000'));
+      await upgraded.shutdownForExit();
+    });
+
     test('关掉：它那边全部解封、正常退出，下载器里的封禁表清空', () async {
       final al = make();
       await al.load();
@@ -433,17 +575,17 @@ void main() {
       await al.updateSettings(al.settings.copyWith(progressCheat: false));
       expect(al.phase, MoAlPhase.applying);
       expect(al.applying, isTrue);
-      await al.updateSettings(al.settings.copyWith(banDays: 30));
+      await al.updateSettings(al.settings.copyWith(banDays: 7));
       await until(() => al.phase == MoAlPhase.running);
       expect(lab.started, hasLength(2));
       expect(lab.ctrlC, 1);
       final prof = File((await al.paths()).profileConfig).readAsStringSync();
       expect(moYamlGet(prof, 'module.progress-cheat-blocker.enabled'), 'false');
-      expect(moYamlGet(prof, 'ban-duration'), '${30 * 86400000}');
+      expect(moYamlGet(prof, 'ban-duration'), '${7 * 86400000}');
       // 记下来了：下次启动照用。
       final again = make();
       await again.load();
-      expect(again.settings.banDays, 30);
+      expect(again.settings.banDays, 7);
       await al.shutdownForExit();
     });
 

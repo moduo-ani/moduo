@@ -107,6 +107,7 @@ class _Subs extends MoSubscriptions {
     bool strictVersions = false,
     bool feedScoped = false,
     bool subjectScoped = false,
+    bool feedGroups = false,
   }) async {
     final now = DateTime(2026, 11, 15);
     final sub = MoSubscription(
@@ -125,6 +126,7 @@ class _Subs extends MoSubscriptions {
         mustContain: mustContain,
         mustNot: mustNot,
         feedScoped: feedScoped,
+        feedGroups: feedGroups,
         createdAt: now,
         updatedAt: now,
       ),

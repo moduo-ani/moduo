@@ -38,6 +38,8 @@ import 'package:nipaplay/utils/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'moduo_shot_dir.dart';
+
 /// 番剧详情和个人中心的离线截图（显示器休眠时 PrintWindow 截不到实机，用真字体在测试里画）。平时跳过：
 /// `MODUO_SHOTS_DIR=<目录>` 时把几种状态存成 png，用来检查界面。数据都是编的。
 const _fonts = <String, List<String>>{
@@ -146,7 +148,7 @@ MoSubjectFile _file(int ep) => MoSubjectFile(
 
 void main() {
   sqfliteFfiInit();
-  final out = Platform.environment['MODUO_SHOTS_DIR'];
+  final out = moShotDir('MODUO_SHOTS_DIR');
   final now = DateTime(2026, 11, 15, 20);
   late MoFeedStore store;
   late MoTracking tracking;

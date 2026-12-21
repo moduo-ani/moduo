@@ -68,6 +68,12 @@ enum MoEpLook {
 
   /// 待更新、没发：虚线。
   pending,
+
+  /// 番剧页「片源」：这一集别的版本有文件，这一条没有。淡绿底（`episode.have` 的 55%），没有边，灰字，不填看了多少。
+  otherHave,
+
+  /// 番剧页「片源」：这一集别的版本在下，这一条没有。淡青边（`accent.default` 的 45%），没有底，灰字，不填也不动。
+  otherLoading,
 }
 
 /// 一块单集方块（或者并起来的宽块）。只管画；点、悬停、键盘由外面包。
@@ -164,7 +170,7 @@ class MoEpTile extends StatelessWidget {
             style: textStyle(size, look).copyWith(
               color: switch (look) {
                 MoEpLook.error => c.statusDanger,
-                MoEpLook.gone => c.textSecondary,
+                MoEpLook.gone || MoEpLook.otherHave || MoEpLook.otherLoading => c.textSecondary,
                 MoEpLook.pending => c.textTertiary,
                 _ => c.textPrimary,
               },
@@ -179,6 +185,7 @@ class MoEpTile extends StatelessWidget {
       ringGap: size.ringGap,
       back: switch (look) {
         MoEpLook.have || MoEpLook.mixed => c.episodeHave,
+        MoEpLook.otherHave => c.episodeHave.withValues(alpha: c.episodeHave.a * 0.55),
         MoEpLook.error => c.statusDangerSubtle,
         _ => null,
       },
@@ -193,6 +200,8 @@ class MoEpTile extends StatelessWidget {
         MoEpLook.mixed => c.textPrimary.withValues(alpha: 0.55),
         MoEpLook.loading => c.accentDefault,
         MoEpLook.error => c.statusDanger,
+        MoEpLook.otherHave => null,
+        MoEpLook.otherLoading => c.accentDefault.withValues(alpha: c.accentDefault.a * 0.45),
         MoEpLook.gone || MoEpLook.pending => c.borderDefault,
         MoEpLook.empty => c.borderStrong,
       },

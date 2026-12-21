@@ -12,6 +12,8 @@ import 'package:nipaplay/moduo/theme/mo_theme.dart';
 import 'package:nipaplay/moduo/window/mo_window_cover.dart';
 import 'package:nipaplay/utils/app_theme.dart';
 
+import 'moduo_shot_dir.dart';
+
 /// 单集方块的尺寸、颜色和填充，微光的时钟什么时候走。设了 `MODUO_SHOTS_DIR` 时另存一张图。
 const _fonts = <String, List<String>>{
   'Segoe UI': [r'C:\Windows\Fonts\segoeui.ttf', r'C:\Windows\Fonts\segoeuib.ttf'],
@@ -255,7 +257,7 @@ void main() {
     handle.dispose();
   });
 
-  final shots = Platform.environment['MODUO_SHOTS_DIR'];
+  final shots = moShotDir('MODUO_SHOTS_DIR');
   testWidgets('存一张图', (t) async {
     await t.runAsync(() async {
       for (final e in _fonts.entries) {

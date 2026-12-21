@@ -40,10 +40,11 @@ import 'package:nipaplay/utils/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'moduo_dialog_fit.dart';
+import 'moduo_shot_dir.dart';
 
 /// 订阅框：字幕组一列、规格一份、已出几集、停了以后怎么接着下。片源和订阅都在内存里，不联网、不开数据库。
 /// 设 `MODUO_SHOTS_DIR` 时把几个状态存成图。
-final _shotsDir = Platform.environment['MODUO_SHOTS_DIR'];
+final _shotsDir = moShotDir('MODUO_SHOTS_DIR');
 
 Future<void> _loadFonts() async {
   for (final (name, files) in [
@@ -164,12 +165,14 @@ class _Subs extends MoSubscriptions {
     bool strictVersions = false,
     bool feedScoped = false,
     bool subjectScoped = false,
+    bool feedGroups = false,
   }) async {
     final s = put(
         (b) => MoRule(
               id: b.id, followId: b.followId, feedIds: feedIds, aliases: aliases, groups: groups, resolutions: resolutions,
               mustContain: mustContain, mustNot: mustNot, versionPrefs: versionPrefs, strictVersions: strictVersions,
-              savePath: savePath, totalCap: totalCap, feedScoped: feedScoped, subjectScoped: subjectScoped, createdAt: _now, updatedAt: _now),
+              savePath: savePath, totalCap: totalCap, feedScoped: feedScoped, subjectScoped: subjectScoped, feedGroups: feedGroups,
+              createdAt: _now, updatedAt: _now),
         subjectId: subjectId,
         title: title);
     notifyListeners();
@@ -469,6 +472,8 @@ void main() {
       expect(find.text('正在查字幕组…'), findsOneWidget);
       expect(save(t).onTap, isNull);
       expect(key('mo-sub-aired'), findsNothing);
+      await t.pump(const Duration(seconds: 11));
+      expect(find.text('蜜柑计划 响应较慢，仍在查找'), findsOneWidget);
       mikan.complete(const MoVersionsResult(MoVersionsState.unavailable));
       await t.pumpAndSettle();
       expect(find.text('没有找到字幕组版本'), findsOneWidget);

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_versions.dart';
 import 'package:nipaplay/moduo/discover/mo_source_board.dart';
+import 'package:nipaplay/moduo/discover/sites/mo_site_releases.dart' show moGroupParts;
 import 'package:nipaplay/moduo/media/mo_release_name.dart' show moFormatEpisodeNumber;
 import 'package:nipaplay/moduo/series/mo_episode_grid.dart';
 import 'package:nipaplay/moduo/series/mo_episode_tile.dart';
@@ -91,17 +92,23 @@ class MoSourceCard extends StatelessWidget {
   }
 }
 
-/// 组名。
+/// 组名。联名（「喵萌奶茶屋 & LoliHouse」）一个组一行，「&」跟在前一个组后面，一行放不下就省略；[oneLine] 时写成一行。
+/// 省略了的停上去写全名。
 class MoSourceGroupName extends StatelessWidget {
   const MoSourceGroupName(this.name, {super.key, this.oneLine = false});
   final String name;
   final bool oneLine;
 
   @override
-  Widget build(BuildContext context) => Text(name,
-      maxLines: oneLine ? 1 : null,
-      overflow: oneLine ? TextOverflow.ellipsis : null,
-      style: MoText.titleSm.copyWith(color: context.mo.textPrimary, fontWeight: MoFont.bold, height: 24 / 15));
+  Widget build(BuildContext context) {
+    final style = MoText.titleSm.copyWith(color: context.mo.textPrimary, fontWeight: MoFont.bold, height: 24 / 15);
+    if (oneLine) return MoOneLine(name, style: style);
+    final parts = moGroupParts(name);
+    if (parts.length < 2) return Text(name, style: style);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      for (final (i, p) in parts.indexed) MoOneLine(i < parts.length - 1 ? '$p &' : p, style: style, tip: name),
+    ]);
+  }
 }
 
 /// 组名下面一行灰字：这个组的发布来自哪几个站，站名之间空 8。
