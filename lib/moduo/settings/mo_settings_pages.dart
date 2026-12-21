@@ -78,6 +78,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:nipaplay/moduo/net/mo_net.dart';
+import 'package:nipaplay/moduo/danmaku/mo_online_danmaku_service.dart' show MoDandanSource;
 import 'package:nipaplay/moduo/settings/mo_settings_danmaku.dart';
 
 /// 设置页各分类的内容。
@@ -1824,6 +1825,8 @@ class _MoAboutPageState extends State<MoAboutPage> {
             // 动漫花园、ACG.RIP：和蜜柑一样写「字幕组发布」，打开默认地址。
             ('动漫花园', '字幕组发布', 'https://share.dmhy.org/'),
             ('ACG.RIP', '字幕组发布', 'https://acg.rip/'),
+            // 弹弹play 的条款要求写明接入了它的弹幕网络并注明网址；不管在线弹幕开没开都在。
+            (MoDandanSource.network, '在线弹幕 · 摩多接入了${MoDandanSource.network} · ${MoDandanSource.site}', 'https://www.dandanplay.com'),
             ('bangumi-data', '站点对照表（节选）· CC BY 4.0', 'https://github.com/bangumi-data/bangumi-data'),
           ])
             MoSetRow(

@@ -163,7 +163,9 @@ abstract class RustLibApi extends BaseApi {
       required double trackGapRatio,
       required double outlineWidth,
       Uint8List? customFontBytes,
-      required List<String> blockWords});
+      required List<String> blockWords,
+      required double staticDurationSeconds,
+      required double bottomReserve});
 
   Future<RustFileScanDiff> crateApiFileScanDiffVideoFiles(
       {required String folderPath,
@@ -715,7 +717,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       required double trackGapRatio,
       required double outlineWidth,
       Uint8List? customFontBytes,
-      required List<String> blockWords}) {
+      required List<String> blockWords,
+      required double staticDurationSeconds,
+      required double bottomReserve}) {
     return handler.executeNormal(NormalTask(
       callFfi: (port_) {
         final serializer = SseSerializer(generalizedFrbRustBinding);
@@ -733,6 +737,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_f_64(outlineWidth, serializer);
         sse_encode_opt_list_prim_u_8_strict(customFontBytes, serializer);
         sse_encode_list_String(blockWords, serializer);
+        sse_encode_f_64(staticDurationSeconds, serializer);
+        sse_encode_f_64(bottomReserve, serializer);
         pdeCallFfi(generalizedFrbRustBinding, serializer,
             funcId: 13, port: port_);
       },
@@ -755,7 +761,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         trackGapRatio,
         outlineWidth,
         customFontBytes,
-        blockWords
+        blockWords,
+        staticDurationSeconds,
+        bottomReserve
       ],
       apiImpl: this,
     ));
@@ -778,7 +786,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           "trackGapRatio",
           "outlineWidth",
           "customFontBytes",
-          "blockWords"
+          "blockWords",
+          "staticDurationSeconds",
+          "bottomReserve"
         ],
       );
 
@@ -2623,8 +2633,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   RustAssExportSettings dco_decode_rust_ass_export_settings(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 10)
-      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return RustAssExportSettings(
       fontSize: dco_decode_f_64(arr[0]),
       opacity: dco_decode_f_64(arr[1]),
@@ -2636,6 +2646,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       outlineStyle: dco_decode_i_32(arr[7]),
       outlineWidth: dco_decode_f_64(arr[8]),
       shadowStyle: dco_decode_i_32(arr[9]),
+      bold: dco_decode_bool(arr[10]),
     );
   }
 
@@ -3752,6 +3763,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_outlineStyle = sse_decode_i_32(deserializer);
     var var_outlineWidth = sse_decode_f_64(deserializer);
     var var_shadowStyle = sse_decode_i_32(deserializer);
+    var var_bold = sse_decode_bool(deserializer);
     return RustAssExportSettings(
         fontSize: var_fontSize,
         opacity: var_opacity,
@@ -3762,7 +3774,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         fontFamily: var_fontFamily,
         outlineStyle: var_outlineStyle,
         outlineWidth: var_outlineWidth,
-        shadowStyle: var_shadowStyle);
+        shadowStyle: var_shadowStyle,
+        bold: var_bold);
   }
 
   @protected
@@ -4776,6 +4789,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.outlineStyle, serializer);
     sse_encode_f_64(self.outlineWidth, serializer);
     sse_encode_i_32(self.shadowStyle, serializer);
+    sse_encode_bool(self.bold, serializer);
   }
 
   @protected

@@ -1,4 +1,5 @@
 import 'package:flutter/widgets.dart';
+import 'package:nipaplay/moduo/danmaku/mo_danmaku_style.dart';
 import 'package:nipaplay/moduo/player/mo_player_actions.dart';
 import 'package:nipaplay/player_abstraction/player_data_models.dart';
 import 'package:nipaplay/utils/anime4k_shader_manager.dart';
@@ -94,6 +95,16 @@ abstract class MoPlayerSettings implements Listenable {
   Future<void> setBlockScrollDanmaku(bool value);
   bool get mergeDanmaku;
   Future<void> setMergeDanmaku(bool value);
+  bool get danmakuStacking;
+  Future<void> setDanmakuStacking(bool value);
+  double get danmakuRowGap;
+  Future<void> setDanmakuRowGap(double value);
+
+  /// 空的是默认字体。
+  String get danmakuFontFamily;
+  Future<void> setDanmakuFontFamily(String value);
+  MoDanmakuOutline get danmakuOutline;
+  Future<void> setDanmakuOutline(MoDanmakuOutline value);
   List<String> get danmakuBlockWords;
 
   /// 换成这一组屏蔽词（加的加、删的删）。
@@ -330,6 +341,24 @@ class _MoVideoPlayerSettings implements MoPlayerSettings {
   bool get mergeDanmaku => s.mergeDanmaku;
   @override
   Future<void> setMergeDanmaku(bool value) => s.setMergeDanmaku(value);
+  @override
+  bool get danmakuStacking => s.danmakuStacking;
+  @override
+  Future<void> setDanmakuStacking(bool value) => s.setDanmakuStacking(value);
+  @override
+  double get danmakuRowGap => s.danmakuDfmPlusTrackGap;
+  @override
+  Future<void> setDanmakuRowGap(double value) => s.setDanmakuDfmPlusTrackGap(value);
+  @override
+  String get danmakuFontFamily => s.danmakuFontFamily;
+  @override
+  Future<void> setDanmakuFontFamily(String value) => s.setDanmakuFontFamily(value);
+  @override
+  MoDanmakuOutline get danmakuOutline =>
+      MoDanmakuOutline.of(s.danmakuOutlineStyle, s.next2DanmakuOutlineWidth, s.danmakuShadowStyle);
+  @override
+  Future<void> setDanmakuOutline(MoDanmakuOutline value) =>
+      s.moSetDanmakuOutline(value.style, value.width, value.shadowStyle);
   @override
   List<String> get danmakuBlockWords => List<String>.of(s.danmakuBlockWords);
   @override

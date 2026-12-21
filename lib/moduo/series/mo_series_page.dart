@@ -59,6 +59,7 @@ import 'package:nipaplay/moduo/theme/mo_theme.dart';
 import 'package:nipaplay/moduo/tracking/mo_bangumi_sync.dart';
 import 'package:nipaplay/moduo/tracking/mo_tracking.dart';
 import 'package:nipaplay/moduo/widgets/mo_controls.dart';
+import 'package:nipaplay/moduo/widgets/mo_page_tabs.dart';
 import 'package:nipaplay/themes/nipaplay/widgets/blur_snackbar.dart';
 import 'package:nipaplay/moduo/remote/mo_peer_sync.dart';
 import 'package:nipaplay/moduo/library/mo_source_name.dart';
@@ -1096,67 +1097,20 @@ class _MoSeriesPageState extends State<MoSeriesPage> {
     return MoRelatedCard(items: g, posters: widget.posters, entryOf: _index.entryOf, onOpen: _openRelated, compact: compact);
   }
 
-  /// 页签栏：高 40、字 14、两个之间空 24。Tab 只在当前页签停一次，左右方向键换页签。页签栏不吸顶。
-  Widget _tabBar(BuildContext context, MoSeriesTab current, {required bool withRelated, bool withCharacters = false}) {
-    final c = context.mo;
-    final tabs = [
-      (MoSeriesTab.episodes, MoSeriesText.tabEpisodes),
-      (MoSeriesTab.sources, MoSeriesText.tabSources),
-      if (withCharacters) (MoSeriesTab.characters, MoPeopleText.tabCharacters),
-      if (withRelated) (MoSeriesTab.related, MoSeriesText.tabRelated),
-    ];
-    void step(int d) {
-      final i = tabs.indexWhere((t) => t.$1 == current);
-      final n = (i + d).clamp(0, tabs.length - 1);
-      if (n != i) _setTab(tabs[n].$1);
-    }
-
-    return CallbackShortcuts(
-      key: _tabsKey,
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.arrowLeft): () => step(-1),
-        const SingleActivator(LogicalKeyboardKey.arrowRight): () => step(1),
-      },
-      child: Container(
-        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.borderSubtle))),
-        child: Row(children: [
-          for (final (i, (t, label)) in tabs.indexed) ...[
-            if (i > 0) const SizedBox(width: MoSpace.s8),
-            MoPressable(
-              key: ValueKey('mo-series-tab-${t.name}'),
-              onTap: () => _setTab(t),
-              selected: t == current,
-              focusable: t == current,
-              semanticLabel: label,
-              focusRadius: MoRadius.sm,
-              builder: (context, state) => SizedBox(
-                height: 40,
-                child: Stack(clipBehavior: Clip.none, children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(label, style: MoText.body.copyWith(color: t == current || state.hovered ? c.textPrimary : c.textSecondary)),
-                  ),
-                  if (t == current)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: -1,
-                      height: 2,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: c.accentDefault,
-                          borderRadius: const BorderRadius.vertical(top: Radius.circular(MoRadius.xs)),
-                        ),
-                      ),
-                    ),
-                ]),
-              ),
-            ),
-          ],
-        ]),
-      ),
-    );
-  }
+  /// 页签栏（[MoPageTabs]）。
+  Widget _tabBar(BuildContext context, MoSeriesTab current, {required bool withRelated, bool withCharacters = false}) =>
+      MoPageTabs<MoSeriesTab>(
+        key: _tabsKey,
+        tabs: [
+          (MoSeriesTab.episodes, MoSeriesText.tabEpisodes),
+          (MoSeriesTab.sources, MoSeriesText.tabSources),
+          if (withCharacters) (MoSeriesTab.characters, MoPeopleText.tabCharacters),
+          if (withRelated) (MoSeriesTab.related, MoSeriesText.tabRelated),
+        ],
+        current: current,
+        onChanged: _setTab,
+        keyOf: (t) => 'mo-series-tab-${t.name}',
+      );
 
   Widget _header(BuildContext context, bool narrow, bool hasFiles, List<MoSubscription> subs, MoEpisodeBoard board) {
     final c = context.mo;

@@ -8,12 +8,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nipaplay/app/app_page_ids.dart';
 import 'package:nipaplay/app/unified_app_pages.dart';
 import 'package:nipaplay/l10n/app_localizations.dart';
+import 'package:nipaplay/moduo/danmaku/mo_danmaku_source.dart';
+import 'package:nipaplay/moduo/danmaku/mo_online_danmaku.dart';
+import 'package:nipaplay/moduo/danmaku/mo_online_danmaku_service.dart';
 import 'package:nipaplay/moduo/player/mo_hotkeys.dart';
 import 'package:nipaplay/moduo/player/mo_player_ui_bridge.dart';
 import 'package:nipaplay/moduo/player/ui/mo_player_controller.dart';
 import 'package:nipaplay/moduo/player/ui/mo_player_overlay.dart';
 import 'package:nipaplay/moduo/player/ui/mo_player_primitives.dart';
 import 'package:nipaplay/moduo/player/ui/mo_player_text.dart';
+import 'package:nipaplay/moduo/settings/mo_settings_page.dart' show MoSettingsPageIds;
+import 'package:nipaplay/moduo/settings/mo_settings_router.dart';
 import 'package:nipaplay/moduo/shell/mo_player_layer_scope.dart';
 import 'package:nipaplay/moduo/player/mo_player_actions.dart';
 import 'package:nipaplay/moduo/shell/mo_shell.dart';
@@ -21,6 +26,8 @@ import 'package:nipaplay/moduo/theme/mo_theme.dart';
 import 'package:nipaplay/moduo/player/mo_media_title.dart';
 import 'package:nipaplay/moduo/player/mo_video_prefs.dart';
 import 'package:nipaplay/moduo/player/mo_next_episode_prompt.dart';
+import 'package:nipaplay/moduo/danmaku/mo_danmaku_style.dart';
+import 'package:nipaplay/moduo/settings/mo_danmaku_settings_tab.dart';
 import 'package:nipaplay/moduo/player/ui/mo_player_danmaku_page.dart';
 import 'package:nipaplay/moduo/player/mo_track_memory.dart';
 import 'package:nipaplay/moduo/player/ui/mo_player_model.dart';
@@ -382,6 +389,30 @@ class _FakeModel extends ChangeNotifier implements MoPlayerModel {
   }
 
   @override
+  bool blockScrollDanmaku = false;
+  @override
+  Future<void> setBlockScrollDanmaku(bool value) async {
+    blockScrollDanmaku = value;
+    notifyListeners();
+  }
+
+  @override
+  bool blockTopDanmaku = false;
+  @override
+  Future<void> setBlockTopDanmaku(bool value) async {
+    blockTopDanmaku = value;
+    notifyListeners();
+  }
+
+  @override
+  bool blockBottomDanmaku = true;
+  @override
+  Future<void> setBlockBottomDanmaku(bool value) async {
+    blockBottomDanmaku = value;
+    notifyListeners();
+  }
+
+  @override
   List<MoDanmakuTrack> get moDanmakuTracks => danmakuTracks;
   @override
   void toggleDanmakuTrack(String trackId, bool enabled) {
@@ -402,6 +433,9 @@ class _FakeModel extends ChangeNotifier implements MoPlayerModel {
     notifyListeners();
   }
 
+  @override
+  void moRefreshOnlineDanmaku() => onlineRetries++;
+  int onlineRetries = 0;
   @override
   Future<int> moLoadDanmakuFile(String path) async {
     loadedDanmakuFiles.add(path);
@@ -1103,7 +1137,100 @@ void main() {
       expect(tester.widget<MoPButton>(toggle).onTap, isNotNull);
     });
 
-    testWidgets('弹幕：页签从上到下是显示弹幕、轨道（最后一行载入）、弹幕延迟、显示四项；没有在线入口', (tester) async {
+    group('弹幕：轨道第一行是在线弹幕', () {
+      const row = ValueKey('mo-danmaku-online');
+      Finder inRow(Finder f) => find.descendant(of: find.byKey(row), matching: f);
+
+      Future<(_FakeModel, MoOnlineDanmaku)> pump(WidgetTester tester) async {
+        SharedPreferences.setMockInitialValues(<String, Object>{});
+        final model = _FakeModel();
+        final online = MoOnlineDanmaku(credentials: () async => null);
+        await tester.pumpWidget(MaterialApp(home: Scaffold(body: MoDanmakuPage(videoState: model, online: online))));
+        return (model, online);
+      }
+
+      testWidgets('没有状态、不是这个视频的状态：不出这一行', (tester) async {
+        final (_, online) = await pump(tester);
+        expect(find.byKey(row), findsNothing);
+        expect(find.text(MoPlayerText.noDanmaku), findsOneWidget);
+        online.status.value = const MoOnlineDanmakuStatus(MoOnlineDanmakuState.loading, videoPath: 'D:/other.mkv');
+        await tester.pump();
+        expect(find.byKey(row), findsNothing);
+      });
+
+      testWidgets('各种状态各写一句；能做什么行尾放什么键', (tester) async {
+        final (model, online) = await pump(tester);
+        for (final (state, failure, text, button) in <(MoOnlineDanmakuState, MoDanmakuFailure?, String, String?)>[
+          (MoOnlineDanmakuState.loading, null, '正在取弹幕', null),
+          (MoOnlineDanmakuState.notMatched, null, '弹弹play 上没有找到这一集', null),
+          (MoOnlineDanmakuState.notRecognized, null, '这一集没认出来，取不到', null),
+          (MoOnlineDanmakuState.recognitionOff, null, '联网识别关着，认不出这一集', '去设置'),
+          (MoOnlineDanmakuState.notConfigured, null, '没有配置，取不到', '去设置'),
+          (MoOnlineDanmakuState.failed, MoDanmakuFailure.unreachable, '连不上 api.dandanplay.net', '重试'),
+          (MoOnlineDanmakuState.failed, MoDanmakuFailure.denied, '弹弹play 拒绝了请求，密钥或电脑时间可能不对', null),
+          (MoOnlineDanmakuState.failed, MoDanmakuFailure.quota, '今天的在线弹幕次数用完了', null),
+          (MoOnlineDanmakuState.failed, MoDanmakuFailure.server, '弹弹play 那边出错了，稍后再试', '重试'),
+          (MoOnlineDanmakuState.failed, MoDanmakuFailure.busy, '请求太频繁，稍后再试', '重试'),
+          (MoOnlineDanmakuState.failed, MoDanmakuFailure.internal, '没有取到弹幕', '重试'),
+          (MoOnlineDanmakuState.hidden, null, '弹幕没有显示，打开后再取', null),
+          (MoOnlineDanmakuState.off, null, '在线弹幕关着', '打开'),
+        ]) {
+          online.status.value = MoOnlineDanmakuStatus(state, videoPath: model.currentVideoPath, failure: failure);
+          await tester.pump();
+          expect(inRow(find.text('弹弹play开放弹幕网络')), findsOneWidget);
+          expect(inRow(find.text(text)), findsOneWidget, reason: text);
+          for (final b in ['去设置', '重试', '打开']) {
+            expect(inRow(find.text(b)), b == button ? findsOneWidget : findsNothing, reason: '$text $b');
+          }
+          expect(find.text(MoPlayerText.noDanmaku), findsNothing, reason: '有这一行就不再写「没有弹幕」');
+          expect(tester.getSize(find.byKey(row)).height, greaterThanOrEqualTo(52));
+        }
+        await online.setEnabled(false);
+        await tester.tap(inRow(find.text('打开')));
+        await tester.pump();
+        expect(online.enabled, isTrue);
+        online.status.value = MoOnlineDanmakuStatus(MoOnlineDanmakuState.failed,
+            videoPath: model.currentVideoPath, failure: MoDanmakuFailure.unreachable);
+        await tester.pump();
+        await tester.tap(inRow(find.text('重试')));
+        expect(model.onlineRetries, 1);
+      });
+
+      testWidgets('「去设置」：联网识别去网络页，没有配置去弹幕页', (tester) async {
+        final (model, online) = await pump(tester);
+        final opened = <String?>[];
+        void open(String? id) => opened.add(id);
+        MoSettingsRouter.register(open);
+        addTearDown(() => MoSettingsRouter.unregister(open));
+        for (final state in [MoOnlineDanmakuState.recognitionOff, MoOnlineDanmakuState.notConfigured]) {
+          online.status.value = MoOnlineDanmakuStatus(state, videoPath: model.currentVideoPath);
+          await tester.pump();
+          await tester.tap(inRow(find.text('去设置')));
+        }
+        expect(opened, [MoSettingsPageIds.network, MoSettingsPageIds.danmaku]);
+      });
+
+      testWidgets('取到了：条数和对上的那一集，行尾的开关管这条轨道，排在本机文件上面', (tester) async {
+        final (model, online) = await pump(tester);
+        model.danmakuTracks = const [
+          MoDanmakuTrack(id: 'ep08', name: '星屑邮局 08.xml', count: 312, enabled: true, auto: true),
+          MoDanmakuTrack(id: 'dandanplay', name: '弹弹play开放弹幕网络', count: 1284, enabled: true),
+        ];
+        online.status.value = MoOnlineDanmakuStatus(MoOnlineDanmakuState.loaded,
+            videoPath: model.currentVideoPath,
+            count: 1284,
+            episode: const MoDandanEpisode(episodeId: 1, number: '8', title: '没有地址的明信片'));
+        await tester.pump();
+        expect(find.text('弹弹play开放弹幕网络'), findsOneWidget, reason: '不重复列一遍');
+        expect(inRow(find.text('1,284 条 · 第 8 集 没有地址的明信片')), findsOneWidget);
+        expect(tester.getTopLeft(find.byKey(row)).dy, lessThan(tester.getTopLeft(find.text('星屑邮局 08.xml')).dy));
+        await tester.tap(inRow(find.byType(MoPSwitch)));
+        await tester.pump();
+        expect(model.danmakuTracks.last.enabled, isFalse);
+      });
+    });
+
+    testWidgets('弹幕：页签从上到下是显示弹幕、轨道（最后一行载入）、弹幕延迟、显示四项', (tester) async {
       final (ui, model) = await _pumpOverlay(tester, size: const Size(1440, 1200));
       ui.openSettings(MoSettingsTab.danmaku);
       await tester.pump();
@@ -1131,6 +1258,8 @@ void main() {
         find.byKey(const ValueKey('mo-danmaku-font')),
         find.byKey(const ValueKey('mo-danmaku-speed')),
         find.byKey(const ValueKey('mo-danmaku-area')),
+        find.byKey(const ValueKey('mo-danmaku-types')),
+        find.byKey(const ValueKey('mo-danmaku-more')),
       ];
       final ys = order.map(y).toList();
       expect(ys, orderedEquals(List<double>.of(ys)..sort()));
@@ -1163,12 +1292,40 @@ void main() {
       expect(find.text(MoPlayerText.displayAreaLabel(1.0)), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('mo-danmaku-area')));
       await tester.pump();
-      for (final a in MoDanmakuRanges.areas) {
+      for (final a in MoDanmakuAreas.all) {
         expect(find.byKey(ValueKey('mo-danmaku-area-$a')), findsOneWidget);
       }
       await tester.tap(find.byKey(const ValueKey('mo-danmaku-area-0.25')));
       await tester.pump();
       expect(model.danmakuAreaValue, 0.25);
+      await tester.tap(find.byKey(const ValueKey('mo-danmaku-area')));   // 收起
+      await tester.pump();
+
+      // 类型：值写开着的；点开三行，能多选，点了不收起；都关着写「都不显示」。
+      final typeRow = find.byKey(const ValueKey('mo-danmaku-types'));
+      Finder type(String id) => find.byKey(ValueKey('mo-danmaku-type-$id'));
+      String shown() => tester.widget<MoPItem>(typeRow).value!;
+      expect(shown(), '滚动、顶部');
+      await tester.tap(typeRow);
+      await tester.pump();
+      for (final id in ['bottom', 'scroll', 'top', 'bottom']) {
+        await tester.ensureVisible(type(id));
+        await tester.tap(type(id));
+        await tester.pump();
+      }
+      expect((model.blockScrollDanmaku, model.blockTopDanmaku, model.blockBottomDanmaku), (true, true, true));
+      expect(shown(), '都不显示');
+
+      // 更多弹幕设置：打开设置 › 弹幕的「样式」。
+      String? opened;
+      void handler(String? id) => opened = id;
+      MoSettingsRouter.register(handler);
+      addTearDown(() => MoSettingsRouter.unregister(handler));
+      final more = find.byKey(const ValueKey('mo-danmaku-more'));
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      expect((opened, MoDanmakuSettingsTab.wanted.value), ('danmaku', MoDanmakuSettingsTab.style));
+      MoDanmakuSettingsTab.wanted.value = null;
 
       // 只有本地弹幕：没有在线、匹配、发送这类入口；面板里没有屏蔽词。
       for (final text in <String>['在线弹幕', '匹配弹幕', '发送弹幕', '弹弹play', '屏蔽词']) {
@@ -1177,12 +1334,13 @@ void main() {
     });
 
     test('弹幕：显示区域的叫法（满屏不叫全屏）、不透明度不低于 10%', () {
-      expect(MoDanmakuRanges.areas.map(MoPlayerText.displayAreaLabel).toList(),
-          ['单行', '1/8 屏', '1/4 屏', '1/3 屏', '2/3 屏', '满屏']);
+      expect(MoDanmakuAreas.all.map(MoPlayerText.displayAreaLabel).toList(),
+          ['单行', '1/8 屏', '1/4 屏', '半屏', '3/4 屏', '满屏']);
       expect(MoDanmakuRanges.snapOpacity(0.02), 0.1);
       expect(MoDanmakuRanges.snapOpacity(0.83), closeTo(0.85, 1e-9));
-      expect(MoDanmakuRanges.snapArea(0.3), 0.33);
-      expect(MoDanmakuRanges.snapArea(0.6), 0.67);
+      // 以前的 1/3、2/3 对到最近的一档
+      expect(MoDanmakuAreas.snap(0.33), 0.25);
+      expect(MoDanmakuAreas.snap(0.67), 0.75);
       expect(moFormatCount(1284), '1,284');
       expect(moFormatCount(1234567), '1,234,567');
       expect(moFormatCount(7), '7');

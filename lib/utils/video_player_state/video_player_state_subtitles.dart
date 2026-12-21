@@ -462,7 +462,7 @@ extension VideoPlayerStateSubtitles on VideoPlayerState {
   // 加载底部弹幕屏蔽设置
   Future<void> _loadBlockBottomDanmaku() async {
     final prefs = await SharedPreferences.getInstance();
-    _blockBottomDanmaku = prefs.getBool(SettingsKeys.blockBottomDanmaku) ?? false;
+    _blockBottomDanmaku = prefs.getBool(SettingsKeys.blockBottomDanmaku) ?? MoDanmakuDefaults.blockBottom;
     _notifyListeners();
   }
 

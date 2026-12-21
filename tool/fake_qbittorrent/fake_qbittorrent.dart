@@ -581,6 +581,33 @@ class FakeQbittorrent {
     return out;
   }
 
+  /// 磁链的名字和 infohash，和真的一样：btih 是 32 位 base32 的也转成 40 位十六进制；`dn=` 没有或者是空的
+  /// （动漫花园的就是空的），拿到元数据以前任务名就是 infohash。
+  static ({String name, String? hash}) _magnetName(String u) {
+    final hex = RegExp(r'btih:([0-9a-fA-F]{40})').firstMatch(u)?[1];
+    final b32 = hex != null ? null : RegExp(r'btih:([a-zA-Z2-7]{32})(?![0-9a-zA-Z])').firstMatch(u)?[1];
+    final hash = hex?.toLowerCase() ?? (b32 == null ? null : _base32Hex(b32));
+    final dn = Uri.splitQueryString(u.substring(u.indexOf('?') + 1))['dn'] ?? '';
+    return (name: dn.isNotEmpty ? dn : (hash ?? 'magnet'), hash: hash);
+  }
+
+  static String? _base32Hex(String s) {
+    const abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+    var bits = 0, value = 0;
+    final out = StringBuffer();
+    for (final ch in s.toUpperCase().split('')) {
+      final v = abc.indexOf(ch);
+      if (v < 0) return null;
+      value = (value << 5) | v;
+      bits += 5;
+      while (bits >= 8) {
+        bits -= 8;
+        out.write(((value >> bits) & 0xff).toRadixString(16).padLeft(2, '0'));
+      }
+    }
+    return out.length == 40 ? out.toString() : null;
+  }
+
   Future<void> _add(HttpResponse res, _Body body, Map<String, String> fields) {
     final urls = (fields['urls'] ?? '').split('\n').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
     final stoppedKey = _v5 ? 'stopped' : 'paused';
@@ -589,10 +616,7 @@ class FakeQbittorrent {
     final names = <({String name, String? hash})>[
       for (final u in urls)
         if (u.startsWith('magnet:'))
-          (
-            name: Uri.splitQueryString(u.substring(u.indexOf('?') + 1))['dn'] ?? 'magnet',
-            hash: RegExp(r'btih:([0-9a-fA-F]{40})').firstMatch(u)?[1]?.toLowerCase(),
-          )
+          _magnetName(u)
         else
           (name: u.split('/').last, hash: null),
       for (final f in body.files)

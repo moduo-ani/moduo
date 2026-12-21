@@ -645,6 +645,7 @@ class MoSetSlider extends StatefulWidget {
     required this.max,
     required this.format,
     required this.onChangeEnd,
+    this.onChanging,
     this.divisions,
     this.semanticLabel,
   });
@@ -655,6 +656,9 @@ class MoSetSlider extends StatefulWidget {
   final int? divisions;
   final String Function(double value) format;
   final ValueChanged<double>? onChangeEnd;
+
+  /// 拖着时每动一下（预览跟着动）；松手给空。
+  final ValueChanged<double?>? onChanging;
   final String? semanticLabel;
 
   @override
@@ -695,12 +699,16 @@ class _MoSetSliderState extends State<MoSetSlider> {
               label: widget.semanticLabel,
               onChanged: widget.onChangeEnd == null
                   ? null
-                  : (v) => setState(() => _dragging = v),
+                  : (v) {
+                      setState(() => _dragging = v);
+                      widget.onChanging?.call(v);
+                    },
               onChangeEnd: widget.onChangeEnd == null
                   ? null
                   : (v) {
                       setState(() => _dragging = null);
                       widget.onChangeEnd!(v);
+                      widget.onChanging?.call(null);
                     },
             ),
           ),

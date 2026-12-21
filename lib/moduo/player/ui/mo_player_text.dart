@@ -1,4 +1,6 @@
 import 'package:nipaplay/l10n/app_localizations.dart';
+import 'package:nipaplay/moduo/danmaku/mo_danmaku_source.dart';
+import 'package:nipaplay/moduo/danmaku/mo_online_danmaku.dart';
 import 'package:nipaplay/moduo/platform/mo_l10n.dart';
 import 'package:nipaplay/moduo/media/mo_episode_order.dart';
 import 'package:nipaplay/moduo/media/mo_media_display_name.dart';
@@ -83,19 +85,61 @@ abstract final class MoPlayerText {
   static String danmakuLoaded(int count) => _l.moPDanmakuLoaded(moFormatCount(count));
   static String get danmakuFileUnreadable => _l.moPDanmakuFileUnreadable;
   static String get danmakuFileEmpty => _l.moPDanmakuFileEmpty;
+
+  // 在线弹幕：面板里的那一行、取到以后的屏幕提示、第一次的询问。
+  static String onlineLoadedOsd(int count) => _l.moPOnlineLoadedOsd(moFormatCount(count));
+
+  /// 「1,284 条 · 第 8 集 没有地址的明信片」。带字母的集号（S1）照原样写。
+  static String onlineTrack(int count, MoDandanEpisode? episode) {
+    if (episode == null) return danmakuCount(count);
+    final n = episode.numeric;
+    final number = n == null ? episode.number : _l.moPOnlineEpisode('$n');
+    // 弹弹play 的集名多半自带「第1话 」，集号已经写了，去掉。
+    final title = (episode.title ?? '').trim().replaceFirst(RegExp(r'^第\s*\d+\s*[话話集回]\s*'), '');
+    return '${danmakuCount(count)} · $number${title.isEmpty ? '' : ' $title'}';
+  }
+
+  static String get onlineLoading => _l.moPOnlineLoading;
+  static String get onlineNotMatched => _l.moPOnlineNotMatched;
+  static String get onlineNotRecognized => _l.moPOnlineNotRecognized;
+  static String get onlineRecognitionOff => _l.moPOnlineRecognitionOff;
+  static String get onlineNotConfigured => _l.moPOnlineNotConfigured;
+  /// [builtInKey]：用的是随摩多带的密钥，用户改不了，不提密钥。
+  static String onlineFailed(MoDanmakuFailure failure, String host, {bool builtInKey = false}) => switch (failure) {
+        MoDanmakuFailure.unreachable => _l.moPOnlineUnreachable(host),
+        MoDanmakuFailure.denied => builtInKey ? _l.moPOnlineDeniedClock : _l.moPOnlineDenied,
+        MoDanmakuFailure.quota => _l.moPOnlineQuota,
+        MoDanmakuFailure.busy => _l.moPOnlineBusy,
+        MoDanmakuFailure.server => _l.moPOnlineServer,
+        MoDanmakuFailure.internal => _l.moPOnlineInternal,
+      };
+  static String get onlineHidden => _l.moPOnlineHidden;
+  static String get onlineOff => _l.moPOnlineOff;
+  static String get onlineOpen => _l.moPOnlineOpen;
+  static String get onlineOpenTip => _l.moPOnlineOpenTip;
+  static String get goSettings => _l.moPGoSettings;
   static String get danmakuDisplayGroup => _l.moPDanmakuDisplayGroup;
   static String get opacity => _l.moPOpacity;
   static String get danmakuSpeed => _l.moPDanmakuSpeed;
   static String get displayArea => _l.moPDisplayArea;
   static String get resetDefaults => _l.moPResetDefaults;
+  static String get danmakuTypes => _l.moPDanmakuTypes;
+  static String get danmakuScroll => _l.moPDanmakuScroll;
+  static String get danmakuTop => _l.moPDanmakuTop;
+  static String get danmakuBottom => _l.moPDanmakuBottom;
+  static String get moreDanmakuSettings => _l.moPMoreDanmakuSettings;
+
+  /// 「类型」那一行的值：开着的几种，都关着写「都不显示」。
+  static String danmakuTypesShown(List<String> shown) =>
+      shown.isEmpty ? _l.moPDanmakuNoTypes : shown.join(_l.moPListSeparator);
 
   /// 显示区域六档的叫法：单行、1/8 屏……满屏。
   static String displayAreaLabel(double area) => switch (area) {
         0.0 => _l.moPAreaOneLine,
         0.125 => _l.moPAreaFraction('1/8'),
         0.25 => _l.moPAreaFraction('1/4'),
-        0.33 => _l.moPAreaFraction('1/3'),
-        0.67 => _l.moPAreaFraction('2/3'),
+        0.5 => _l.moPAreaHalf,
+        0.75 => _l.moPAreaFraction('3/4'),
         _ => _l.moPAreaFull,
       };
   static String get tabInfo => _l.moPTabInfo;

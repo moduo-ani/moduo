@@ -58,7 +58,12 @@ void main() {
     expect(await DanmakuCacheManager.getDanmakuFromCache('fresh'), isNull);
     expect(
         (await DanmakuCacheManager.getDanmakuFromCache('new'))!.length, 2000);
+    final online = Directory('${root.path}/moduo_danmaku_cache')..createSync();
+    for (final name in ['bgmtv_1.json', 'comment_1_1r.json', 'stopped.json']) {
+      File('${online.path}/$name').writeAsStringSync('{}');
+    }
     await DanmakuCacheManager.clearAllCache();
     expect(await dir.list().length, 0);
+    expect(online.listSync().map((e) => e.uri.pathSegments.last), ['stopped.json'], reason: '在线弹幕的缓存一起清，停到什么时候留着');
   });
 }

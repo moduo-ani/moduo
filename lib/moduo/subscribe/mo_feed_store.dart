@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:nipaplay/models/watch_history_database.dart';
 import 'package:nipaplay/utils/storage_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:nipaplay/moduo/platform/mo_sqlite.dart';
+import 'package:nipaplay/moduo/platform/mo_sqlite_backup.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// 一个订阅源（`feeds` 表的一行）。**不含地址**：地址整串在凭据存储里，键是 [secretKey]。
@@ -189,18 +189,11 @@ class MoFeedStore {
     }
   }
 
-  /// 打开。这个库不能丢：要升级表结构时先在旁边留一份备份（`subscriptions.db.v<旧版本>.bak`，
-  /// 已经有就不覆盖，留最早的那份）；升级失败时把备份拷回去再把错误抛出去，原来的数据不受影响。
+  /// 打开。这个库不能丢：每次要升级表结构都先留一份当下的（[moBackupBeforeUpgrade]）。升级在一个事务里做，没成就整个回滚，
+  /// 库还是升级前的样子，把错误抛出去；不拿备份盖回去。
   static Future<MoFeedStore> openAt(String path, {DatabaseFactory? factory}) async {
     final f = factory ?? moDatabaseFactory;
-    File? backup;
-    if (path != inMemoryDatabasePath && File(path).existsSync()) {
-      final old = await _versionOf(f, path);
-      if (old > 0 && old < version) {
-        backup = File('$path.v$old.bak');
-        if (!backup.existsSync()) File(path).copySync(backup.path);
-      }
-    }
+    final old = await moBackupBeforeUpgrade(f, path, version);
     try {
       final db = await f.openDatabase(
         path,
@@ -212,26 +205,8 @@ class MoFeedStore {
       );
       return MoFeedStore._(db);
     } catch (e) {
-      if (backup != null && backup.existsSync()) {
-        try {
-          backup.copySync(path);
-          debugPrint('[MoFeedStore] 升级失败，已退回升级前的订阅数据：${e.runtimeType}');
-        } catch (_) {}
-      }
+      if (old > 0) debugPrint('[MoFeedStore] 从 v$old 升级没成，库还是升级前的：${e.runtimeType}');
       rethrow;
-    }
-  }
-
-  static Future<int> _versionOf(DatabaseFactory f, String path) async {
-    try {
-      final probe = await f.openDatabase(path, options: OpenDatabaseOptions(readOnly: true));
-      try {
-        return await probe.getVersion();
-      } finally {
-        await probe.close();
-      }
-    } catch (_) {
-      return 0;
     }
   }
 

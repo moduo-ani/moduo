@@ -4,9 +4,8 @@ import 'dart:io';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:nipaplay/models/danmaku/danmaku_item.dart';
-import 'package:nipaplay/utils/danmaku/style.dart';
-import 'package:nipaplay/utils/danmaku_ass_converter.dart';
 import 'package:nipaplay/utils/external_player_danmaku_ass.dart';
+import 'package:nipaplay/moduo/danmaku/mo_danmaku_style.dart';
 import 'package:nipaplay/moduo/player/mo_native_video.dart';
 import 'package:nipaplay/utils/video_player_state.dart';
 
@@ -63,6 +62,9 @@ class MoMpvDanmaku {
     _vs?.removeListener(_changed);
     _vs = vs;
     vs.addListener(_changed);
+    MoDanmakuStyle.instance
+      ..removeListener(_changed)
+      ..addListener(_changed);
     _changed();
   }
 
@@ -70,17 +72,7 @@ class MoMpvDanmaku {
         vs.currentVideoPath,
         vs.hasVideo,
         vs.danmakuListVersion,
-        vs.danmakuOpacity,
-        vs.actualDanmakuFontSize,
-        vs.danmakuDisplayArea,
-        vs.danmakuScrollDurationSeconds,
-        vs.mergeDanmaku,
-        vs.danmakuStacking,
-        vs.manualDanmakuOffset + vs.autoDanmakuOffset,
-        vs.danmakuFontFamily,
-        vs.danmakuOutlineStyle,
-        vs.next2DanmakuOutlineWidth,
-        vs.danmakuShadowStyle,
+        MoDanmakuStyle.instance.signatureOf(vs),   // 样子的全部设置
         // 屏蔽（按类型、屏蔽词、防剧透）：改了也要重新生成
         vs.blockTopDanmaku,
         vs.blockBottomDanmaku,
@@ -109,29 +101,6 @@ class MoMpvDanmaku {
     // 打开时（还没露出 mpv 的窗口）不去抖，马上挂：露出窗口要等它（MoNativeVideo.revealWhenReady）。
     _debounce = Timer(MoNativeVideo.revealPending.value ? Duration.zero : const Duration(milliseconds: 300), () => unawaited(_apply()));
   }
-
-  static AssExportSettings _settings(VideoPlayerState vs) => AssExportSettings(
-        fontSize: vs.actualDanmakuFontSize,
-        opacity: vs.danmakuOpacity,
-        displayArea: vs.danmakuDisplayArea,
-        scrollDurationSeconds: vs.danmakuScrollDurationSeconds,
-        timeOffsetSeconds: vs.manualDanmakuOffset + vs.autoDanmakuOffset,
-        mergeDuplicates: vs.mergeDanmaku,
-        allowStacking: vs.danmakuStacking,
-        fontFamily: vs.danmakuFontFamily,
-        outlineStyle: switch (vs.danmakuOutlineStyle) {
-          DanmakuOutlineStyle.none => AssOutlineStyle.none,
-          DanmakuOutlineStyle.stroke => AssOutlineStyle.stroke,
-          DanmakuOutlineStyle.uniform => AssOutlineStyle.uniform,
-        },
-        outlineWidth: vs.next2DanmakuOutlineWidth,
-        shadowStyle: switch (vs.danmakuShadowStyle) {
-          DanmakuShadowStyle.none => AssShadowStyle.none,
-          DanmakuShadowStyle.soft => AssShadowStyle.soft,
-          DanmakuShadowStyle.medium => AssShadowStyle.medium,
-          DanmakuShadowStyle.strong => AssShadowStyle.strong,
-        },
-      );
 
   static Future<void> _apply() async {
     final vs = _vs;
@@ -162,7 +131,7 @@ class MoMpvDanmaku {
           items.add(DanmakuItem.fromMap(m));
         } catch (_) {}
       }
-      final ass = await generateExternalPlayerDanmakuAss(items, _settings(vs));
+      final ass = await generateExternalPlayerDanmakuAss(items, MoDanmakuStyle.instance.settingsOf(vs));
       // 每次写新文件再换轨（同一个文件名 mpv 可能用缓存）；旧文件换完再删
       final dir = Directory.systemTemp;
       final path = '${dir.path}${Platform.pathSeparator}moduo-danmaku-$pid-${DateTime.now().microsecondsSinceEpoch}.ass';

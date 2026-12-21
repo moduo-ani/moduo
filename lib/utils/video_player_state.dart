@@ -42,6 +42,7 @@ import 'package:nipaplay/services/dandanplay_service.dart';
 // 带前缀的完整导入：part 文件里的跳过片头逻辑要用 http.get 直接打
 // Bangumi / AniList 的公开接口（无需令牌，走 WebRemoteAccessService 代理）。
 import 'package:nipaplay/services/dandanplay_http_client.dart' as ddp_http;
+import 'package:nipaplay/moduo/danmaku/mo_danmaku_style.dart';
 import 'package:nipaplay/moduo/player/mo_track_memory.dart';
 import 'package:nipaplay/moduo/moduo_services.dart';
 import 'package:nipaplay/moduo/player/mo_hotkeys.dart';
@@ -51,9 +52,11 @@ import 'package:nipaplay/moduo/player/mo_native_video.dart';
 import 'package:nipaplay/moduo/shell/mo_frame_probe.dart';
 import 'package:nipaplay/moduo/player/mo_playback_stats.dart';
 import 'package:nipaplay/moduo/player/mo_resume_position.dart';
+import 'package:nipaplay/moduo/danmaku/mo_online_danmaku_service.dart';
 import 'package:nipaplay/moduo/danmaku/mo_webdav_danmaku.dart';
 import 'package:nipaplay/moduo/platform/mo_credential_vault.dart';
 import 'package:nipaplay/moduo/platform/mo_known_folders.dart';
+import 'package:nipaplay/moduo/tracking/mo_playback_events.dart';
 import 'package:nipaplay/moduo/player/mo_auto_next.dart';
 import 'package:nipaplay/moduo/player/mo_media_title.dart';
 import 'package:nipaplay/moduo/player/mo_player_actions.dart';
@@ -661,7 +664,7 @@ int _exactEndStreak = 0;
   PlayerKernelType? _timelinePreviewPlayerKernel;
   String? _timelinePreviewPlayerSource;
   Future<void> _timelinePreviewSerialTask = Future.value();
-  double _danmakuOpacity = 1.0; // 默认透明度
+  double _danmakuOpacity = MoDanmakuDefaults.opacity;
   bool _danmakuVisible = true; // 默认显示弹幕
   bool _hasExplicitDanmakuVisibility = false;
   bool _mergeDanmaku = false; // 默认不合并弹幕
@@ -697,7 +700,7 @@ int _exactEndStreak = 0;
 
   // 弹幕类型屏蔽
   bool _blockTopDanmaku = false; // 默认不屏蔽顶部弹幕
-  bool _blockBottomDanmaku = false; // 默认不屏蔽底部弹幕
+  bool _blockBottomDanmaku = MoDanmakuDefaults.blockBottom;
   bool _blockScrollDanmaku = false; // 默认不屏蔽滚动弹幕
 
   // 时间轴告知弹幕轨道状态
@@ -738,12 +741,8 @@ int _exactEndStreak = 0;
   Timer? _danmakuFontSizePersistenceTimer;
   String _danmakuFontFilePath = '';
   String _danmakuFontFamily = '';
-  DanmakuOutlineStyle _danmakuOutlineStyle = globals.isMobilePlatform
-      ? DanmakuOutlineStyle.stroke
-      : DanmakuOutlineStyle.uniform;
-  DanmakuShadowStyle _danmakuShadowStyle = globals.isMobilePlatform
-      ? DanmakuShadowStyle.none
-      : DanmakuShadowStyle.strong;
+  DanmakuOutlineStyle _danmakuOutlineStyle = MoDanmakuDefaults.outline.style;
+  DanmakuShadowStyle _danmakuShadowStyle = MoDanmakuDefaults.outline.shadowStyle;
   double _next2DanmakuOutlineWidth = defaultDanmakuOutlineWidthLevel;
   TitanDanmakuSettings _titanDanmakuSettings = const TitanDanmakuSettings();
   final Completer<void> _initialDanmakuSettingsReady = Completer<void>();
@@ -833,8 +832,7 @@ int _exactEndStreak = 0;
   int _lastEmbeddedSubTextPollMs = 0;
 
   // 弹幕轨道显示区域设置
-  double _danmakuDisplayArea =
-      1.0; // 默认全屏显示（0.0=单行，1.0=全屏，0.67=2/3，0.33=1/3，0.25=1/4，0.125=1/8）
+  double _danmakuDisplayArea = MoDanmakuDefaults.displayArea; // 0.0=单行，1.0=满屏（MoDanmakuAreas）
 
   // 弹幕速度设置
   final double _minDanmakuSpeedMultiplier = 0.5;
@@ -843,7 +841,7 @@ int _exactEndStreak = 0;
   double _danmakuSpeedMultiplier = 1.0; // 默认标准速度
 
   // DFM+ 弹幕轨道间距比例设置
-  double _danmakuDfmPlusTrackGap = 0.15;
+  double _danmakuDfmPlusTrackGap = MoDanmakuDefaults.rowGap;
 
   bool _rememberDanmakuOffset = false; // 是否在切换视频时保留手动弹幕偏移
   double _manualDanmakuOffset = 0.0; // 手动设置的弹幕偏移

@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::dfm_core::{
     filters::{FilterContext, FilterSystem},
     model::{DanmakuItem, DanmakuType, Duration, GlobalFlags},
-    retainer::DanmakuRetainer,
+    retainer::{place, PlaceRules},
 };
 
 // ---------------------------------------------------------------------------
@@ -45,6 +45,7 @@ pub struct DfmPlusPrepareRequest {
     pub scroll_duration_seconds: f64,
     pub allow_stacking: bool,
     pub merge_danmaku: bool,
+    /// At most this many on screen at the same moment, all kinds together.
     pub max_quantity: Option<u32>,
     pub max_lines_per_type: Option<u32>,
     pub track_gap_ratio: f64,
@@ -124,7 +125,9 @@ pub struct DfmPlusFrameItem {
 // Constants
 // ---------------------------------------------------------------------------
 
-const STATIC_DURATION_MS: i64 = 3800;
+/// How long top and bottom comments stay, and the part of the height kept free for subtitles, when nobody says.
+const STATIC_DURATION_SECONDS: f64 = 4.0;
+const BOTTOM_RESERVE: f64 = 0.15;
 
 static LAYOUT_STORE: OnceLock<Mutex<FxHashMap<u64, Arc<DfmPlusPreparedLayout>>>> = OnceLock::new();
 static NEXT_LAYOUT_HANDLE: AtomicU64 = AtomicU64::new(1);
@@ -155,12 +158,22 @@ fn fxhash_str(s: &str) -> u64 {
 pub fn dfm_plus_prepare_layout(
     request: DfmPlusPrepareRequest,
 ) -> Result<DfmPlusPreparedLayout, String> {
+    prepare_layout(request, STATIC_DURATION_SECONDS, BOTTOM_RESERVE)
+}
+
+fn prepare_layout(
+    request: DfmPlusPrepareRequest,
+    static_duration_seconds: f64,
+    bottom_reserve: f64,
+) -> Result<DfmPlusPreparedLayout, String> {
     let width = request.width.max(1.0) as f32;
     let height = request.height.max(1.0) as f32;
     let font_size = request.font_size.max(1.0) as f32;
-    let display_area = request.display_area.clamp(0.1, 1.0) as f32;
+    let display_area = request.display_area.clamp(0.0, 1.0) as f32;
     let scroll_dur_secs = request.scroll_duration_seconds.max(1.0);
     let scroll_dur_ms = (scroll_dur_secs * 1000.0) as i64;
+    let static_dur_secs = static_duration_seconds.max(0.5);
+    let static_dur_ms = (static_dur_secs * 1000.0) as i64;
 
     let global_flags = GlobalFlags::default();
 
@@ -178,7 +191,7 @@ pub fn dfm_plus_prepare_layout(
             let dur_ms = if danmaku_type.is_scroll() {
                 scroll_dur_ms
             } else {
-                STATIC_DURATION_MS
+                static_dur_ms
             };
             let mut item = DanmakuItem::new(
                 (raw.time_seconds * 1000.0) as i64,
@@ -252,9 +265,6 @@ pub fn dfm_plus_prepare_layout(
 
     // Filter system
     let mut filter_sys = FilterSystem::default();
-    if let Some(q) = request.max_quantity {
-        filter_sys.max_quantity = Some(q);
-    }
     // Duplicates are already merged above, before track allocation. Running
     // the stateful duplicate filter again would compare the generated `xN`
     // suffix against literal user text and could hide unrelated comments.
@@ -282,57 +292,21 @@ pub fn dfm_plus_prepare_layout(
         filter_sys.filter_primary(item, &ctx);
     }
 
-    // Track-based collision avoidance layout
-    // Group by type for better cache locality: each TrackData stays hot in L1
-    let track_gap_ratio = request.track_gap_ratio.clamp(0.0, 2.0) as f32;
-    let mut retainer = DanmakuRetainer::new(2.0, track_gap_ratio);
-
-    let type_order: &[DanmakuType] = &[
-        DanmakuType::ScrollRL,
-        DanmakuType::ScrollLR,
-        DanmakuType::FixTop,
-        DanmakuType::FixBottom,
-    ];
-
-    let mut type_indices: [Vec<usize>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-    for (i, item) in items.iter().enumerate() {
-        if item.is_filtered {
-            continue;
-        }
-        match item.danmaku_type {
-            DanmakuType::ScrollRL => type_indices[0].push(i),
-            DanmakuType::ScrollLR => type_indices[1].push(i),
-            DanmakuType::FixTop => type_indices[2].push(i),
-            DanmakuType::FixBottom => type_indices[3].push(i),
-            DanmakuType::Special => {}
-        }
-    }
-
-    for (type_idx, &danmaku_type) in type_order.iter().enumerate() {
-        for &i in &type_indices[type_idx] {
-            let is_me = is_me_flags
-                .get(items[i].index as usize)
-                .copied()
-                .unwrap_or(false);
-            let (placed, displaced_index) = retainer.fix(
-                &mut items[i],
-                width,
-                height,
-                &global_flags,
-                display_area,
-                is_me,
-            );
-            if !placed {
-                continue;
-            }
-            for &displaced in &displaced_index {
-                if displaced < items.len() && !items[displaced].is_filtered {
-                    items[displaced].is_filtered = true;
-                    items[displaced].filter_param = 99;
-                }
-            }
-        }
-    }
+    place(
+        &mut items,
+        &is_me_flags,
+        &global_flags,
+        &PlaceRules {
+            width,
+            height,
+            display_area,
+            bottom_reserve: bottom_reserve as f32,
+            gap_ratio: request.track_gap_ratio.clamp(0.0, 2.0) as f32,
+            allow_stacking: request.allow_stacking,
+            max_on_screen: request.max_quantity,
+            margin: 2.0,
+        },
+    );
 
     // Build prepared output
     let mut prepared_items = Vec::with_capacity(items.len());
@@ -382,7 +356,7 @@ pub fn dfm_plus_prepare_layout(
         width: width as f64,
         height: height as f64,
         scroll_duration_seconds: scroll_dur_secs,
-        static_duration_seconds: STATIC_DURATION_MS as f64 / 1000.0,
+        static_duration_seconds: static_dur_secs,
         items: prepared_items,
         item_times: sorted_times,
         track_count: ((height * display_area) / (font_size * 1.2 * 1.25)).max(1.0) as i32,
@@ -565,6 +539,8 @@ pub fn dfm_plus_prepare_layout_full(
     outline_width: f64,
     custom_font_bytes: Option<Vec<u8>>,
     block_words: Vec<String>,
+    static_duration_seconds: f64,
+    bottom_reserve: f64,
 ) -> Result<DfmPlusPreparedLayout, String> {
     let fs = font_size as f32;
     let ow = outline_width as f32;
@@ -598,7 +574,7 @@ pub fn dfm_plus_prepare_layout_full(
         })
         .collect();
 
-    dfm_plus_prepare_layout(DfmPlusPrepareRequest {
+    let request = DfmPlusPrepareRequest {
         items,
         width,
         height,
@@ -612,7 +588,8 @@ pub fn dfm_plus_prepare_layout_full(
         track_gap_ratio,
         outline_width,
         block_words,
-    })
+    };
+    prepare_layout(request, static_duration_seconds, bottom_reserve)
 }
 
 #[derive(Debug, Clone)]
@@ -627,7 +604,6 @@ pub struct DfmPlusRawDanmakuItem {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
 
     #[test]
     fn test_simple_basic_output() {
@@ -693,144 +669,6 @@ mod tests {
         }
 
         assert_eq!(frame.items.len(), 2, "frame should have 2 items");
-    }
-
-    #[test]
-    fn test_real_danmaku_no_top_overlap() {
-        let json_str = fs::read_to_string(
-            "/Users/retr0/Documents/program_works/NipaPlay-Reload/测试弹幕.json",
-        )
-        .expect("Failed to read danmaku data");
-        let data: serde_json::Value =
-            serde_json::from_str(&json_str).expect("Failed to parse JSON");
-        let comments = data
-            .get("comments")
-            .expect("No comments field")
-            .as_array()
-            .expect("Comments is not an array");
-
-        let items: Vec<DfmPlusDanmakuItem> = comments
-            .iter()
-            .filter_map(|c| {
-                let ctype = c.get("type")?.as_str()?;
-                if ctype != "top" {
-                    return None;
-                }
-                let time = c.get("time")?.as_f64()?;
-                let text = c.get("content")?.as_str()?.to_string();
-                let color = c
-                    .get("color")
-                    .and_then(|v| {
-                        let s = v.as_str()?;
-                        let rgb = s.trim_start_matches("rgb(").trim_end_matches(")");
-                        let parts: Vec<u8> = rgb
-                            .split(',')
-                            .map(|p| p.trim().parse().unwrap_or(255))
-                            .collect();
-                        if parts.len() >= 3 {
-                            Some(
-                                (((255u32) << 24)
-                                    | ((parts[0] as u32) << 16)
-                                    | ((parts[1] as u32) << 8)
-                                    | (parts[2] as u32)) as i32,
-                            )
-                        } else {
-                            Some(-1i32)
-                        }
-                    })
-                    .unwrap_or(-1);
-
-                Some(DfmPlusDanmakuItem {
-                    time_seconds: time,
-                    text: text,
-                    type_code: 5,
-                    color_argb: color,
-                    is_me: false,
-                    paint_width: 100.0,
-                    paint_height: 30.0,
-                })
-            })
-            .collect();
-
-        eprintln!("Loaded {} top danmaku from real data", items.len());
-
-        let req = DfmPlusPrepareRequest {
-            items,
-            width: 1920.0,
-            height: 1080.0,
-            font_size: 25.0,
-            display_area: 1.0, // Use full screen for top danmaku
-            scroll_duration_seconds: 5.0,
-            allow_stacking: false,
-            merge_danmaku: false,
-            max_quantity: None,
-            max_lines_per_type: None,
-            track_gap_ratio: 0.5,
-            outline_width: 0.0,
-            block_words: vec![],
-        };
-
-        let layout = dfm_plus_prepare_layout(req).expect("prepare layout failed");
-
-        eprintln!("Prepared layout: {} items total", layout.items.len());
-        let top_count = layout.items.iter().filter(|i| i.type_code == 5).count();
-        eprintln!("Top danmaku in layout: {}", top_count);
-
-        // Print the first few items in the layout with their times
-        eprintln!("First 10 items in layout:");
-        for (i, item) in layout.items.iter().take(10).enumerate() {
-            eprintln!(
-                "  [{}] text={:.30}, time={:.2}s, y={:.1}, track={}",
-                i, item.text, item.time_seconds, item.y_position, item.track_index
-            );
-        }
-
-        // Test at a time where we have prepared items (around 1042-1050 seconds)
-        for test_time in [
-            1042.0, 1043.0, 1046.0, 1346.0, 1350.0, 1399.0, 1400.0, 1409.0, 1420.0, 1432.0, 1448.0,
-        ] {
-            let frame = dfm_plus_layout_frame(DfmPlusFrameRequest {
-                layout_handle: layout.handle,
-                current_time_seconds: test_time,
-            });
-
-            let top_items: Vec<_> = frame
-                .items
-                .iter()
-                .filter(|fi| layout.items[fi.item_index as usize].type_code == 5)
-                .collect();
-
-            eprintln!(
-                "Frame at t={:.2}s, total items: {}, top items: {}",
-                test_time,
-                frame.items.len(),
-                top_items.len()
-            );
-            for fi in &top_items {
-                let pi = &layout.items[fi.item_index as usize];
-                eprintln!(
-                    "  text={:.20}, y={:.1}, time={:.2}",
-                    pi.text, fi.y, pi.time_seconds
-                );
-            }
-
-            for i in 0..top_items.len() {
-                for j in (i + 1)..top_items.len() {
-                    let y_diff = (top_items[i].y - top_items[j].y).abs();
-                    let pi_i = &layout.items[top_items[i].item_index as usize];
-                    let pi_j = &layout.items[top_items[j].item_index as usize];
-                    assert!(
-                        y_diff > 1.0,
-                        "At t={:.2}s, top items '{}' (y={:.1}) and '{}' (y={:.1}) share same y!",
-                        test_time,
-                        pi_i.text,
-                        top_items[i].y,
-                        pi_j.text,
-                        top_items[j].y
-                    );
-                }
-            }
-        }
     }
 
     #[test]
@@ -946,6 +784,85 @@ mod tests {
         assert!(frame.items[0].x > 500.0);
     }
 
+    /// A 23 minute episode with `n` comments.
+    fn crowded(n: usize) -> DfmPlusPrepareRequest {
+        DfmPlusPrepareRequest {
+            items: (0..n)
+                .map(|i| DfmPlusDanmakuItem {
+                    time_seconds: i as f64 * 1400.0 / n as f64,
+                    text: format!("comment {}", i % 500),
+                    type_code: [1, 1, 1, 1, 5, 1, 1, 1, 1, 4][i % 10],
+                    color_argb: -1,
+                    is_me: false,
+                    paint_width: 160.0 + (i % 9) as f64 * 40.0,
+                    paint_height: 48.0,
+                })
+                .collect(),
+            width: 1920.0,
+            height: 1080.0,
+            font_size: 40.0,
+            display_area: 0.25,
+            scroll_duration_seconds: 10.0,
+            allow_stacking: false,
+            merge_danmaku: false,
+            max_quantity: None,
+            max_lines_per_type: None,
+            track_gap_ratio: 0.15,
+            outline_width: 2.0,
+            block_words: vec![],
+        }
+    }
+
+    fn laid_out(request: DfmPlusPrepareRequest, stay: f64) -> DfmPlusPreparedLayout {
+        let layout = prepare_layout(request, stay, 0.15).unwrap();
+        dfm_plus_drop_layout(layout.handle);
+        layout
+    }
+
+    #[test]
+    fn what_has_no_room_is_not_drawn_and_the_stay_is_the_one_asked_for() {
+        let layout = laid_out(crowded(6144), 6.0);
+        assert!(layout.items.len() < 6144 && layout.items.len() > 2000);
+        assert!(layout.items.iter().all(|i| i.y_position >= 0.0));
+        assert!(layout
+            .items
+            .iter()
+            .all(|i| i.duration_seconds == if i.is_scroll { 10.0 } else { 6.0 }));
+        let mut request = crowded(6144);
+        request.allow_stacking = true;
+        assert_eq!(laid_out(request, 6.0).items.len(), 6144);
+    }
+
+    #[test]
+    fn the_limit_leaves_out_what_is_over() {
+        let mut request = crowded(6144);
+        request.max_quantity = Some(10);
+        let few = laid_out(request, 4.0);
+        for at in 0..1400 {
+            let at = at as f64;
+            let now = few
+                .items
+                .iter()
+                .filter(|i| i.time_seconds <= at && at < i.time_seconds + i.duration_seconds)
+                .count();
+            assert!(now <= 10, "{now} at {at}");
+        }
+    }
+
+    /// Prints how long it takes: `cargo test --release layout_time -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn layout_time() {
+        for n in [6144, 17000] {
+            let requests: Vec<_> = (0..10).map(|_| crowded(n)).collect();
+            let started = std::time::Instant::now();
+            for request in requests {
+                laid_out(request, 4.0);
+            }
+            println!("{n}: {:?}", started.elapsed() / 10);
+        }
+    }
+
     #[test]
     fn test_binary_search() {
         let times = vec![1.0, 2.0, 3.0, 4.0, 5.0];
@@ -1032,329 +949,6 @@ mod tests {
                     top_items[i].y
                 );
             }
-        }
-    }
-
-    // 修改了一下函数，手动执行测试真实弹幕，看为什么只保留 11 条
-    fn debug_real_danmaku() {
-        let json_str = std::fs::read_to_string("/Users/retr0/Documents/program_works/NipaPlay-Reload/上伊那牡丹，酒醉身姿似百合花般_danmaku_20260527_233650.json")
-            .expect("Failed to read real danmaku data");
-        let data: serde_json::Value =
-            serde_json::from_str(&json_str).expect("Failed to parse JSON");
-        let comments = data
-            .get("comments")
-            .expect("No comments field")
-            .as_array()
-            .expect("Comments is not an array");
-
-        let items: Vec<DfmPlusDanmakuItem> = comments
-            .iter()
-            .filter_map(|c| {
-                let time = c.get("time")?.as_f64()?;
-                let text = c.get("content")?.as_str()?.to_string();
-                let type_str = c.get("type")?.as_str()?;
-                let type_code = match type_str {
-                    "top" => 5,
-                    "bottom" => 4,
-                    "scroll" => 1,
-                    _ => 1,
-                };
-                let color = c
-                    .get("color")
-                    .and_then(|v| {
-                        let s = v.as_str()?;
-                        let rgb = s.trim_start_matches("rgb(").trim_end_matches(")");
-                        let parts: Vec<u8> = rgb
-                            .split(',')
-                            .map(|p| p.trim().parse().unwrap_or(255))
-                            .collect();
-                        if parts.len() >= 3 {
-                            Some(
-                                (((255u32) << 24)
-                                    | ((parts[0] as u32) << 16)
-                                    | ((parts[1] as u32) << 8)
-                                    | (parts[2] as u32)) as i32,
-                            )
-                        } else {
-                            Some(-1i32)
-                        }
-                    })
-                    .unwrap_or(-1);
-
-                Some(DfmPlusDanmakuItem {
-                    time_seconds: time,
-                    text: text,
-                    type_code,
-                    color_argb: color,
-                    is_me: false,
-                    paint_width: 100.0,
-                    paint_height: 30.0,
-                })
-            })
-            .collect();
-
-        eprintln!("Loaded {} danmaku from real data", items.len());
-
-        let width = 1920.0_f64.max(1.0) as f32;
-        let height = 1080.0_f64.max(1.0) as f32;
-        let font_size = 25.0_f64.max(1.0) as f32;
-        let display_area = 0.5_f64.clamp(0.1, 1.0) as f32;
-        let scroll_dur_secs = 8.0_f64.max(1.0);
-        let scroll_dur_ms = (scroll_dur_secs * 1000.0) as i64;
-        let global_flags = crate::dfm_core::model::GlobalFlags::default();
-        let outline_width = 0.0_f64.max(0.0) as f32;
-        let outline_px = crate::next2_engine::resolve_danmaku_outline_px(font_size, outline_width);
-
-        let mut danmaku_items: Vec<crate::dfm_core::model::DanmakuItem> = items
-            .iter()
-            .enumerate()
-            .map(|(i, raw)| {
-                let danmaku_type = crate::dfm_core::model::DanmakuType::from_code(raw.type_code);
-                let dur_ms = if danmaku_type.is_scroll() {
-                    scroll_dur_ms
-                } else {
-                    STATIC_DURATION_MS
-                };
-                let mut item = crate::dfm_core::model::DanmakuItem::new(
-                    (raw.time_seconds * 1000.0) as i64,
-                    raw.text.clone(),
-                    raw.color_argb as u32,
-                    font_size,
-                    danmaku_type,
-                    dur_ms,
-                );
-                item.index = i as u32;
-                if raw.paint_width > 0.0 && raw.paint_height > 0.0 {
-                    item.paint_width = raw.paint_width as f32 + outline_px * 2.0;
-                    item.paint_height = raw.paint_height as f32;
-                    item.flags.measure = global_flags.measure_flag;
-                }
-                item
-            })
-            .collect();
-
-        // 检查是否被 filter_primary，不应用过滤器，而是直接打印它们的 type
-        let mut top_filtered_by_param = [0; 7].map(|_| 0);
-        let mut top_total = 0;
-        for item in &danmaku_items {
-            if item.danmaku_type == crate::dfm_core::model::DanmakuType::FixTop {
-                top_total += 1;
-            }
-        }
-
-        eprintln!("TOP total: {}", top_total);
-
-        // Now, let's run through exactly what dfm_plus_prepare_layout does!
-        let scroll_duration = crate::dfm_core::model::Duration::new(scroll_dur_ms);
-        let mut ctx = crate::dfm_core::filters::FilterContext {
-            timer_ms: 0,
-            index_in_screen: 0,
-            screen_size: danmaku_items.len(),
-            frame_elapsed_ms: 0,
-            global_flags,
-            scroll_duration,
-        };
-
-        let mut filter_sys = crate::dfm_core::filters::FilterSystem::default();
-
-        // Let's apply filter primary!
-        let mut param_counts = [0; 10];
-        for (i, item) in danmaku_items.iter_mut().enumerate() {
-            ctx.index_in_screen = i;
-            let was_top = item.danmaku_type == crate::dfm_core::model::DanmakuType::FixTop;
-            filter_sys.filter_primary(item, &ctx);
-            if was_top {
-                param_counts[item.filter_param as usize] += 1;
-                if item.is_filtered {
-                    eprintln!(
-                        "FILTERED TOP danmaku at {}: param={}",
-                        item.text, item.filter_param
-                    );
-                }
-            }
-        }
-
-        eprintln!("TOP filter params: {:?}", param_counts);
-
-        let mut top_after_filter = danmaku_items
-            .iter()
-            .filter(|i| {
-                i.danmaku_type == crate::dfm_core::model::DanmakuType::FixTop && !i.is_filtered
-            })
-            .count();
-
-        eprintln!("TOP AFTER filter_primary: {}", top_after_filter);
-
-        // Now let's run through the Retainer part!
-        let mut top_count_before_retainer = top_after_filter;
-        let track_gap_ratio = 0.5_f32;
-        let global_flags = crate::dfm_core::model::GlobalFlags::default();
-        let mut retainer = crate::dfm_core::retainer::DanmakuRetainer::new(2.0, track_gap_ratio);
-        let width = 1920.0_f32;
-        let height = 1080.0_f32;
-        let display_area = 0.5_f32;
-
-        let mut top_not_placed = 0;
-        let mut top_placed = 0;
-        let mut top_skipped = 0;
-
-        for item in danmaku_items.iter_mut() {
-            if item.is_filtered {
-                continue;
-            }
-            item.measure(width, height, &global_flags);
-            let is_top = item.danmaku_type == crate::dfm_core::model::DanmakuType::FixTop;
-            let (placed, _displaced_index) =
-                retainer.fix(item, width, height, &global_flags, display_area, false);
-            if is_top {
-                if placed {
-                    top_placed += 1;
-                    eprintln!("PLACED TOP: {}", item.text);
-                } else {
-                    top_skipped += 1;
-                }
-            }
-        }
-
-        eprintln!(
-            "Top before: {}, placed: {}, skipped: {}",
-            top_count_before_retainer, top_placed, top_skipped
-        );
-    }
-
-    #[test]
-    fn test_real_danmaku_local_file() {
-        // 先运行我们的调试函数！
-        debug_real_danmaku();
-
-        let json_str = std::fs::read_to_string("/Users/retr0/Documents/program_works/NipaPlay-Reload/上伊那牡丹，酒醉身姿似百合花般_danmaku_20260527_233650.json")
-            .expect("Failed to read real danmaku data");
-        let data: serde_json::Value =
-            serde_json::from_str(&json_str).expect("Failed to parse JSON");
-        let comments = data
-            .get("comments")
-            .expect("No comments field")
-            .as_array()
-            .expect("Comments is not an array");
-
-        let items: Vec<DfmPlusDanmakuItem> = comments
-            .iter()
-            .filter_map(|c| {
-                let time = c.get("time")?.as_f64()?;
-                let text = c.get("content")?.as_str()?.to_string();
-                let type_str = c.get("type")?.as_str()?;
-                let type_code = match type_str {
-                    "top" => 5,
-                    "bottom" => 4,
-                    "scroll" => 1,
-                    _ => 1,
-                };
-                let color = c
-                    .get("color")
-                    .and_then(|v| {
-                        let s = v.as_str()?;
-                        let rgb = s.trim_start_matches("rgb(").trim_end_matches(")");
-                        let parts: Vec<u8> = rgb
-                            .split(',')
-                            .map(|p| p.trim().parse().unwrap_or(255))
-                            .collect();
-                        if parts.len() >= 3 {
-                            Some(
-                                (((255u32) << 24)
-                                    | ((parts[0] as u32) << 16)
-                                    | ((parts[1] as u32) << 8)
-                                    | (parts[2] as u32)) as i32,
-                            )
-                        } else {
-                            Some(-1i32)
-                        }
-                    })
-                    .unwrap_or(-1);
-
-                Some(DfmPlusDanmakuItem {
-                    time_seconds: time,
-                    text: text,
-                    type_code,
-                    color_argb: color,
-                    is_me: false,
-                    paint_width: 100.0,
-                    paint_height: 30.0,
-                })
-            })
-            .collect();
-
-        eprintln!("Loaded {} danmaku from real data", items.len());
-
-        let req = DfmPlusPrepareRequest {
-            items,
-            width: 1920.0,
-            height: 1080.0,
-            font_size: 25.0,
-            display_area: 0.5,
-            scroll_duration_seconds: 8.0,
-            allow_stacking: false,
-            merge_danmaku: false,
-            max_quantity: None,
-            max_lines_per_type: None,
-            track_gap_ratio: 0.5,
-            outline_width: 0.0,
-            block_words: vec![],
-        };
-
-        let layout = dfm_plus_prepare_layout(req).expect("prepare layout failed");
-        eprintln!("Prepared items: {}", layout.items.len());
-        let top_prepared = layout.items.iter().filter(|i| i.type_code == 5).count();
-        let bottom_prepared = layout.items.iter().filter(|i| i.type_code == 4).count();
-        eprintln!(
-            "Top prepared: {}, Bottom prepared: {}",
-            top_prepared, bottom_prepared
-        );
-
-        // Test t= 1.0 看看有没有
-        let test_time = 1.0;
-        let frame = dfm_plus_layout_frame(DfmPlusFrameRequest {
-            layout_handle: layout.handle,
-            current_time_seconds: test_time,
-        });
-        eprintln!(
-            "Frame at {}s has {} items total",
-            test_time,
-            frame.items.len()
-        );
-        let top_in_frame = frame
-            .items
-            .iter()
-            .filter(|fi| layout.items[fi.item_index as usize].type_code == 5)
-            .count();
-        let bottom_in_frame = frame
-            .items
-            .iter()
-            .filter(|fi| layout.items[fi.item_index as usize].type_code == 4)
-            .count();
-        let scroll_in_frame = frame
-            .items
-            .iter()
-            .filter(|fi| {
-                let tc = layout.items[fi.item_index as usize].type_code;
-                tc == 1 || tc == 6
-            })
-            .count();
-        eprintln!(
-            "Top in frame: {}, bottom: {}, scroll: {}",
-            top_in_frame, bottom_in_frame, scroll_in_frame
-        );
-
-        eprintln!("Top in frame:");
-        for fi in frame
-            .items
-            .iter()
-            .filter(|fi| layout.items[fi.item_index as usize].type_code == 5)
-        {
-            let pi = &layout.items[fi.item_index as usize];
-            eprintln!(
-                "  text=\"{}\", y={}, time={}",
-                pi.text, fi.y, pi.time_seconds
-            );
         }
     }
 

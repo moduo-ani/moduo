@@ -154,6 +154,14 @@ abstract class MoPlayerModel implements Listenable {
   double get danmakuDisplayArea;
   Future<void> setDanmakuDisplayArea(double value);
 
+  /// 「类型」：三种各自屏蔽没有。
+  bool get blockScrollDanmaku;
+  Future<void> setBlockScrollDanmaku(bool value);
+  bool get blockTopDanmaku;
+  Future<void> setBlockTopDanmaku(bool value);
+  bool get blockBottomDanmaku;
+  Future<void> setBlockBottomDanmaku(bool value);
+
   /// 现在加载着的弹幕轨道（同名文件、手动打开的文件各一条）。
   List<MoDanmakuTrack> get moDanmakuTracks;
   void toggleDanmakuTrack(String trackId, bool enabled);
@@ -164,6 +172,9 @@ abstract class MoPlayerModel implements Listenable {
 
   /// 「打开弹幕文件…」：加成一条新轨道，返回条数；读不出来时抛出。
   Future<int> moLoadDanmakuFile(String path);
+
+  /// 重新取这一集的在线弹幕（面板里的「重试」）。
+  void moRefreshOnlineDanmaku();
 
   /// 选集面板的内容：读剧集、切集用底座的 `PlaylistMenu`。
   Widget buildPlaylist({
@@ -435,6 +446,18 @@ class MoVideoPlayerModel implements MoPlayerModel {
   @override
   Future<void> setDanmakuDisplayArea(double value) => state.setDanmakuDisplayArea(value);
   @override
+  bool get blockScrollDanmaku => state.blockScrollDanmaku;
+  @override
+  Future<void> setBlockScrollDanmaku(bool value) => state.setBlockScrollDanmaku(value);
+  @override
+  bool get blockTopDanmaku => state.blockTopDanmaku;
+  @override
+  Future<void> setBlockTopDanmaku(bool value) => state.setBlockTopDanmaku(value);
+  @override
+  bool get blockBottomDanmaku => state.blockBottomDanmaku;
+  @override
+  Future<void> setBlockBottomDanmaku(bool value) => state.setBlockBottomDanmaku(value);
+  @override
   List<MoDanmakuTrack> get moDanmakuTracks => moDanmakuTracksOf(
       state.danmakuTracks, state.danmakuTrackEnabled);
   @override
@@ -447,6 +470,8 @@ class MoVideoPlayerModel implements MoPlayerModel {
       state.setManualDanmakuOffset(-seconds);
   @override
   Future<int> moLoadDanmakuFile(String path) => state.moLoadDanmakuFile(path);
+  @override
+  void moRefreshOnlineDanmaku() => state.moRefreshOnlineDanmaku();
 
   @override
   Widget buildPlaylist({

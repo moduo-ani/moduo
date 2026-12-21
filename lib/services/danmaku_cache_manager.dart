@@ -4,6 +4,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 
+import 'package:nipaplay/moduo/danmaku/mo_online_danmaku_service.dart';
 import 'package:nipaplay/utils/storage_service.dart';
 
 // Legacy payload parsing runs off the UI isolate; new entries have small sidecars.
@@ -58,7 +59,10 @@ class DanmakuCacheManager {
     }
   }
 
-  static Future<void> clearAllCache() => _serialized(_clearAllCache);
+  static Future<void> clearAllCache() async {
+    await _serialized(_clearAllCache);
+    await MoOnlineDanmaku.clearCache(); // 摩多：在线弹幕的缓存在另一个目录
+  }
 
   static Duration _cacheAge(Map<String, dynamic> data) => DateTime.now()
       .difference(DateTime.fromMillisecondsSinceEpoch(data['timestamp'] as int));

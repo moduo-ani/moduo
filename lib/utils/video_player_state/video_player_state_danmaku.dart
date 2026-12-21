@@ -321,6 +321,101 @@ extension VideoPlayerStateDanmaku on VideoPlayerState {
     }
   }
 
+  /// 摩多：播放中打开了在线弹幕（面板、设置里），或者点了「重试」：马上取这一集的。
+  void moRefreshOnlineDanmaku() {
+    final path = _currentVideoPath;
+    if (path == null || !hasVideo) return;
+    _moLoadOnlineDanmaku(path, _moStillPlaying(path));
+  }
+
+  bool Function() _moStillPlaying(String path) {
+    final generation = _playbackGeneration;
+    return () => !_isDisposed && _currentVideoPath == path && _playbackGeneration == generation;
+  }
+
+  /// 摩多：取这一集的在线弹幕（起播时只在 Windows 的摩多流程里调）。不挡播放。
+  void _moLoadOnlineDanmaku(String path, bool Function() canContinue) {
+    final online = MoOnlineDanmaku.instance;
+    late final int ticket;
+    final loading = online.loadFor(
+      path,
+      stillCurrent: canContinue,
+      visible: () => _danmakuVisible,
+      install: (fetch) async {
+        await moInstallOnlineDanmaku(fetch.comments,
+            videoPath: path, episodeId: fetch.episode?.episodeId, wanted: () => online.wants(ticket));
+        if (online.wants(ticket)) _moTellOnlineDanmaku(fetch.comments.length, canContinue);
+      },
+    );
+    ticket = online.ticket;
+    unawaited(loading);
+  }
+
+  /// 摩多：弹幕从关着变成显示：这一集的在线弹幕当时没有取，现在取。
+  void _moDanmakuShown() {
+    final status = MoOnlineDanmaku.instance.status.value;
+    if (status.state == MoOnlineDanmakuState.hidden && status.videoPath == _currentVideoPath) moRefreshOnlineDanmaku();
+  }
+
+  /// 屏幕提示「1,284 条弹幕 · 来自弹弹play开放弹幕网络」。画面还没露出来、mpv 的窗口还没记成显示着（露出来以后要过一小
+  /// 会儿）时等一等再说，不然提示画在被它盖住的那一层，看不到。
+  void _moTellOnlineDanmaku(int count, bool Function() canContinue) {
+    final shown = Listenable.merge([MoNativeVideo.revealPending, MoNativeVideo.ownedShown]);
+    var done = false;
+    late final VoidCallback changed;
+    void tell() {
+      final going = canContinue();
+      final hidden = MoNativeVideo.revealPending.value || (MoNativeVideo.ownsWindow(this) && !MoNativeVideo.ownedShown.value);
+      if (done || (going && hidden)) return;
+      done = true;
+      shown.removeListener(changed);
+      if (!going || count <= 0 || !_danmakuVisible) return;
+      MoPlayerUiBridge.showOsd(MoOsdEvent.text(MoPlayerText.onlineLoadedOsd(count), icon: MoOsdIcon.danmaku));
+    }
+
+    changed = () => scheduleMicrotask(tell); // 换一拍再看：露出来那一下，别的状态还没跟着改完
+    shown.addListener(changed);
+    tell();
+  }
+
+  /// 摩多：播放中关掉了在线弹幕：拿掉在线那条轨道。
+  void moRemoveOnlineDanmaku() {
+    if (_danmakuTracks['dandanplay']?['moOnline'] == true) {
+      _danmakuTracks.remove('dandanplay');
+      _danmakuTrackEnabled.remove('dandanplay');
+      _updateMergedDanmakuList();
+      _notifyListeners();
+    }
+    moRefreshOnlineDanmaku();   // 关着时不取，只把面板那一行改成「在线弹幕关着」
+  }
+
+  /// 摩多：弹弹play开放弹幕网络取回的弹幕装成一条轨道（底座原来「弹弹play」轨道的位置，名字写全称），和本地轨道
+  /// 一起合并显示；mpv 接管时由 MoMpvDanmaku 照样转成副字幕画。换了视频就不装；解析要一会儿，这期间关了在线弹幕、又重取了
+  /// 一次（[wanted] 返回 false）也不装。
+  Future<void> moInstallOnlineDanmaku(List<Map<String, dynamic>> comments,
+      {required String videoPath, int? episodeId, bool Function()? wanted}) async {
+    if (_isDisposed || _currentVideoPath != videoPath) return;
+    final canContinue = _moStillPlaying(videoPath);
+    final parsed = comments.isEmpty
+        ? <dynamic>[]
+        : await DanmakuParser.parseDanmakuListOptimized(
+            comments, (data) => compute(parseDanmakuListInBackground, data));
+    if (!canContinue() || (wanted != null && !wanted())) return;
+    _danmakuTracks['dandanplay'] = {
+      'name': MoDandanSource.network,
+      'source': 'dandanplay',
+      if (episodeId != null) 'episodeId': '$episodeId',
+      'danmakuList': parsed,
+      'count': parsed.length,
+      'loadTime': DateTime.now(),
+      'moOnline': true,
+    };
+    // 重取（换了转简体、点了重试）时照原来的显示开关
+    _danmakuTrackEnabled['dandanplay'] ??= true;
+    _updateMergedDanmakuList();
+    _notifyListeners();
+  }
+
   /// 摩多：「载入弹幕文件…」选中的本机文件加成一条新轨道。返回载入的条数。
   /// 读得出但一条都没有时抛 [MoDanmakuFileEmpty]，格式认不出来时抛别的异常。
   Future<int> moLoadDanmakuFile(String filePath) async {

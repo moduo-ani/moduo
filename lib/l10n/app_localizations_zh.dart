@@ -2215,13 +2215,76 @@ class AppLocalizationsZh extends AppLocalizations {
   String get moPDanmakuFileEmpty => '这个文件里没有弹幕';
 
   @override
+  String moPOnlineLoadedOsd(String count) {
+    return '$count 条弹幕 · 来自弹弹play开放弹幕网络';
+  }
+
+  @override
+  String moPOnlineEpisode(String number) {
+    return '第 $number 集';
+  }
+
+  @override
+  String get moPOnlineLoading => '正在取弹幕';
+
+  @override
+  String get moPOnlineNotMatched => '弹弹play 上没有找到这一集';
+
+  @override
+  String get moPOnlineNotRecognized => '这一集没认出来，取不到';
+
+  @override
+  String get moPOnlineRecognitionOff => '联网识别关着，认不出这一集';
+
+  @override
+  String get moPOnlineNotConfigured => '没有配置，取不到';
+
+  @override
+  String moPOnlineUnreachable(String host) {
+    return '连不上 $host';
+  }
+
+  @override
+  String get moPOnlineDenied => '弹弹play 拒绝了请求，密钥或电脑时间可能不对';
+
+  @override
+  String get moPOnlineQuota => '今天的在线弹幕次数用完了';
+
+  @override
+  String get moPOnlineServer => '弹弹play 那边出错了，稍后再试';
+
+  @override
+  String get moPOnlineDeniedClock => '弹弹play 拒绝了请求，电脑时间可能不对';
+
+  @override
+  String get moPOnlineBusy => '请求太频繁，稍后再试';
+
+  @override
+  String get moPOnlineInternal => '没有取到弹幕';
+
+  @override
+  String get moPOnlineHidden => '弹幕没有显示，打开后再取';
+
+  @override
+  String get moPOnlineOff => '在线弹幕关着';
+
+  @override
+  String get moPOnlineOpen => '打开';
+
+  @override
+  String get moPOnlineOpenTip => '只发送 Bangumi 条目号和弹弹play 的集编号，不发送文件名';
+
+  @override
+  String get moPGoSettings => '去设置';
+
+  @override
   String get moPDanmakuDisplayGroup => '显示';
 
   @override
   String get moPOpacity => '不透明度';
 
   @override
-  String get moPDanmakuSpeed => '速度';
+  String get moPDanmakuSpeed => '弹幕速度';
 
   @override
   String get moPDisplayArea => '显示区域';
@@ -2236,6 +2299,30 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get moPAreaFull => '满屏';
+
+  @override
+  String get moPAreaHalf => '半屏';
+
+  @override
+  String get moPDanmakuTypes => '类型';
+
+  @override
+  String get moPDanmakuScroll => '滚动';
+
+  @override
+  String get moPDanmakuTop => '顶部';
+
+  @override
+  String get moPDanmakuBottom => '底部';
+
+  @override
+  String get moPDanmakuNoTypes => '都不显示';
+
+  @override
+  String get moPMoreDanmakuSettings => '更多弹幕设置';
+
+  @override
+  String get moPListSeparator => '、';
 
   @override
   String get moPResetDefaults => '恢复默认';
@@ -4987,13 +5074,76 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
   String get moPDanmakuFileEmpty => '這個檔案裡沒有彈幕';
 
   @override
+  String moPOnlineLoadedOsd(String count) {
+    return '$count 條彈幕 · 來自弹弹play开放弹幕网络';
+  }
+
+  @override
+  String moPOnlineEpisode(String number) {
+    return '第 $number 集';
+  }
+
+  @override
+  String get moPOnlineLoading => '正在取得彈幕';
+
+  @override
+  String get moPOnlineNotMatched => '弹弹play 上沒有找到這一集';
+
+  @override
+  String get moPOnlineNotRecognized => '這一集沒認出來，取不到';
+
+  @override
+  String get moPOnlineRecognitionOff => '連網識別關著，認不出這一集';
+
+  @override
+  String get moPOnlineNotConfigured => '沒有設定，取不到';
+
+  @override
+  String moPOnlineUnreachable(String host) {
+    return '連不上 $host';
+  }
+
+  @override
+  String get moPOnlineDenied => '弹弹play 拒絕了請求，金鑰或電腦時間可能不對';
+
+  @override
+  String get moPOnlineQuota => '今天的線上彈幕次數用完了';
+
+  @override
+  String get moPOnlineServer => '弹弹play 那邊出錯了，稍後再試';
+
+  @override
+  String get moPOnlineDeniedClock => '弹弹play 拒絕了請求，電腦時間可能不對';
+
+  @override
+  String get moPOnlineBusy => '請求太頻繁，稍後再試';
+
+  @override
+  String get moPOnlineInternal => '沒有取到彈幕';
+
+  @override
+  String get moPOnlineHidden => '彈幕沒有顯示，打開後再取';
+
+  @override
+  String get moPOnlineOff => '線上彈幕關著';
+
+  @override
+  String get moPOnlineOpen => '開啟';
+
+  @override
+  String get moPOnlineOpenTip => '只傳送 Bangumi 條目號和弹弹play 的集編號，不傳送檔案名稱';
+
+  @override
+  String get moPGoSettings => '前往設定';
+
+  @override
   String get moPDanmakuDisplayGroup => '顯示';
 
   @override
   String get moPOpacity => '不透明度';
 
   @override
-  String get moPDanmakuSpeed => '速度';
+  String get moPDanmakuSpeed => '彈幕速度';
 
   @override
   String get moPDisplayArea => '顯示區域';
@@ -5008,6 +5158,30 @@ class AppLocalizationsZhHant extends AppLocalizationsZh {
 
   @override
   String get moPAreaFull => '滿屏';
+
+  @override
+  String get moPAreaHalf => '半屏';
+
+  @override
+  String get moPDanmakuTypes => '類型';
+
+  @override
+  String get moPDanmakuScroll => '滾動';
+
+  @override
+  String get moPDanmakuTop => '頂部';
+
+  @override
+  String get moPDanmakuBottom => '底部';
+
+  @override
+  String get moPDanmakuNoTypes => '都不顯示';
+
+  @override
+  String get moPMoreDanmakuSettings => '更多彈幕設定';
+
+  @override
+  String get moPListSeparator => '、';
 
   @override
   String get moPResetDefaults => '恢復預設';

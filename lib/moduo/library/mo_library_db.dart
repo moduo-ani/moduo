@@ -1,11 +1,11 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:nipaplay/models/watch_history_database.dart';
 import 'package:nipaplay/utils/storage_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:nipaplay/moduo/platform/mo_sqlite.dart';
+import 'package:nipaplay/moduo/platform/mo_sqlite_backup.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// 摩多自己的媒体库数据库 `moduo_library.db`。
@@ -46,22 +46,14 @@ class MoLibraryDb {
     }
   }
 
-  /// 打开指定路径的库（测试用 `inMemoryDatabasePath`）。要升级表结构时先在旁边留一份备份
-  /// （`moduo_library.db.v<旧版本>.bak`，已经有就不覆盖，留最早的那份，和订阅库一样）；升级失败时把备份
-  /// 拷回去再把错误抛出去。
+  /// 打开指定路径的库（测试用 `inMemoryDatabasePath`）。要升级表结构时先留一份当下的（[moBackupBeforeUpgrade]，和订阅库一样）；
+  /// 升级没成就整个回滚，库还是升级前的样子，把错误抛出去。
   static Future<MoLibraryDb> openAt(
     String path, {
     DatabaseFactory? factory,
   }) async {
     final f = factory ?? moDatabaseFactory;
-    File? backup;
-    if (path != inMemoryDatabasePath && File(path).existsSync()) {
-      final old = await _versionOf(f, path);
-      if (old > 0 && old < version) {
-        backup = File('$path.v$old.bak');
-        if (!backup.existsSync()) File(path).copySync(backup.path);
-      }
-    }
+    final old = await moBackupBeforeUpgrade(f, path, version);
     final options = OpenDatabaseOptions(
       version: version,
       onConfigure: (db) async {
@@ -74,26 +66,8 @@ class MoLibraryDb {
       final db = await f.openDatabase(path, options: options);
       return MoLibraryDb._(db);
     } catch (e) {
-      if (backup != null && backup.existsSync()) {
-        try {
-          backup.copySync(path);
-          debugPrint('[MoLibraryDb] 升级失败，已退回升级前的媒体库：${e.runtimeType}');
-        } catch (_) {}
-      }
+      if (old > 0) debugPrint('[MoLibraryDb] 从 v$old 升级没成，库还是升级前的：${e.runtimeType}');
       rethrow;
-    }
-  }
-
-  static Future<int> _versionOf(DatabaseFactory f, String path) async {
-    try {
-      final probe = await f.openDatabase(path, options: OpenDatabaseOptions(readOnly: true));
-      try {
-        return await probe.getVersion();
-      } finally {
-        await probe.close();
-      }
-    } catch (_) {
-      return 0;
     }
   }
 

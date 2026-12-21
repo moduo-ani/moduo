@@ -19,6 +19,13 @@ import 'package:nipaplay/moduo/download/mo_managed_qbit.dart';
 import 'package:nipaplay/moduo/platform/mo_secret_store.dart';
 import 'package:nipaplay/moduo/player/mo_hotkeys.dart';
 import 'package:nipaplay/moduo/remote/mo_remote_host_tokens.dart';
+import 'package:nipaplay/moduo/danmaku/mo_danmaku_source.dart';
+import 'package:nipaplay/moduo/danmaku/mo_online_danmaku.dart';
+import 'package:nipaplay/moduo/danmaku/mo_online_danmaku_service.dart';
+import 'package:nipaplay/moduo/download/mo_qbit_managed_section.dart' show MoDotState;
+import 'package:nipaplay/moduo/danmaku/mo_danmaku_style.dart';
+import 'package:nipaplay/moduo/settings/mo_danmaku_preview.dart';
+import 'package:nipaplay/moduo/settings/mo_danmaku_settings_tab.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_danmaku.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_forms.dart';
 import 'package:nipaplay/moduo/settings/mo_settings_page.dart';
@@ -102,6 +109,10 @@ class _FakeVideoState extends ChangeNotifier implements MoPlayerSettings {
     'blockScrollDanmaku': false,
     'mergeDanmaku': false,
     'danmakuBlockWords': <String>['剧透'],
+    'danmakuStacking': false,
+    'danmakuRowGap': 0.15,
+    'danmakuFontFamily': '',
+    'danmakuOutline': MoDanmakuOutline.medium,
   };
   final List<(String, Object?)> calls = <(String, Object?)>[];
 
@@ -359,6 +370,10 @@ void main() {
         ys.add(tester.getTopLeft(row).dy);
       }
       expect(ys, orderedEquals([...ys]..sort()), reason: '蜜柑、动漫花园、ACG.RIP 依次往下');
+      // 弹弹play 的条款：「关于」页写明接入了，并注明网址
+      final dandan = find.byKey(const ValueKey('mo-about-source-弹弹play开放弹幕网络'));
+      expect(find.descendant(of: dandan, matching: find.textContaining('摩多接入了弹弹play开放弹幕网络 · www.dandanplay.com')), findsOneWidget);
+      expect(find.descendant(of: dandan, matching: find.text('打开')), findsOneWidget);
     });
 
     testWidgets('备份和恢复换成摩多的设置行，插件页还是底座的内容（导航里不显示）', (tester) async {
@@ -482,70 +497,240 @@ void main() {
       expect(find.byKey(const ValueKey('mo-large-screen')), findsNothing);
     });
 
-    testWidgets('弹幕：显示、类型、屏蔽词、本地弹幕四张卡片；类型开 = 显示；没有在线入口', (tester) async {
-      await _size(tester, const Size(1440, 2400));
-      final env = _Env();
-      final filter = _FakeFilter();
-      await tester.pumpWidget(env.wrap(MoDanmakuSettingsPage(filterSwitch: filter)));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      for (final text in <String>['显示', '类型', '屏蔽', '屏蔽词', '本地弹幕', '显示弹幕', '播放时按 D 也能切换', '不透明度',
-          '字号', '速度', '显示区域', '合并重复弹幕', '滚动弹幕', '顶部弹幕', '底部弹幕', '屏蔽敏感词',
-          '含有这些词的弹幕不显示。写成 /…/ 的按正则匹配。', '自动载入同名弹幕文件', '恢复默认']) {
-        expect(find.text(text), findsWidgets, reason: text);
+    group('弹幕 › 在线弹幕', () {
+      Finder key(String k) => find.byKey(ValueKey(k));
+      Finder inRow(String text) => find.descendant(of: key('mo-dm-connection'), matching: find.text(text));
+
+      Future<MoOnlineDanmaku> pump(WidgetTester tester, {bool configured = true, bool builtIn = false, MoDanmakuFetch? result}) async {
+        await _size(tester, const Size(1440, 2600));
+        final env = _Env();
+        final online = MoOnlineDanmaku(
+          credentials: () async => configured ? MoDandanCredentials('a', 's', builtIn: builtIn) : null,
+          lookup: (_) async => const MoOnlineEpisodeRef(subjectId: 1, sort: 1),
+          sourceOf: (_) async => _FixedDanmakuSource(result!),
+        );
+        MoDanmakuSettingsTab.wanted.value = MoDanmakuSettingsTab.source;
+        await tester.pumpWidget(env.wrap(MoDanmakuSettingsPage(filterSwitch: _FakeFilter(), online: online)));
+        await tester.pumpAndSettle();
+        return online;
       }
-      // 屏蔽那一组：组标题「屏蔽」，说明在「屏蔽词」那一块下面；没有在线弹幕的入口。
-      expect(find.text('屏蔽'), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const ValueKey('mo-dm-words')), matching: find.text('含有这些词的弹幕不显示。写成 /…/ 的按正则匹配。')), findsOneWidget);
-      for (final text in <String>['在线弹幕', '弹弹play', '匹配弹幕', '插件']) {
-        expect(find.textContaining(text), findsNothing, reason: text);
+
+      testWidgets('开关默认开，说明写清发什么；转成简体默认开；写来源', (tester) async {
+        final online = await pump(tester);
+        expect(find.descendant(of: key('mo-dm-online'), matching: find.textContaining('只发送番剧的 Bangumi 条目号和弹弹play 的集编号，不发送文件名')), findsOneWidget);
+        expect(find.text('数据来源：弹弹play开放弹幕网络'), findsOneWidget);
+        expect((online.enabled, online.chConvert), (true, true));
+        expect(inRow('直连弹弹play'), findsOneWidget);
+        expect(inRow('用本机的弹弹play 密钥文件'), findsOneWidget);
+        await tester.tap(_switchIn(key('mo-dm-online')));
+        await tester.tap(_switchIn(key('mo-dm-chconvert')));
+        await tester.pumpAndSettle();
+        expect((online.enabled, online.chConvert), (false, false));
+      });
+
+      testWidgets('没有密钥文件：「没有配置」和原因，不带「网络设置」；开着时前面加黄点', (tester) async {
+        final online = await pump(tester, configured: false);
+        for (final on in [false, true]) {
+          await online.setEnabled(on);
+          await tester.pumpAndSettle();
+          expect(inRow('没有配置'), findsOneWidget);
+          expect(inRow('没有本机的密钥文件'), findsOneWidget);
+          expect(find.descendant(of: key('mo-dm-connection'), matching: find.byType(MoDotState)), on ? findsOneWidget : findsNothing);
+          expect(key('mo-dm-open-network'), findsNothing);
+        }
+        expect(find.textContaining('经摩多服务'), findsNothing);
+      });
+
+      testWidgets('用随摩多带的密钥：哪里都不提密钥', (tester) async {
+        final online = await pump(tester, builtIn: true, result: const MoDanmakuFetch.failed(MoDanmakuFailure.denied));
+        expect(inRow('直连弹弹play'), findsOneWidget);
+        expect(find.textContaining('密钥'), findsNothing);
+        await online.loadFor('x', install: (_) async {}, stillCurrent: () => true);
+        await tester.pumpAndSettle();
+        expect(inRow('弹弹play 拒绝了请求，电脑时间可能不对'), findsOneWidget);
+        expect(find.textContaining('密钥'), findsNothing);
+      });
+
+      testWidgets('上次没取到：换成原因；连不上才带「网络设置」', (tester) async {
+        for (final (failure, text, button) in [
+          (MoDanmakuFailure.unreachable, '连不上 api.dandanplay.net，可能需要代理', true),
+          (MoDanmakuFailure.denied, '弹弹play 拒绝了请求，密钥或电脑时间可能不对', false),
+          (MoDanmakuFailure.quota, '今天的在线弹幕次数用完了', false),
+          (MoDanmakuFailure.busy, '请求太频繁，稍后再试', false),
+          (MoDanmakuFailure.internal, '上次没有取到弹幕', false),
+        ]) {
+          await tester.pumpWidget(const SizedBox());
+          final online = await pump(tester, result: MoDanmakuFetch.failed(failure));
+          await online.setEnabled(true);
+          await online.loadFor('x', install: (_) async {}, stillCurrent: () => true);
+          await tester.pumpAndSettle();
+          expect(inRow(text), findsOneWidget, reason: text);
+          expect(inRow('直连弹弹play'), findsOneWidget);
+          expect(key('mo-dm-open-network'), button ? findsOneWidget : findsNothing);
+        }
+      });
+    });
+
+    group('弹幕的四个页签', () {
+      Finder key(String k) => find.byKey(ValueKey(k));
+
+      Future<(_Env, MoDanmakuStyle)> pump(WidgetTester tester, {_FakeFilter? filter, double width = 1440}) async {
+        await _size(tester, Size(width, 1400));
+        MoDanmakuFonts.existsOverride = (file) => file == 'simkai.ttf';
+        addTearDown(() => MoDanmakuFonts.existsOverride = null);
+        final env = _Env();
+        final style = MoDanmakuStyle();
+        await tester.pumpWidget(env.wrap(MoDanmakuSettingsPage(filterSwitch: filter ?? _FakeFilter(), style: style)));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        return (env, style);
       }
-      // 类型的顺序：滚动、顶部、底部。
-      final ys = ['mo-dm-scroll', 'mo-dm-top', 'mo-dm-bottom']
-          .map((k) => tester.getTopLeft(find.byKey(ValueKey(k))).dy)
-          .toList();
-      expect(ys, orderedEquals(List<double>.of(ys)..sort()));
-      // 合并重复在「显示」卡片里（在类型的上面）。
-      expect(tester.getTopLeft(find.byKey(const ValueKey('mo-dm-merge'))).dy, lessThan(ys.first));
 
-      await tester.tap(_switchIn(find.byKey(const ValueKey('mo-dm-top'))));
-      await tester.pumpAndSettle();
-      expect(env.video.calls, contains(('setBlockTopDanmaku', true)));
+      Future<void> tab(WidgetTester tester, String name) async {
+        await tester.tap(key('mo-dm-tab-$name'));
+        await tester.pumpAndSettle();
+      }
 
-      await tester.tap(_switchIn(find.byKey(const ValueKey('mo-dm-visible'))));
-      await tester.pumpAndSettle();
-      expect(env.video.calls, contains(('setDanmakuVisible', false)));
+      List<double> tops(WidgetTester tester, List<String> keys) => [for (final k in keys) tester.getTopLeft(key(k)).dy];
 
-      await _choose(
-        tester,
-        find.descendant(of: find.byKey(const ValueKey('mo-dm-area')), matching: find.text('满屏')),
-        '1/4 屏',
-      );
-      expect(env.video.calls, contains(('setDanmakuDisplayArea', 0.25)));
+      testWidgets('进来停在「样式」：显示弹幕、预览、六项；字体只列这台电脑上有的', (tester) async {
+        final (env, style) = await pump(tester);
+        final ys = tops(tester, [
+          'mo-dm-tabs', 'mo-dm-visible', 'mo-dm-preview', 'mo-dm-font', 'mo-dm-opacity', 'mo-dm-family', 'mo-dm-bold', 'mo-dm-outline', 'mo-dm-color'
+        ]);
+        expect(ys, orderedEquals(List<double>.of(ys)..sort()));
+        expect(find.text('播放时按 D 也能切换'), findsOneWidget);
+        expect(key('mo-dm-area'), findsNothing);
+        await tester.tap(_switchIn(key('mo-dm-visible')));
+        await _choose(tester, find.descendant(of: key('mo-dm-family'), matching: find.text('微软雅黑')), '楷体');
+        expect(find.text('宋体'), findsNothing);
+        await _choose(tester, find.descendant(of: key('mo-dm-outline'), matching: find.text('中')), '投影');
+        await tester.tap(_switchIn(key('mo-dm-bold')));
+        await tester.tap(find.text('白色'));
+        await tester.pumpAndSettle();
+        expect(env.video.calls, [
+          ('setDanmakuVisible', false),
+          ('setDanmakuFontFamily', 'KaiTi'),
+          ('setDanmakuOutline', MoDanmakuOutline.shadow),
+        ]);
+        expect((style.bold, style.white), (true, true));
+        final preview = tester.widget<MoDanmakuPreview>(find.byType(MoDanmakuPreview));
+        expect((preview.bold, preview.white), (true, true));
+        final p = await SharedPreferences.getInstance();
+        expect((p.getBool(MoDanmakuStyle.boldKey), p.getBool(MoDanmakuStyle.whiteKey)), (true, true));
 
-      // 恢复默认：只动四项。
-      env.video.calls.clear();
-      await tester.tap(find.byKey(const ValueKey('mo-dm-reset')));
-      await tester.pumpAndSettle();
-      expect(env.video.calls.map((c) => c.$1).toList(),
-          ['setDanmakuOpacity', 'setDanmakuFontSize', 'setDanmakuSpeedMultiplier', 'setDanmakuDisplayArea']);
-      expect(env.video.calls.map((c) => c.$2).toList(), [1.0, 0.0, 1.0, 1.0]);
+        env.video.calls.clear();
+        await tester.tap(key('mo-dm-reset-style'));
+        await tester.pumpAndSettle();
+        expect(env.video.calls, [
+          ('setDanmakuFontSize', 25.0),
+          ('setDanmakuOpacity', 0.8),
+          ('setDanmakuFontFamily', ''),
+          ('setDanmakuOutline', MoDanmakuOutline.medium),
+        ]);
+        expect((style.bold, style.white), (false, false));
+      });
 
-      // 屏蔽敏感词：背后是内置的过滤插件。
-      await tester.tap(_switchIn(find.byKey(const ValueKey('mo-dm-sensitive'))));
-      await tester.pumpAndSettle();
-      expect(filter.enabled, isFalse);
+      testWidgets('拖字号时预览跟着动，松手才存', (tester) async {
+        final (env, _) = await pump(tester);
+        double shown() => tester.widget<MoDanmakuPreview>(find.byType(MoDanmakuPreview)).fontSize;
+        final slider = find.descendant(of: key('mo-dm-font'), matching: find.byType(Slider));
+        expect(shown(), 25);
+        final drag = await tester.startGesture(tester.getCenter(slider));
+        await drag.moveBy(const Offset(30, 0));
+        await tester.pump();
+        expect(shown(), greaterThan(36));
+        expect(env.video.calls, isEmpty);
+        await drag.up();
+        await tester.pumpAndSettle();
+        expect(env.video.calls.single.$1, 'setDanmakuFontSize');
+      });
 
-      // 关掉自动载入：存成底座的「跳过弹幕匹配」。
-      await tester.tap(_switchIn(find.byKey(const ValueKey('mo-dm-autoload'))));
-      await tester.pumpAndSettle();
-      final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getBool('skip_danmaku_matching'), isTrue);
+      testWidgets('位置和速度：每一项改了都存，两个「恢复默认」各管各的', (tester) async {
+        final (env, style) = await pump(tester);
+        await tab(tester, 'position');
+        final ys = tops(tester, [
+          'mo-dm-preview', 'mo-dm-area', 'mo-dm-gap', 'mo-dm-max', 'mo-dm-stacking', 'mo-dm-keep-subtitles', 'mo-dm-speed', 'mo-dm-follow-rate', 'mo-dm-stay'
+        ]);
+        expect(ys, orderedEquals(List<double>.of(ys)..sort()));
+        await _choose(tester, find.descendant(of: key('mo-dm-area'), matching: find.text('满屏')), '半屏');
+        await tester.tap(find.text('宽松'));
+        await _choose(tester, find.descendant(of: key('mo-dm-max'), matching: find.text('不限')), '40 条');
+        await tester.tap(_switchIn(key('mo-dm-stacking')));
+        await tester.tap(_switchIn(key('mo-dm-keep-subtitles')));
+        await tester.tap(_switchIn(key('mo-dm-follow-rate')));
+        final stay = find.descendant(of: key('mo-dm-stay'), matching: find.byType(Slider));
+        await tester.tapAt(tester.getCenter(stay));
+        await tester.pumpAndSettle();
+        expect(env.video.calls, [('setDanmakuDisplayArea', 0.5), ('setDanmakuRowGap', 0.5), ('setDanmakuStacking', true)]);
+        expect((style.maxOnScreen, style.keepSubtitles, style.followRate, style.staySeconds), (40, false, false, 6));
+        expect(find.text('6 秒'), findsOneWidget);
+
+        env.video.calls.clear();
+        await tester.tap(key('mo-dm-reset-position'));
+        await tester.pumpAndSettle();
+        expect(env.video.calls, [('setDanmakuDisplayArea', 0.25), ('setDanmakuRowGap', 0.15), ('setDanmakuStacking', false)]);
+        expect((style.maxOnScreen, style.keepSubtitles, style.followRate, style.staySeconds), (0, true, false, 6), reason: '速度那一组不动');
+        env.video.calls.clear();
+        await tester.tap(key('mo-dm-reset-speed'));
+        await tester.pumpAndSettle();
+        expect(env.video.calls, [('setDanmakuSpeedMultiplier', 1.0)]);
+        expect((style.followRate, style.staySeconds), (true, 4));
+      });
+
+      testWidgets('屏蔽：类型三项（开 = 显示）、合并重复、敏感词、屏蔽词', (tester) async {
+        final filter = _FakeFilter();
+        final (env, _) = await pump(tester, filter: filter);
+        await tab(tester, 'block');
+        final ys = tops(tester, ['mo-dm-scroll', 'mo-dm-top', 'mo-dm-bottom', 'mo-dm-merge', 'mo-dm-sensitive', 'mo-dm-words']);
+        expect(ys, orderedEquals(List<double>.of(ys)..sort()));
+        expect(find.descendant(of: key('mo-dm-words'), matching: find.text('含有这些词的弹幕不显示。写成 /…/ 的按正则匹配。')), findsOneWidget);
+        for (final text in <String>['匹配弹幕', '插件']) {
+          expect(find.textContaining(text), findsNothing, reason: text);
+        }
+        await tester.tap(_switchIn(key('mo-dm-top')));
+        await tester.tap(_switchIn(key('mo-dm-merge')));
+        await tester.tap(_switchIn(key('mo-dm-sensitive')));   // 背后是内置的过滤插件
+        await tester.pumpAndSettle();
+        expect(env.video.calls, [('setBlockTopDanmaku', true), ('setMergeDanmaku', true)]);
+        expect(filter.enabled, isFalse);
+      });
+
+      testWidgets('来源：在线在前、本地在后；关掉自动载入存成底座的「跳过弹幕匹配」', (tester) async {
+        await pump(tester);
+        await tab(tester, 'source');
+        final ys = tops(tester, ['mo-dm-online', 'mo-dm-connection', 'mo-dm-chconvert', 'mo-dm-source', 'mo-dm-autoload']);
+        expect(ys, orderedEquals(List<double>.of(ys)..sort()));
+        await tester.tap(_switchIn(key('mo-dm-autoload')));
+        await tester.pumpAndSettle();
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getBool('skip_danmaku_matching'), isTrue);
+      });
+
+      testWidgets('别处点名要看「来源」：开着时换过去，没开时进来就停在那里；960 宽不溢出', (tester) async {
+        await pump(tester, width: 960);
+        MoDanmakuSettingsTab.wanted.value = MoDanmakuSettingsTab.source;
+        await tester.pumpAndSettle();
+        expect(key('mo-dm-online'), findsOneWidget);
+        expect(MoDanmakuSettingsTab.wanted.value, isNull);
+        await tester.pumpWidget(const SizedBox());
+        MoDanmakuSettingsTab.wanted.value = MoDanmakuSettingsTab.source;
+        await pump(tester, width: 960);
+        expect(key('mo-dm-online'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        await pump(tester, width: 960);
+        expect(key('mo-dm-visible'), findsOneWidget);
+        for (final t in MoDanmakuSettingsTab.values) {
+          await tab(tester, t.name);
+          expect(tester.takeException(), isNull, reason: t.label);
+        }
+      });
     });
 
     testWidgets('弹幕：屏蔽词能加能删；/…/ 存成底座的正则写法，写错了提示不加', (tester) async {
       await _size(tester, const Size(1440, 2400));
       final env = _Env();
+      MoDanmakuSettingsTab.wanted.value = MoDanmakuSettingsTab.block;
       await tester.pumpWidget(env.wrap(MoDanmakuSettingsPage(filterSwitch: _FakeFilter())));
       await tester.pumpAndSettle();
       Finder input() => find.descendant(
@@ -1037,6 +1222,13 @@ void main() {
       expect(MoSettingsRouter.leaveTo(AppPageIds.home), isFalse);
     });
   });
+}
+
+class _FixedDanmakuSource implements MoDanmakuSource {
+  const _FixedDanmakuSource(this.result);
+  final MoDanmakuFetch result;
+  @override
+  Future<MoDanmakuFetch> fetch(MoDanmakuQuery query, {bool Function()? wanted}) async => result;
 }
 
 class _FakeFilter extends ChangeNotifier implements MoDanmakuFilterSwitch {

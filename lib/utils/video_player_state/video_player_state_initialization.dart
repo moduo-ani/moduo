@@ -71,6 +71,8 @@ extension VideoPlayerStateInitialization on VideoPlayerState {
     await _loadDanmakuDisplayArea();
     await _loadDanmakuSpeedMultiplier();
     await _loadDanmakuDfmPlusTrackGap();
+    await MoDanmakuFonts.findUserFolder();
+    await MoDanmakuStyle.instance.load();
     await _loadRememberDanmakuOffset();
 
     // 加载播放速度设置

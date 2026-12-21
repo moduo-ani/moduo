@@ -38,8 +38,8 @@ class ModuoServices {
   /// `MoPlayProgressStore.attach` 装上。
   static Future<int?> Function(String path)? resumePosition;
 
-  /// 在线弹幕：正式版之前不做。关着时 Windows 上起播只找本机和 WebDAV 视频旁的同名
-  /// 弹幕文件，不走底座的在线识别和取弹幕（底座的弹弹play 客户端在摩多里没有服务器，这里连状态提示都不出）。
+  /// 底座那条在线弹幕的路：Windows 上不走（底座的弹弹play 客户端在摩多里没有服务器，这里连状态提示都不出）。
+  /// 起播先找本机和 WebDAV 视频旁的同名弹幕文件；在线弹幕走摩多自己的直连（`lib/moduo/danmaku/`），有自己的开关。
   static const bool onlineDanmakuEnabled = false;
 
   /// 现在这个平台上走不走在线弹幕（只管 Windows，其他平台照底座原样）。

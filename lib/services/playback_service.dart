@@ -101,7 +101,7 @@ class PlaybackService {
     // 摩多：从这里起播放层就盖上「正在打开」。
     MoPlayerOpening.instance.begin(item);
     final opening = MoPlayerOpening.instance.serial;
-    // 摩多：从想看 / 未标记开始播放 → 在看（MoTracking 装的处理）。
+    // 摩多：打开了一个视频，从头数放了多久（MoTracking 装的处理，真的看起来了才改「在看」）。
     MoPlaybackEvents.onStart?.call(item.videoPath);
     Provider.of<TabChangeNotifier>(context, listen: false)
         .changePage(AppPageIds.video);

@@ -1,5 +1,6 @@
 -- 摩多 17：浮件和缓冲中。
---   右下角，离右 24；控件出来时在控制条上方 16（离底 112），藏着时离底 24；几个同时在时往上叠，间距 8。
+--   右下角，离右 24，离底 112（控制条上方 16）；几个同时在时往上叠，间距 8。控件藏着时也在这里：藏着时放低的话，光标一
+--   过去控件就出来、浮件往上跳，按下去点到的是控制条上的键。
 --   跳过片头：高 40，内边距左 16、右 12，圆角 8，底 rgb(17,20,21) 86%、1px 白 10% 的边；「跳过片头」14 号、按键提示
 --     「S」（高 18、左右 5、11 号、1px 白 30% 的边、圆角 4、字白 72%）、skip_next 24。
 --   截图提示条：高 40，内边距左 16、右 6；「截图已保存」14 号加「打开」键（高 28、左右 12、圆角 6、白 10% 底、13 号）。
@@ -90,10 +91,9 @@ function ModuoFloat:render()
 	end
 
 	-- 右下角往上叠
-	local controls_shown = Elements.moduo_seekbar and Elements.moduo_seekbar.moduo_shown
 	-- 摩多 19：面板开着时离面板左边 16（面板浮在画面上，进去会被盖住）
 	local right = (display.moduo_avoid or 0) > 0 and moduo_free_right() - round(16 * s) or display.width - round(24 * s)
-	local by = display.height - round((controls_shown and 112 or 24) * s)
+	local by = display.height - round(112 * s)
 	local gap = round(8 * s)
 
 	local function box(w, h)

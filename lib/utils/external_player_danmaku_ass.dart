@@ -47,7 +47,7 @@ Future<String?> _generateAssViaDfmLayout(
         timeSeconds: item.timeSeconds,
         text: item.content,
         typeCode: item.mode.code,
-        colorArgb: _toArgbSigned(item.colorRgb),
+        colorArgb: _toArgbSigned(settings.white ? 0xFFFFFF : item.colorRgb),
         isMe: item.isMe,
       ));
     }
@@ -64,10 +64,13 @@ Future<String?> _generateAssViaDfmLayout(
       scrollDurationSeconds: settings.scrollDurationSeconds,
       allowStacking: settings.allowStacking,
       mergeDanmaku: settings.mergeDuplicates,
-      trackGapRatio: 0.15,
+      maxQuantity: settings.maxOnScreen > 0 ? settings.maxOnScreen : null,
+      trackGapRatio: settings.rowGap,
       outlineWidth: settings.outlineWidth,
       customFontBytes: null,
       blockWords: const [],
+      staticDurationSeconds: settings.stayingSeconds,
+      bottomReserve: settings.keepSubtitles ? 0.15 : 0.0,
     );
 
     final items = prepared.items
@@ -92,7 +95,7 @@ Future<String?> _generateAssViaDfmLayout(
       items,
       playResX: kAssPlayResX,
       playResY: kAssPlayResY,
-      settings: settings,
+      settings: settings.copyWith(fontSize: settings.fontSize * settings.fontScale),
     );
   } catch (error, stackTrace) {
     debugPrint('[ExtPlayer] DFM+ 布局路径失败, 将回退经典算法: $error');

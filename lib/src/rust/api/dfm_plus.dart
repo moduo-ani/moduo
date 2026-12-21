@@ -69,7 +69,9 @@ Future<DfmPlusPreparedLayout> dfmPlusPrepareLayoutFull(
         required double trackGapRatio,
         required double outlineWidth,
         Uint8List? customFontBytes,
-        required List<String> blockWords}) =>
+        required List<String> blockWords,
+        required double staticDurationSeconds,
+        required double bottomReserve}) =>
     RustLib.instance.api.crateApiDfmPlusDfmPlusPrepareLayoutFull(
         rawItems: rawItems,
         width: width,
@@ -84,7 +86,9 @@ Future<DfmPlusPreparedLayout> dfmPlusPrepareLayoutFull(
         trackGapRatio: trackGapRatio,
         outlineWidth: outlineWidth,
         customFontBytes: customFontBytes,
-        blockWords: blockWords);
+        blockWords: blockWords,
+        staticDurationSeconds: staticDurationSeconds,
+        bottomReserve: bottomReserve);
 
 /// Input danmaku item for layout preparation.
 class DfmPlusDanmakuItem {

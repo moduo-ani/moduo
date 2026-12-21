@@ -22,6 +22,7 @@ import 'package:nipaplay/moduo/tracking/mo_bangumi_sync.dart';
 import 'package:nipaplay/moduo/account/mo_account_page.dart';
 import 'package:nipaplay/moduo/moduo_services.dart';
 import 'package:nipaplay/moduo/download/anti_leech/mo_anti_leech.dart';
+import 'package:nipaplay/moduo/danmaku/mo_online_danmaku_service.dart';
 import 'package:nipaplay/moduo/download/mo_downloads.dart';
 import 'package:nipaplay/moduo/discover/mo_discover_page.dart';
 import 'package:nipaplay/moduo/discover/mikan/mo_mikan_client.dart';
@@ -1079,6 +1080,12 @@ class MoShellFrameState extends State<MoShellFrame> with SingleTickerProviderSta
     unawaited(MoBangumiSync.instance.attach());
     // 自动规则改了状态：出一条带「撤销」的提示条。
     MoTracking.instance.lastAuto.addListener(_onAutoTrack);
+    // 在线弹幕：播放中开、关或者改了转简体，正在放的这一集马上跟上。读设置本身不算改。
+    unawaited(MoOnlineDanmaku.instance.load().then((_) {
+      if (!mounted) return;
+      _onlineDanmaku = (MoOnlineDanmaku.instance.enabled, MoOnlineDanmaku.instance.chConvert);
+      MoOnlineDanmaku.instance.addListener(_onOnlineDanmakuChanged);
+    }));
     // 摩多自己的更新检查：有发布地址、开着「自动检查更新」时，启动以后满一天查一次；查到新版本出一次提示条。
     // 没有发布地址（现在的正式版）时什么都不做、不发请求。
     MoAppUpdates.instance.onAutoFound = _onAppUpdateFound;
@@ -1205,6 +1212,7 @@ class MoShellFrameState extends State<MoShellFrame> with SingleTickerProviderSta
     MoLargeScreenEntry.unregister(widget.onToggleLargeScreen);
     MoFileDrop.unregister(_handleDrop);
     MoTracking.instance.lastAuto.removeListener(_onAutoTrack);
+    MoOnlineDanmaku.instance.removeListener(_onOnlineDanmakuChanged);
     if (MoAppUpdates.instance.onAutoFound == _onAppUpdateFound) MoAppUpdates.instance.onAutoFound = null;
     if (MoAppUpdates.instance.onReady == _onAppUpdateReady) MoAppUpdates.instance.onReady = null;
     if (MoAppUpdates.instance.onApplied == _onAppUpdateApplied) MoAppUpdates.instance.onApplied = null;
@@ -2407,6 +2415,22 @@ class MoShellFrameState extends State<MoShellFrame> with SingleTickerProviderSta
         actionText: MoUpdateText.toastView,
         onAction: () => MoSettingsRouter.open(MoSettingsPageIds.about),
         duration: const Duration(days: 1));
+  }
+
+  (bool, bool) _onlineDanmaku = (true, true);
+
+  void _onOnlineDanmakuChanged() {
+    final service = MoOnlineDanmaku.instance;
+    final now = (service.enabled, service.chConvert);
+    if (now == _onlineDanmaku || !mounted) return;
+    _onlineDanmaku = now;
+    final vs = context.read<VideoPlayerState?>();
+    if (vs == null || !vs.hasVideo) return;
+    if (service.enabled) {
+      vs.moRefreshOnlineDanmaku();
+    } else {
+      vs.moRemoveOnlineDanmaku();
+    }
   }
 
   void _onAutoTrack() {

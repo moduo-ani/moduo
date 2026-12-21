@@ -319,4 +319,22 @@ void main() {
       final both = board(chapters(4, air: (i) => '2026-10-0$i'), files: [file(4)], tasks: [task(hash(3, 4), 4, group: '青柠译制组')]);
       expect(line(rowsOf(b, both, all: [a, b]).single), '1o 2o 3o 4a');
     });
+
+  // 动漫花园的磁链 `dn=` 是空的：真的 qBittorrent 拿到元数据以前，任务名就是 infohash。集号靠摩多加任务时写的 `ep:` 标签，不靠名字。
+  test('磁链没有名字、元数据还没到：自己那排是「下载中」，别的组那排是「别的版本在下」', () {
+    final a = group(1, '晨星字幕组', [for (var e = 1; e <= 3; e++) row(1, '晨星字幕组', '0$e')]);
+    final b = group(2, '纸鸢字幕社', [for (var e = 1; e <= 3; e++) row(2, '纸鸢字幕社', '0$e')]);
+    MoQbitTorrent bare(int ep) => MoQbitTorrent.fromJson(hash(2, ep), {
+          'name': hash(2, ep),
+          'state': 'metaDL',
+          'progress': 0,
+          'dlspeed': 0,
+          'completion_on': 0,
+          'tags': 'moduo,bgm:1,ep:$ep',
+        });
+    final tasks = [bare(1), bare(2)];
+    final x = board(chapters(3, air: (i) => '2026-10-0$i'), tasks: tasks);
+    expect(line(rowsOf(b, x, all: [a, b], tasks: tasks).single), '1> 2> 3o');
+    expect(line(rowsOf(a, x, all: [a, b], tasks: tasks).single), '1b 2b 3o');
+  });
 }

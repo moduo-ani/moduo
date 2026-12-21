@@ -59,6 +59,26 @@ class AssExportSettings {
   /// 阴影样式。
   final AssShadowStyle shadowStyle;
 
+  final bool bold;
+
+  /// 都画成白色。
+  final bool white;
+
+  /// 同一刻最多几条（各种类型一起算），0 = 不限。
+  final int maxOnScreen;
+
+  /// 画面最下面留给字幕，底部弹幕从那条线往上排。
+  final bool keepSubtitles;
+
+  /// 顶部、底部弹幕显示多久（秒）。
+  final double stayingSeconds;
+
+  /// 两行之间空多少（占行高的几分之几）。
+  final double rowGap;
+
+  /// 写进轨道的字号再乘这个：同一个字号，各种字体画出来的字不一样大，乘完都和微软雅黑一样大。
+  final double fontScale;
+
   const AssExportSettings({
     required this.fontSize,
     this.opacity = 1.0,
@@ -71,6 +91,13 @@ class AssExportSettings {
     this.outlineStyle = AssOutlineStyle.stroke,
     this.outlineWidth = 1.0,
     this.shadowStyle = AssShadowStyle.none,
+    this.bold = false,
+    this.white = false,
+    this.maxOnScreen = 0,
+    this.keepSubtitles = true,
+    this.stayingSeconds = 4.0,
+    this.rowGap = 0.15,
+    this.fontScale = 1,
   });
 
   AssExportSettings copyWith({
@@ -85,6 +112,13 @@ class AssExportSettings {
     AssOutlineStyle? outlineStyle,
     double? outlineWidth,
     AssShadowStyle? shadowStyle,
+    bool? bold,
+    bool? white,
+    int? maxOnScreen,
+    bool? keepSubtitles,
+    double? stayingSeconds,
+    double? rowGap,
+    double? fontScale,
   }) {
     return AssExportSettings(
       fontSize: fontSize ?? this.fontSize,
@@ -99,6 +133,13 @@ class AssExportSettings {
       outlineStyle: outlineStyle ?? this.outlineStyle,
       outlineWidth: outlineWidth ?? this.outlineWidth,
       shadowStyle: shadowStyle ?? this.shadowStyle,
+      bold: bold ?? this.bold,
+      white: white ?? this.white,
+      maxOnScreen: maxOnScreen ?? this.maxOnScreen,
+      keepSubtitles: keepSubtitles ?? this.keepSubtitles,
+      stayingSeconds: stayingSeconds ?? this.stayingSeconds,
+      rowGap: rowGap ?? this.rowGap,
+      fontScale: fontScale ?? this.fontScale,
     );
   }
 
@@ -116,6 +157,12 @@ class AssExportSettings {
         'outlineStyle: $outlineStyle \n'
         'outlineWidth: $outlineWidth \n'
         'shadowStyle: $shadowStyle \n'
+        'bold: $bold \n'
+        'white: $white \n'
+        'maxOnScreen: $maxOnScreen \n'
+        'keepSubtitles: $keepSubtitles \n'
+        'stayingSeconds: $stayingSeconds \n'
+        'rowGap: $rowGap \n'
         '}';
     return res;
   }
@@ -164,6 +211,7 @@ String convertDanmakuToAss(
 
   final buffer = StringBuffer();
   _writeHeader(buffer, assFontSize, styleName, outline, shadowDepth, backColour,
+      bold: settings.bold,
       playResX: kAssPlayResX, playResY: kAssPlayResY);
 
   // 解析 + 偏移 + 排序
@@ -551,6 +599,7 @@ void _writeHeader(
   (String, String) outline,
   String shadowDepth,
   String backColour, {
+  required bool bold,
   required int playResX,
   required int playResY,
 }) {
@@ -584,7 +633,7 @@ void _writeHeader(
     final alignment = entry[1];
     buffer.writeln('Style: $name,$fontName,${fontSize.toStringAsFixed(1)},'
         '$primary,$primary,$outlineColor,$backColour,'
-        '0,0,0,0,100,100,0,0,$borderStyle,$outlineW,$shadowDepth,'
+        '${bold ? -1 : 0},0,0,0,100,100,0,0,$borderStyle,$outlineW,$shadowDepth,'
         '$alignment,0,0,0,1');
   }
   buffer.writeln();
@@ -678,6 +727,7 @@ String convertDanmakuToAssFromPrepared(
 
   final buffer = StringBuffer();
   _writeHeader(buffer, assFontSize, styleName, outline, shadowDepth, backColour,
+      bold: settings.bold,
       playResX: playResX, playResY: playResY);
 
   buffer.writeln('[Events]');
@@ -745,5 +795,6 @@ rust_ass.RustAssExportSettings _toRustSettings(AssExportSettings settings) {
     outlineStyle: settings.outlineStyle.index,
     outlineWidth: settings.outlineWidth,
     shadowStyle: settings.shadowStyle.index,
+    bold: settings.bold,
   );
 }

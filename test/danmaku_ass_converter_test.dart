@@ -44,6 +44,16 @@ void main() {
       expect(dialogues[1], endsWith('top'));
     });
 
+    test('bold goes into the style line', () {
+      String style(bool bold) => RegExp(r'^Style: Danmaku,.*$', multiLine: true)
+          .firstMatch(convertDanmakuToAss(const [
+            {'time': 1.0, 'content': 'x', 'type': 'scroll'},
+          ], AssExportSettings(fontSize: 24, bold: bold)))!
+          .group(0)!;
+      expect(style(false).split(',')[7], '0');
+      expect(style(true).split(',')[7], '-1');
+    });
+
     test('applies opacity to text outline and shadow together', () {
       const settings = AssExportSettings(
         fontSize: 24,

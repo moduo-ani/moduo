@@ -4146,6 +4146,120 @@ abstract class AppLocalizations {
   /// **'这个文件里没有弹幕'**
   String get moPDanmakuFileEmpty;
 
+  /// No description provided for @moPOnlineLoadedOsd.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count} 条弹幕 · 来自弹弹play开放弹幕网络'**
+  String moPOnlineLoadedOsd(String count);
+
+  /// No description provided for @moPOnlineEpisode.
+  ///
+  /// In zh, this message translates to:
+  /// **'第 {number} 集'**
+  String moPOnlineEpisode(String number);
+
+  /// No description provided for @moPOnlineLoading.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在取弹幕'**
+  String get moPOnlineLoading;
+
+  /// No description provided for @moPOnlineNotMatched.
+  ///
+  /// In zh, this message translates to:
+  /// **'弹弹play 上没有找到这一集'**
+  String get moPOnlineNotMatched;
+
+  /// No description provided for @moPOnlineNotRecognized.
+  ///
+  /// In zh, this message translates to:
+  /// **'这一集没认出来，取不到'**
+  String get moPOnlineNotRecognized;
+
+  /// No description provided for @moPOnlineRecognitionOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'联网识别关着，认不出这一集'**
+  String get moPOnlineRecognitionOff;
+
+  /// No description provided for @moPOnlineNotConfigured.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有配置，取不到'**
+  String get moPOnlineNotConfigured;
+
+  /// No description provided for @moPOnlineUnreachable.
+  ///
+  /// In zh, this message translates to:
+  /// **'连不上 {host}'**
+  String moPOnlineUnreachable(String host);
+
+  /// No description provided for @moPOnlineDenied.
+  ///
+  /// In zh, this message translates to:
+  /// **'弹弹play 拒绝了请求，密钥或电脑时间可能不对'**
+  String get moPOnlineDenied;
+
+  /// No description provided for @moPOnlineQuota.
+  ///
+  /// In zh, this message translates to:
+  /// **'今天的在线弹幕次数用完了'**
+  String get moPOnlineQuota;
+
+  /// No description provided for @moPOnlineServer.
+  ///
+  /// In zh, this message translates to:
+  /// **'弹弹play 那边出错了，稍后再试'**
+  String get moPOnlineServer;
+
+  /// No description provided for @moPOnlineDeniedClock.
+  ///
+  /// In zh, this message translates to:
+  /// **'弹弹play 拒绝了请求，电脑时间可能不对'**
+  String get moPOnlineDeniedClock;
+
+  /// No description provided for @moPOnlineBusy.
+  ///
+  /// In zh, this message translates to:
+  /// **'请求太频繁，稍后再试'**
+  String get moPOnlineBusy;
+
+  /// No description provided for @moPOnlineInternal.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有取到弹幕'**
+  String get moPOnlineInternal;
+
+  /// No description provided for @moPOnlineHidden.
+  ///
+  /// In zh, this message translates to:
+  /// **'弹幕没有显示，打开后再取'**
+  String get moPOnlineHidden;
+
+  /// No description provided for @moPOnlineOff.
+  ///
+  /// In zh, this message translates to:
+  /// **'在线弹幕关着'**
+  String get moPOnlineOff;
+
+  /// No description provided for @moPOnlineOpen.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开'**
+  String get moPOnlineOpen;
+
+  /// No description provided for @moPOnlineOpenTip.
+  ///
+  /// In zh, this message translates to:
+  /// **'只发送 Bangumi 条目号和弹弹play 的集编号，不发送文件名'**
+  String get moPOnlineOpenTip;
+
+  /// No description provided for @moPGoSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'去设置'**
+  String get moPGoSettings;
+
   /// No description provided for @moPDanmakuDisplayGroup.
   ///
   /// In zh, this message translates to:
@@ -4161,7 +4275,7 @@ abstract class AppLocalizations {
   /// No description provided for @moPDanmakuSpeed.
   ///
   /// In zh, this message translates to:
-  /// **'速度'**
+  /// **'弹幕速度'**
   String get moPDanmakuSpeed;
 
   /// No description provided for @moPDisplayArea.
@@ -4187,6 +4301,54 @@ abstract class AppLocalizations {
   /// In zh, this message translates to:
   /// **'满屏'**
   String get moPAreaFull;
+
+  /// No description provided for @moPAreaHalf.
+  ///
+  /// In zh, this message translates to:
+  /// **'半屏'**
+  String get moPAreaHalf;
+
+  /// No description provided for @moPDanmakuTypes.
+  ///
+  /// In zh, this message translates to:
+  /// **'类型'**
+  String get moPDanmakuTypes;
+
+  /// No description provided for @moPDanmakuScroll.
+  ///
+  /// In zh, this message translates to:
+  /// **'滚动'**
+  String get moPDanmakuScroll;
+
+  /// No description provided for @moPDanmakuTop.
+  ///
+  /// In zh, this message translates to:
+  /// **'顶部'**
+  String get moPDanmakuTop;
+
+  /// No description provided for @moPDanmakuBottom.
+  ///
+  /// In zh, this message translates to:
+  /// **'底部'**
+  String get moPDanmakuBottom;
+
+  /// No description provided for @moPDanmakuNoTypes.
+  ///
+  /// In zh, this message translates to:
+  /// **'都不显示'**
+  String get moPDanmakuNoTypes;
+
+  /// No description provided for @moPMoreDanmakuSettings.
+  ///
+  /// In zh, this message translates to:
+  /// **'更多弹幕设置'**
+  String get moPMoreDanmakuSettings;
+
+  /// No description provided for @moPListSeparator.
+  ///
+  /// In zh, this message translates to:
+  /// **'、'**
+  String get moPListSeparator;
 
   /// No description provided for @moPResetDefaults.
   ///

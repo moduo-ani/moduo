@@ -697,6 +697,30 @@ class _FakeModel extends ChangeNotifier implements MoPlayerModel {
   }
 
   @override
+  bool blockScrollDanmaku = false;
+  @override
+  Future<void> setBlockScrollDanmaku(bool value) async {
+    blockScrollDanmaku = value;
+    notifyListeners();
+  }
+
+  @override
+  bool blockTopDanmaku = false;
+  @override
+  Future<void> setBlockTopDanmaku(bool value) async {
+    blockTopDanmaku = value;
+    notifyListeners();
+  }
+
+  @override
+  bool blockBottomDanmaku = true;
+  @override
+  Future<void> setBlockBottomDanmaku(bool value) async {
+    blockBottomDanmaku = value;
+    notifyListeners();
+  }
+
+  @override
   List<MoDanmakuTrack> get moDanmakuTracks => danmakuTracks;
   @override
   void toggleDanmakuTrack(String trackId, bool enabled) {
@@ -717,6 +741,8 @@ class _FakeModel extends ChangeNotifier implements MoPlayerModel {
     notifyListeners();
   }
 
+  @override
+  void moRefreshOnlineDanmaku() {}
   @override
   Future<int> moLoadDanmakuFile(String path) async {
     loadedDanmakuFiles.add(path);

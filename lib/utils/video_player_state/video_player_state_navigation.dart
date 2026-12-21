@@ -1519,6 +1519,12 @@ extension VideoPlayerStateNavigation on VideoPlayerState {
               }
             }
 
+            // 摩多：画面在走，给追番数放了多久（MoTracking 装的处理）
+            if (_currentVideoPath != null) {
+              MoPlaybackEvents.onPlaying?.call(
+                  _currentVideoPath!, playerPosition, playerDuration);
+            }
+
             // 每10秒更新一次观看记录（使用分桶去抖，避免在窗口内重复调用）
             final int currentBucket = _position.inMilliseconds ~/ 10000;
             if (currentBucket != _lastHistoryUpdateBucket) {

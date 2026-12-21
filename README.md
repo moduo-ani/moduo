@@ -6,6 +6,10 @@
 
 还在开发中，没有正式版。
 
+在线弹幕接入了弹弹play开放弹幕网络（[www.dandanplay.com](https://www.dandanplay.com)）。播放认出来的集时直接从那里取弹幕，只发送番剧的
+Bangumi 条目号和弹弹play 的集编号；可以在 设置 › 弹幕 里关掉。用到的密钥不在仓库里，自己构建时要用自己申请的，填法见
+[docs/dandanplay-app.sample.json](docs/dandanplay-app.sample.json)，放到 `%APPDATA%\moduo\dandanplay-app.json`。
+
 ## 许可证
 
 - 摩多以 [AGPL-3.0](LICENSE) 发布。

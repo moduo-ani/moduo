@@ -2,11 +2,10 @@
 // lib/services/danmaku/danmaku_service.dart
 // 处理弹幕相关的服务, 包括弹幕的加载, 保存, 导出等功能.
 
+import 'package:nipaplay/moduo/danmaku/mo_danmaku_style.dart';
 import 'package:nipaplay/models/danmaku/danmaku_item.dart';
 import 'package:nipaplay/models/danmaku/style.dart';
 import 'package:nipaplay/services/dandanplay_service.dart';
-import 'package:nipaplay/utils/danmaku/style.dart';
-import 'package:nipaplay/utils/danmaku_ass_converter.dart';
 import 'package:nipaplay/utils/external_player_danmaku_ass.dart';
 import 'package:nipaplay/utils/globals.dart' as globals;
 import 'package:nipaplay/utils/video_player_state.dart';
@@ -96,28 +95,7 @@ class DanmakuService {
     final vps = Provider.of<VideoPlayerState>(context, listen: false);
 
     // 从 [VideoPlayerState] 当前渲染设置构造 ASS 导出设置.
-    final assSettings = AssExportSettings(
-      fontSize: vps.actualDanmakuFontSize,
-      opacity: vps.danmakuOpacity,
-      displayArea: vps.danmakuDisplayArea,
-      scrollDurationSeconds: vps.danmakuScrollDurationSeconds,
-      timeOffsetSeconds: vps.manualDanmakuOffset + vps.autoDanmakuOffset,
-      mergeDuplicates: vps.mergeDanmaku,
-      allowStacking: vps.danmakuStacking,
-      fontFamily: vps.danmakuFontFamily,
-      outlineStyle: switch (vps.danmakuOutlineStyle) {
-        DanmakuOutlineStyle.none => AssOutlineStyle.none,
-        DanmakuOutlineStyle.stroke => AssOutlineStyle.stroke,
-        DanmakuOutlineStyle.uniform => AssOutlineStyle.uniform,
-      },
-      outlineWidth: vps.next2DanmakuOutlineWidth,
-      shadowStyle: switch (vps.danmakuShadowStyle) {
-        DanmakuShadowStyle.none => AssShadowStyle.none,
-        DanmakuShadowStyle.soft => AssShadowStyle.soft,
-        DanmakuShadowStyle.medium => AssShadowStyle.medium,
-        DanmakuShadowStyle.strong => AssShadowStyle.strong,
-      },
-    );
+    final assSettings = MoDanmakuStyle.instance.settingsOf(vps);
 
     return generateExternalPlayerDanmakuAss(danmakuItemSet.toList(growable: false), assSettings);
   }

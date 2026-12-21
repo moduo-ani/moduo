@@ -331,7 +331,7 @@ extension VideoPlayerStatePreferences on VideoPlayerState {
   // 加载弹幕不透明度
   Future<void> _loadDanmakuOpacity() async {
     final prefs = await SharedPreferences.getInstance();
-    _danmakuOpacity = prefs.getDouble(SettingsKeys.danmakuOpacity) ?? 1.0;
+    _danmakuOpacity = prefs.getDouble(SettingsKeys.danmakuOpacity) ?? MoDanmakuDefaults.opacity;
     _notifyListeners();
   }
 
@@ -369,6 +369,7 @@ extension VideoPlayerStatePreferences on VideoPlayerState {
         unawaited(player.setNativeDanmakuEnabled(visible));
       }
       _notifyListeners();
+      if (visible) _moDanmakuShown();
     }
     // 即使内存值相同也保存显式选择，避免启动默认值掩盖旧存档。
     final prefs = await SharedPreferences.getInstance();
@@ -1475,18 +1476,13 @@ extension VideoPlayerStatePreferences on VideoPlayerState {
     return DanmakuOutlineStyle.values[index];
   }
 
-  DanmakuOutlineStyle get _defaultDanmakuOutlineStyle =>
-      globals.isMobilePlatform
-          ? DanmakuOutlineStyle.stroke
-          : DanmakuOutlineStyle.uniform;
+  DanmakuOutlineStyle get _defaultDanmakuOutlineStyle => MoDanmakuDefaults.outline.style;
 
   DanmakuShadowStyle _resolveDanmakuShadowStyle(int? index) {
     if (index == null ||
         index < 0 ||
         index >= DanmakuShadowStyle.values.length) {
-      return globals.isMobilePlatform
-          ? DanmakuShadowStyle.none
-          : DanmakuShadowStyle.strong;
+      return MoDanmakuDefaults.outline.shadowStyle;
     }
     return DanmakuShadowStyle.values[index];
   }
@@ -1740,6 +1736,19 @@ extension VideoPlayerStatePreferences on VideoPlayerState {
     );
   }
 
+  /// 描边样式、粗细、阴影一起换（设置 › 弹幕的「描边」是这三项合成的一项），只通知一次。[width] 空着不动粗细。
+  Future<void> moSetDanmakuOutline(DanmakuOutlineStyle style, double? width, DanmakuShadowStyle shadow) async {
+    _danmakuOutlineStyle = style;
+    if (width != null) _next2DanmakuOutlineWidth = _sanitizeNext2DanmakuOutlineWidth(width);
+    _danmakuShadowStyle = shadow;
+    _syncErikaDanmakuConfig();
+    _notifyListeners();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(SettingsKeys.danmakuOutlineStyle, style.index);
+    await prefs.setDouble(SettingsKeys.next2DanmakuOutlineWidth, _next2DanmakuOutlineWidth);
+    await prefs.setInt(SettingsKeys.danmakuShadowStyle, shadow.index);
+  }
+
   Future<void> setDanmakuShadowStyle(DanmakuShadowStyle style) async {
     if (_danmakuShadowStyle == style) {
       return;
@@ -1766,7 +1775,7 @@ extension VideoPlayerStatePreferences on VideoPlayerState {
   double get actualDanmakuFontSize {
     if (danmakuFontSize <= 0) {
       // 使用默认值
-      return globals.isPhone ? 20.0 : 30.0;
+      return globals.isPhone ? 20.0 : MoDanmakuDefaults.fontSize;
     }
     return danmakuFontSize;
   }
@@ -2689,7 +2698,7 @@ extension VideoPlayerStatePreferences on VideoPlayerState {
   Future<void> _loadDanmakuDisplayArea() async {
     final prefs = await SharedPreferences.getInstance();
     _danmakuDisplayArea =
-        prefs.getDouble(SettingsKeys.danmakuDisplayArea) ?? 1.0;
+        prefs.getDouble(SettingsKeys.danmakuDisplayArea) ?? MoDanmakuDefaults.displayArea;
     _notifyListeners();
   }
 
@@ -2757,7 +2766,7 @@ extension VideoPlayerStatePreferences on VideoPlayerState {
   Future<void> _loadDanmakuDfmPlusTrackGap() async {
     final prefs = await SharedPreferences.getInstance();
     _danmakuDfmPlusTrackGap =
-        prefs.getDouble(SettingsKeys.danmakuDfmPlusTrackGap) ?? 0.15;
+        prefs.getDouble(SettingsKeys.danmakuDfmPlusTrackGap) ?? MoDanmakuDefaults.rowGap;
     _notifyListeners();
   }
 

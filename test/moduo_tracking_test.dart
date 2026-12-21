@@ -8,6 +8,7 @@ import 'package:nipaplay/moduo/library/mo_library_recognition.dart';
 import 'package:nipaplay/moduo/library/mo_library_recognition_store.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feed_store.dart';
 import 'package:nipaplay/moduo/tracking/mo_playback_events.dart';
+import 'package:nipaplay/moduo/tracking/mo_played_meter.dart';
 import 'package:nipaplay/moduo/tracking/mo_tracking.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -70,7 +71,7 @@ void main() {
       await again.db.close();
     });
 
-    test('升级失败：把备份拷回去，原来的数据一点不少', () async {
+    test('升级失败：回滚，原来的数据一点不少', () async {
       final path = '${tmp.path}/subscriptions.db';
       // 一份坏的 v5：版本号写着 5，表却缺了 follows。
       final db = await databaseFactoryFfi.openDatabase(path,
@@ -223,7 +224,7 @@ void main() {
     });
 
     group('自动规则', () {
-      test('从想看或未标记开始播放 → 在看；已经在看、看过的不动；能撤销（时间、来源一起恢复）', () async {
+      test('想看或未标记的看起来了 → 在看；已经在看、看过的不动；能撤销（时间、来源一起恢复）', () async {
         final c = (await t.onPlaybackStarted(1))!;
         expect((c.kind, c.from, c.to), ('started', 0, 3));
         expect(t.lastAuto.value, same(c));
@@ -302,29 +303,144 @@ void main() {
       expect((await t.backfillFromHistory(history: history, files: files)).skipped, isTrue);
     });
 
-    test('播放的钩子：开始播认出来的文件 → 在看；进度到看完 → 标这一集；认不出的文件不动', () async {
-      final names = MoLibraryNames()
-        ..debugSet([
-          const MoRecognizedFileRow(playablePath: 'D:\\Anime\\Kusuriya\\4.mkv', subjectId: 1, seriesTitle: '药屋', episodeId: 104, episodeNumber: 4),
-        ]);
-      final hooked = MoTracking(
-          store: () async => store, clock: () => now, episodesOf: (id) async => episodes[id], subjectOf: (id) async => subjects[id], names: names);
-      await hooked.backfillFromHistory(history: const [], files: const []);
-      await hooked.attach();
-      MoPlaybackEvents.onStart!('D:\\Unknown\\x.mkv');
-      MoPlaybackEvents.onStart!('D:\\Anime\\Kusuriya\\4.mkv');
-      MoPlaybackEvents.onProgress!('D:\\Anime\\Kusuriya\\4.mkv', 600000, 1440000, 0.4);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      var r = await hooked.record(1);
-      expect(r.collection, MoCollection.doing);
-      expect(r.watched, isEmpty);
-      MoPlaybackEvents.onProgress!('D:\\Anime\\Kusuriya\\4.mkv', 1430000, 1440000, 0.99);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-      r = await hooked.record(1);
-      expect(r.watched, {104});
-      expect(r.epStatus, 4);
-      MoPlaybackEvents.onStart = null;
-      MoPlaybackEvents.onProgress = null;
+    group('播放的钩子', () {
+      const ep4 = 'D:\\Anime\\Kusuriya\\4.mkv';
+      const ep5 = 'D:\\Anime\\Kusuriya\\5.mkv';
+      const short = 'D:\\Anime\\Short\\1.mkv';
+      const full = 1440000;
+      var ms = 0;
+      late MoTracking hooked;
+
+      setUp(() async {
+        ms = 0;
+        subjects[3] = const MoBgmSubject(id: 3, name: 's', nameCn: '短片', eps: 1);
+        final names = MoLibraryNames()
+          ..debugSet([
+            const MoRecognizedFileRow(playablePath: ep4, subjectId: 1, seriesTitle: '药屋', episodeId: 104, episodeNumber: 4),
+            const MoRecognizedFileRow(playablePath: ep5, subjectId: 1, seriesTitle: '药屋', episodeId: 105, episodeNumber: 5),
+            const MoRecognizedFileRow(playablePath: short, subjectId: 3, seriesTitle: '短片', episodeId: 301, episodeNumber: 1),
+          ]);
+        hooked = MoTracking(
+            store: () async => store,
+            clock: () => now,
+            episodesOf: (id) async => episodes[id],
+            subjectOf: (id) async => subjects[id],
+            names: names,
+            meter: MoPlayedMeter(clockMs: () => ms));
+        await hooked.backfillFromHistory(history: const [], files: const []);
+        await hooked.attach();
+      });
+      tearDown(() {
+        MoPlaybackEvents.onStart = null;
+        MoPlaybackEvents.onPlaying = null;
+        MoPlaybackEvents.onProgress = null;
+      });
+
+      Future<MoTrackRecord> settled([int id = 1]) async {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        return hooked.record(id);
+      }
+
+      // 从 [from] 起连着放 [seconds] 秒，一秒报一次；返回放到哪
+      int play(String path, int seconds, {int from = 0, int duration = full}) {
+        MoPlaybackEvents.onPlaying!(path, from, duration);
+        for (var i = 1; i <= seconds; i++) {
+          ms += 1000;
+          MoPlaybackEvents.onPlaying!(path, from + i * 1000, duration);
+        }
+        return from + seconds * 1000;
+      }
+
+      test('打开就退、放 3 秒就退 → 不动，也不记待推', () async {
+        MoPlaybackEvents.onStart!(ep4);
+        expect((await settled()).collection, MoCollection.none);
+        play(ep4, 3);
+        expect((await settled()).collection, MoCollection.none);
+        expect(await store.db.query('follows'), isEmpty);
+        expect(hooked.lastAuto.value, isNull);
+      });
+
+      test('放满 60 秒 → 在看，只报一次；59 秒还不动', () async {
+        await hooked.setCollection(1, MoCollection.wish);
+        MoPlaybackEvents.onStart!(ep4);
+        final at = play(ep4, 59);
+        expect((await settled()).collection, MoCollection.wish);
+        play(ep4, 1, from: at);
+        final r = await settled();
+        expect(r.collection, MoCollection.doing);
+        expect(r.watched, isEmpty);
+        final c = hooked.lastAuto.value!;
+        expect((c.kind, c.from, c.to), ('started', MoCollection.wish, MoCollection.doing));
+        await hooked.undo(c.snapshot);
+        play(ep4, 120, from: at + 1000);
+        expect((await settled()).collection, MoCollection.wish, reason: '撤销以后，这一次接着放不再改');
+      });
+
+      test('从 8:20 续播也要再放满 60 秒', () async {
+        MoPlaybackEvents.onStart!(ep4);
+        final at = play(ep4, 30, from: 500000);
+        expect((await settled()).collection, MoCollection.none);
+        play(ep4, 30, from: at);
+        expect((await settled()).collection, MoCollection.doing);
+      });
+
+      test('拖进度条、暂停的时间不算', () async {
+        MoPlaybackEvents.onStart!(ep4);
+        play(ep4, 10);
+        play(ep4, 10, from: 700000); // 往后拖
+        play(ep4, 10, from: 100000); // 往回拖
+        ms += 600000; // 暂停 10 分钟
+        play(ep4, 10, from: 111000);
+        expect((await settled()).collection, MoCollection.none);
+        play(ep4, 25, from: 121000);
+        expect((await settled()).collection, MoCollection.doing);
+      });
+
+      test('中途换片、重新打开都从头算，同一部番的两集也不加在一起', () async {
+        MoPlaybackEvents.onStart!(ep4);
+        play(ep4, 40);
+        play(ep5, 40); // 直接换片，没有经过「打开」
+        MoPlaybackEvents.onStart!(ep5);
+        play(ep5, 40, from: 40000);
+        expect((await settled()).collection, MoCollection.none);
+      });
+
+      test('打开以前看完的一集：旧进度写回来不算这次看完，状态不动；接着片尾放几秒也不算', () async {
+        MoPlaybackEvents.onStart!(ep4);
+        MoPlaybackEvents.onProgress!(ep4, 1430000, full, 0.99);
+        play(ep4, 3);
+        final r = await settled();
+        expect(r.collection, MoCollection.none);
+        expect(r.watched, {104});
+        MoPlaybackEvents.onStart!(ep4);
+        play(ep4, 5, from: 1430000);
+        expect((await settled()).collection, MoCollection.none);
+      });
+
+      test('不到 60 秒的短片放到片尾也算；只有这一集的直接是看过，「在看」不会盖掉它', () async {
+        MoPlaybackEvents.onStart!(short);
+        play(short, 38, duration: 40000);
+        MoPlaybackEvents.onProgress!(short, 38000, 40000, 0.95);
+        final r = await settled(3);
+        expect(r.collection, MoCollection.done);
+        expect(r.watched, {301});
+      });
+
+      test('看完一集 → 标这一集；认不出的文件不动', () async {
+        MoPlaybackEvents.onStart!('D:\\Unknown\\x.mkv');
+        play('D:\\Unknown\\x.mkv', 90);
+        expect((await settled()).collection, MoCollection.none);
+        MoPlaybackEvents.onStart!(ep4);
+        play(ep4, 60, from: 500000);
+        MoPlaybackEvents.onProgress!(ep4, 600000, full, 0.4);
+        var r = await settled();
+        expect(r.collection, MoCollection.doing);
+        expect(r.watched, isEmpty);
+        MoPlaybackEvents.onProgress!(ep4, 1430000, full, 0.99);
+        r = await settled();
+        expect(r.watched, {104});
+        expect(r.epStatus, 4);
+      });
     });
 
     test('计数', () async {

@@ -137,6 +137,7 @@ class RustAssExportSettings {
 
   /// 0 = none, 1 = soft, 2 = medium, 3 = strong.
   final int shadowStyle;
+  final bool bold;
 
   const RustAssExportSettings({
     required this.fontSize,
@@ -149,6 +150,7 @@ class RustAssExportSettings {
     required this.outlineStyle,
     required this.outlineWidth,
     required this.shadowStyle,
+    required this.bold,
   });
 
   @override
@@ -162,7 +164,8 @@ class RustAssExportSettings {
       fontFamily.hashCode ^
       outlineStyle.hashCode ^
       outlineWidth.hashCode ^
-      shadowStyle.hashCode;
+      shadowStyle.hashCode ^
+      bold.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -178,7 +181,8 @@ class RustAssExportSettings {
           fontFamily == other.fontFamily &&
           outlineStyle == other.outlineStyle &&
           outlineWidth == other.outlineWidth &&
-          shadowStyle == other.shadowStyle;
+          shadowStyle == other.shadowStyle &&
+          bold == other.bold;
 }
 
 class RustPreparedDanmakuInput {

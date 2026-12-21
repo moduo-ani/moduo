@@ -1,1249 +1,579 @@
-/// Track-based collision avoidance layout engine.
-/// Inspired by Next2's track + compaction approach for correct pre-computed layout.
-///
-/// Key design: per-type track arrays storing lightweight collision records,
-/// compact expired items before each placement, assign to first non-colliding track,
-/// compute Y from track index.
-use smallvec::SmallVec;
+//! Where each comment goes: scrolling, top and bottom comments share one set of rows, nothing is drawn over anything else,
+//! and what has no room is left out (unless stacking is allowed).
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 
 use crate::dfm_core::model::{DanmakuItem, DanmakuType, GlobalFlags};
 
-type DisplacedIndices = SmallVec<[usize; 4]>;
+/// Marks a comment that did not get a place.
+const NO_ROOM: u32 = 99;
 
-/// Lightweight record stored in tracks for collision detection.
-/// Avoids needing to look up items by index from an external array.
-/// For fixed danmaku, `time_ms` is used as the track's END time (not start time),
-/// so that Pass 1 can correctly check if a new danmaku starts after the track is free.
-#[derive(Debug, Clone)]
-struct TrackEntry {
-    time_ms: i64,
-    duration_ms: i64,
-    paint_width: f32,
-    step_x: f32,
-    danmaku_type: DanmakuType,
-    danmaku_index: usize,
+/// The space comments may use and how to fill it.
+#[derive(Debug, Clone, Copy)]
+pub struct PlaceRules {
+    pub width: f32,
+    pub height: f32,
+    /// Part of the height, from the top, for scrolling and top comments; 0 or less is a single row.
+    pub display_area: f32,
+    /// Part of the height kept free at the bottom (for subtitles); bottom comments stack up from that line.
+    pub bottom_reserve: f32,
+    /// Space between two rows, as a part of a row.
+    pub gap_ratio: f32,
+    /// Draw what has no room over the row that empties first instead of leaving it out.
+    pub allow_stacking: bool,
+    /// At most this many on screen at the same moment, all kinds together.
+    pub max_on_screen: Option<u32>,
+    /// Distance from the top edge to the first row.
+    pub margin: f32,
 }
 
-impl TrackEntry {
-    fn from_item(item: &DanmakuItem, index: usize) -> Self {
+/// A scrolling comment that is still in its row.
+#[derive(Debug, Clone, Copy)]
+struct Scroll {
+    start: i64,
+    end: i64,
+    width: f32,
+    step: f32,
+    rightward: bool,
+}
+
+impl Scroll {
+    fn of(item: &DanmakuItem) -> Self {
         Self {
-            time_ms: item.time_ms,
-            duration_ms: item.duration_ms,
-            paint_width: item.paint_width,
-            step_x: item.step_x,
-            danmaku_type: item.danmaku_type,
-            danmaku_index: index,
+            start: item.time_ms,
+            end: item.time_ms + item.duration_ms,
+            width: item.paint_width,
+            step: item.step_x.max(f32::EPSILON),
+            rightward: item.danmaku_type == DanmakuType::ScrollLR,
         }
     }
 
-    fn end_ms(&self) -> i64 {
-        self.time_ms + self.duration_ms
-    }
-}
-
-#[derive(Debug, Clone)]
-struct TrackData {
-    tracks: Vec<Vec<TrackEntry>>,
-    last_compact_ms: i64,
-}
-
-impl TrackData {
-    fn new() -> Self {
-        Self {
-            tracks: Vec::new(),
-            last_compact_ms: i64::MIN,
-        }
+    /// How far the front has come at `at`, measured from the edge it enters at.
+    fn front(&self, at: i64) -> f32 {
+        (at - self.start) as f32 * self.step
     }
 
-    fn ensure_track_count(&mut self, count: usize) {
-        if self.tracks.len() != count {
-            self.tracks.resize_with(count, Vec::new);
-        }
+    /// How far the tail has come: it is fully on screen from 0 on.
+    fn tail(&self, at: i64) -> f32 {
+        self.front(at) - self.width
     }
 
-    /// Compact expired entries from a track.
-    /// DFM original keeps entries for start+2*duration, which is unnecessarily long.
-    /// We match Next2's approach: an entry is expired when its full duration has elapsed
-    /// since it started (i.e., it has scrolled completely off screen).
-    fn compact(&mut self, current_time_ms: i64, _current_duration_ms: i64) {
-        if current_time_ms == self.last_compact_ms {
-            return;
-        }
-        self.last_compact_ms = current_time_ms;
-        for track in self.tracks.iter_mut() {
-            track.retain(|existing| current_time_ms < existing.end_ms());
-        }
-    }
-
-    fn clear(&mut self) {
-        self.tracks.clear();
-        self.last_compact_ms = i64::MIN;
-    }
-}
-
-/// Track-based collision avoidance engine.
-#[derive(Debug, Clone)]
-pub struct DanmakuRetainer {
-    r2l_tracks: TrackData,
-    lr_tracks: TrackData,
-    top_tracks: TrackData,
-    bottom_tracks: TrackData,
-    margin: f32,
-    track_gap_ratio: f32,
-}
-
-impl DanmakuRetainer {
-    pub fn new(margin: f32, track_gap_ratio: f32) -> Self {
-        Self {
-            r2l_tracks: TrackData::new(),
-            lr_tracks: TrackData::new(),
-            top_tracks: TrackData::new(),
-            bottom_tracks: TrackData::new(),
-            margin,
-            track_gap_ratio,
-        }
-    }
-
-    pub fn clear(&mut self) {
-        self.r2l_tracks.clear();
-        self.lr_tracks.clear();
-        self.top_tracks.clear();
-        self.bottom_tracks.clear();
-    }
-
-    /// Assign a Y position to a danmaku item using track-based collision avoidance.
-    /// Returns true if a position was found, false if the item should be dropped.
-    /// Returns indices of any displaced danmaku that should be marked as filtered.
-    pub fn fix(
-        &mut self,
-        item: &mut DanmakuItem,
-        view_width: f32,
-        view_height: f32,
-        flags: &GlobalFlags,
-        display_area: f32,
-        is_me: bool,
-    ) -> (bool, DisplacedIndices) {
-        // Scroll danmaku is capped at 75% of the display area to prevent
-        // blocking subtitles at the bottom of the screen.
-        // Fixed danmaku can use the full display area.
-        // Each type has independent track systems (r2l_tracks, top_tracks, etc.).
-        let capped_display = if item.danmaku_type.is_scroll() {
-            display_area.min(0.75)
+    /// Both in one row: would they touch at any time?
+    fn hits(&self, other: &Scroll, view_width: f32) -> bool {
+        let (first, second) = if self.start <= other.start {
+            (self, other)
         } else {
-            display_area
+            (other, self)
         };
-        let effective_height = view_height * capped_display;
-        let track_height = item.paint_height + item.paint_height * self.track_gap_ratio;
-        let mut track_count = (effective_height / track_height).floor().max(1.0) as usize;
-        // Reserve one track at the bottom for screen-edge padding when using full display area.
-        // Check against the original display_area so scroll danmaku also benefits when
-        // the user sets display_area to 1.0 (capped_display would be 0.75 which would
-        // skip this check).
-        if (display_area - 1.0).abs() < 0.001 && track_count > 1 {
-            track_count -= 1;
+        if second.start >= first.end {
+            return false;
         }
-        let danmaku_index = item.index as usize;
-
-        let entry = TrackEntry::from_item(item, danmaku_index);
-
-        match item.danmaku_type {
-            DanmakuType::ScrollRL => {
-                self.r2l_tracks.ensure_track_count(track_count);
-                match select_scroll_track(
-                    &entry,
-                    &mut self.r2l_tracks,
-                    track_count,
-                    view_width,
-                    is_me,
-                ) {
-                    Some((row, displaced)) => {
-                        item.y = self.margin + row as f32 * track_height;
-                        item.is_shown = true;
-                        item.flags.visible = flags.visible_flag;
-                        (true, displaced)
-                    }
-                    None => (false, SmallVec::new()),
-                }
-            }
-            DanmakuType::ScrollLR => {
-                self.lr_tracks.ensure_track_count(track_count);
-                match select_scroll_track(
-                    &entry,
-                    &mut self.lr_tracks,
-                    track_count,
-                    view_width,
-                    is_me,
-                ) {
-                    Some((row, displaced)) => {
-                        item.y = self.margin + row as f32 * track_height;
-                        item.is_shown = true;
-                        item.flags.visible = flags.visible_flag;
-                        (true, displaced)
-                    }
-                    None => (false, SmallVec::new()),
-                }
-            }
-            DanmakuType::FixTop => {
-                self.top_tracks.ensure_track_count(track_count);
-                match select_fixed_track(&entry, &mut self.top_tracks, track_count) {
-                    Some(row) => {
-                        item.y = self.margin + row as f32 * track_height;
-                        item.is_shown = true;
-                        item.flags.visible = flags.visible_flag;
-                        (true, SmallVec::new())
-                    }
-                    None => (false, SmallVec::new()),
-                }
-            }
-            DanmakuType::FixBottom => {
-                self.bottom_tracks.ensure_track_count(track_count);
-                match select_fixed_track(&entry, &mut self.bottom_tracks, track_count) {
-                    Some(row) => {
-                        item.y = effective_height - (row as f32 + 1.0) * track_height;
-                        item.is_shown = true;
-                        item.flags.visible = flags.visible_flag;
-                        (true, SmallVec::new())
-                    }
-                    None => (false, SmallVec::new()),
-                }
-            }
-            DanmakuType::Special => {
-                item.y = 0.0;
-                item.is_shown = true;
-                item.flags.visible = flags.visible_flag;
-                (true, SmallVec::new())
-            }
+        if first.rightward != second.rightward {
+            return true;
         }
+        // The later one must not touch the tail when it enters, nor catch up with it before it is gone.
+        first.tail(second.start) < 0.0 || second.front(first.end) > view_width
     }
 }
 
-// ---------------------------------------------------------------------------
-// Track selection
-// ---------------------------------------------------------------------------
-
-/// Select a track for a scroll danmaku.
-/// Returns (track_index, displaced_indices) or None if the item should be dropped.
-///
-/// Track selection uses a two-phase strategy to implement overwriteInsert:
-///
-/// **Phase 1 — Stable zone** (upper 40% of tracks):
-///   Place danmaku in the first empty or non-colliding track in the top 40%.
-///   These tracks are NEVER overwritten, ensuring visual stability for the
-///   upper portion of the screen even under extreme density.
-///
-/// **Phase 2 — Overflow zone** (bottom 60% of tracks):
-///   When the stable zone is completely full (all tracks collide), overflow
-///   danmaku into the lower 60%. Within this zone, placement works the same
-///   way (empty track → non-colliding track), but also tracks the best
-///   overwrite candidate (track with minimum right edge — the danmaku furthest
-///   along its scroll path).
-///
-/// **Phase 3 — Overwrite** (all tracks full):
-///   Clear the best candidate track in the overflow zone and place the new
-///   danmaku there. The displaced (cleared) danmaku items are returned as
-///   indices so the caller can mark them filtered.
-///
-/// **Special: is_me** — user's own danmaku always forces placement on track 0.
-///
-/// Ported from DanmakuFlameMaster's DanmakusRetainer with the top-40%-stable
-/// extension to match Bilibili's overwriteInsert visual behavior.
-fn select_scroll_track(
-    new_entry: &TrackEntry,
-    track_data: &mut TrackData,
-    track_count: usize,
-    view_width: f32,
-    is_me: bool,
-) -> Option<(usize, DisplacedIndices)> {
-    track_data.compact(new_entry.time_ms, new_entry.duration_ms);
-
-    let overwrite_count = ((track_count as f32 * 0.6).ceil() as usize)
-        .max(1)
-        .min(track_count);
-    let overwrite_start = track_count - overwrite_count;
-
-    let mut best_track = overwrite_start;
-    let mut min_right_edge = f32::MAX;
-
-    // Phase 1: Place in stable zone (upper 40% of tracks)
-    // These tracks are never overwritten — danmaku here stay until they
-    // naturally exit the screen, providing visual stability.
-    for i in 0..overwrite_start {
-        if track_data.tracks[i].is_empty() {
-            track_data.tracks[i].push(new_entry.clone());
-            return Some((i, SmallVec::new()));
-        }
-        let mut collides = false;
-        for existing in &track_data.tracks[i] {
-            if scroll_entries_collide(new_entry, existing, view_width) {
-                collides = true;
-                break;
-            }
-        }
-        if !collides {
-            track_data.tracks[i].push(new_entry.clone());
-            return Some((i, SmallVec::new()));
-        }
-    }
-
-    // Phase 2: Stable zone full — overflow to sacrifice zone (bottom 60%)
-    // These tracks can be overwritten when capacity is exhausted.
-    for i in overwrite_start..track_count {
-        if track_data.tracks[i].is_empty() {
-            track_data.tracks[i].push(new_entry.clone());
-            return Some((i, SmallVec::new()));
-        }
-        let mut collides = false;
-        let mut track_min_right = f32::MAX;
-        for existing in &track_data.tracks[i] {
-            if scroll_entries_collide(new_entry, existing, view_width) {
-                collides = true;
-            }
-            let right_edge = entry_right_edge_at(existing, new_entry.time_ms, view_width);
-            if right_edge < track_min_right {
-                track_min_right = right_edge;
-            }
-        }
-        if !collides {
-            track_data.tracks[i].push(new_entry.clone());
-            return Some((i, SmallVec::new()));
-        }
-        // Track best overwrite candidate in this zone
-        if track_min_right < min_right_edge {
-            min_right_edge = track_min_right;
-            best_track = i;
-        }
-    }
-
-    // Phase 3: All tracks collide — overwrite the best candidate in sacrifice zone.
-    // The overwrite picks the track whose danmaku has the smallest right edge
-    // (closest to exiting the screen), minimizing visual disruption.
-    if is_me && track_count > 0 {
-        let displaced: DisplacedIndices = track_data.tracks[0]
-            .iter()
-            .map(|e| e.danmaku_index)
-            .collect();
-        track_data.tracks[0].clear();
-        track_data.tracks[0].push(new_entry.clone());
-        return Some((0, displaced));
-    }
-
-    if min_right_edge < f32::MAX {
-        let displaced: DisplacedIndices = track_data.tracks[best_track]
-            .iter()
-            .map(|e| e.danmaku_index)
-            .collect();
-        track_data.tracks[best_track].clear();
-        track_data.tracks[best_track].push(new_entry.clone());
-        return Some((best_track, displaced));
-    }
-
-    None
+/// A top or bottom comment that has its place.
+#[derive(Debug, Clone, Copy)]
+struct Fixed {
+    start: i64,
+    end: i64,
+    left: f32,
+    right: f32,
+    top: f32,
+    bottom: f32,
 }
 
-fn entry_right_edge_at(entry: &TrackEntry, time_ms: i64, view_width: f32) -> f32 {
-    entry_x_at(entry, time_ms, view_width) + entry.paint_width
-}
-
-/// Compact expired entries from fixed tracks.
-/// Unlike scroll tracks which compact based on time windows, fixed tracks chain items
-/// sequentially (each starts when the previous ends). This removes items from the front
-/// of each track's chain whose end time has passed, freeing tracks for new items.
-/// Mirrors Next2's `compact_static_tracks` (which clears entire tracks when the item ends).
-fn compact_fixed_tracks(tracks: &mut [Vec<TrackEntry>], current_time_ms: i64) {
-    for track in tracks.iter_mut() {
-        // Remove all entries from the front that have fully expired.
-        // The chain structure guarantees entries are in time order and
-        // entries[i].end_ms() == entries[i+1].time_ms (no gaps).
-        let mut remove_count = 0;
-        for entry in track.iter() {
-            if entry.end_ms() <= current_time_ms {
-                remove_count += 1;
-            } else {
-                break;
-            }
+impl Fixed {
+    /// Would a scrolling comment in the row `top..bottom` run through this one?
+    fn hits(&self, scroll: &Scroll, top: f32, bottom: f32, view_width: f32) -> bool {
+        if top >= self.bottom || bottom <= self.top {
+            return false;
         }
-        if remove_count > 0 {
-            track.drain(0..remove_count);
-        }
+        let (left, right) = if scroll.rightward {
+            (view_width - self.right, view_width - self.left)
+        } else {
+            (self.left, self.right)
+        };
+        // Its front reaches the comment's near edge, then its tail leaves the far edge.
+        let from = scroll.start + ((view_width - right) / scroll.step) as i64;
+        let to = scroll.start + ((view_width + scroll.width - left) / scroll.step) as i64;
+        from < self.end && to > self.start
     }
 }
 
-fn select_fixed_track(
-    new_entry: &TrackEntry,
-    track_data: &mut TrackData,
-    track_count: usize,
-) -> Option<usize> {
-    let new_start = new_entry.time_ms;
+/// Gives every comment that is not filtered yet a height, or filters it when there is no room. `is_me` (by the item's
+/// index) marks the viewer's own comments: those are always shown.
+pub fn place(items: &mut [DanmakuItem], is_me: &[bool], flags: &GlobalFlags, rules: &PlaceRules) {
+    let mut order: Vec<usize> = (0..items.len())
+        .filter(|&i| !items[i].is_filtered)
+        .collect();
+    order.sort_by_key(|&i| items[i].time_ms);
+    let Some(&any) = order.first() else { return };
 
-    if new_start != track_data.last_compact_ms {
-        track_data.last_compact_ms = new_start;
-        compact_fixed_tracks(&mut track_data.tracks, new_start);
-    }
-
-    let tracks = &mut track_data.tracks;
-    for i in 0..track_count {
-        if tracks[i].is_empty() {
-            tracks[i].push(new_entry.clone());
-            return Some(i);
-        }
-        let last = tracks[i].last().unwrap();
-        let last_end = last.end_ms();
-        if new_start >= last_end {
-            tracks[i].push(new_entry.clone());
-            return Some(i);
-        }
-    }
-
-    None
-}
-
-// ---------------------------------------------------------------------------
-// Collision detection (ported from DanmakuFlameMaster's DanmakuUtils)
-// ---------------------------------------------------------------------------
-
-/// Check if two scroll entries will collide (1:1 port from DFM)
-/// Ported from DanmakuUtils.willHitInDuration()
-#[inline]
-fn scroll_entries_collide(entry_a: &TrackEntry, entry_b: &TrackEntry, view_width: f32) -> bool {
-    if entry_a.danmaku_type != entry_b.danmaku_type {
-        return false;
-    }
-
-    let (d1, d2) = if entry_a.time_ms <= entry_b.time_ms {
-        (entry_a, entry_b)
+    let row_height = items[any].paint_height.max(1.0);
+    let step = row_height * (1.0 + rules.gap_ratio.max(0.0));
+    let bottom_line = rules.height * (1.0 - rules.bottom_reserve.clamp(0.0, 0.9));
+    let area = (rules.height * rules.display_area).min(bottom_line);
+    let rows = if rules.display_area <= 0.001 {
+        1
     } else {
-        (entry_b, entry_a)
+        (((area - rules.margin) / step) as usize).max(1)
     };
+    // Top and bottom comments get a quarter of the rows each; with stacking they may use all of them.
+    let fixed_rows = if rules.allow_stacking {
+        rows
+    } else {
+        (rows / 4).max(1)
+    };
+    let mine = |item: &DanmakuItem| is_me.get(item.index as usize).copied().unwrap_or(false);
 
-    let d_time = d2.time_ms - d1.time_ms;
-
-    if d_time <= 0 {
-        return true;
-    }
-
-    if d_time >= d1.duration_ms as i64 {
-        return false;
-    }
-
-    let d1_left_at_d2_start = entry_left_at(d1, d2.time_ms, view_width);
-    let d1_right_at_d2_start = d1_left_at_d2_start + d1.paint_width;
-    let d2_left_at_start = entry_left_at_start(d2, view_width);
-
-    if check_hit_same_type(
-        d1.danmaku_type,
-        d1_left_at_d2_start,
-        d1_right_at_d2_start,
-        d2_left_at_start,
-        d2_left_at_start + d2.paint_width,
-    ) {
-        return true;
-    }
-
-    let d1_left_at_d1_end = entry_left_at(d1, d1.end_ms(), view_width);
-    let d1_right_at_d1_end = d1_left_at_d1_end + d1.paint_width;
-    let d2_left_at_d1_end = entry_left_at(d2, d1.end_ms(), view_width);
-
-    check_hit_same_type(
-        d1.danmaku_type,
-        d1_left_at_d1_end,
-        d1_right_at_d1_end,
-        d2_left_at_d1_end,
-        d2_left_at_d1_end + d2.paint_width,
-    )
-}
-
-#[inline]
-fn check_hit_same_type(
-    danmaku_type: DanmakuType,
-    left1: f32,
-    right1: f32,
-    left2: f32,
-    right2: f32,
-) -> bool {
-    debug_assert!(danmaku_type.is_scroll());
-    match danmaku_type {
-        DanmakuType::ScrollRL => left2 < right1,
-        DanmakuType::ScrollLR => right2 > left1,
-        _ => false,
-    }
-}
-
-#[inline]
-fn entry_left_at_start(entry: &TrackEntry, view_width: f32) -> f32 {
-    match entry.danmaku_type {
-        DanmakuType::ScrollRL => view_width,
-        DanmakuType::ScrollLR => -entry.paint_width,
-        _ => 0.0,
-    }
-}
-
-#[inline]
-fn entry_left_at(entry: &TrackEntry, time_ms: i64, view_width: f32) -> f32 {
-    if entry.danmaku_type == DanmakuType::ScrollLR {
-        return entry_x_at(entry, time_ms, view_width);
-    }
-
-    let elapsed = (time_ms - entry.time_ms).max(0) as f32;
-
-    if entry.step_x <= 0.0 {
-        return view_width;
-    }
-
-    if elapsed >= entry.duration_ms as f32 {
-        return -entry.paint_width;
-    }
-
-    let pos = view_width - elapsed * entry.step_x;
-    pos.max(-entry.paint_width)
-}
-
-#[inline]
-fn entry_right_at(entry: &TrackEntry, time_ms: i64, view_width: f32) -> f32 {
-    entry_left_at(entry, time_ms, view_width) + entry.paint_width
-}
-
-#[inline]
-fn entry_x_at(entry: &TrackEntry, time_ms: i64, view_width: f32) -> f32 {
-    let elapsed = (time_ms - entry.time_ms).max(0) as f32;
-    if entry.step_x <= 0.0 {
-        return match entry.danmaku_type {
-            DanmakuType::ScrollRL => view_width,
-            DanmakuType::ScrollLR => -entry.paint_width,
-            _ => 0.0,
+    // Top and bottom comments first: scrolling ones go around them.
+    let mut free_at = [vec![i64::MIN; fixed_rows], vec![i64::MIN; fixed_rows]];
+    let mut fixed: Vec<Fixed> = Vec::new();
+    let mut longest = 0;
+    for &i in &order {
+        let item = &mut items[i];
+        let top_side = match item.danmaku_type {
+            DanmakuType::FixTop => true,
+            DanmakuType::FixBottom => false,
+            DanmakuType::Special => {
+                leave_out(item);
+                continue;
+            }
+            _ => continue,
         };
+        let ends = &mut free_at[usize::from(!top_side)];
+        let row = match ends.iter().position(|&end| item.time_ms >= end) {
+            Some(row) => row,
+            None if rules.allow_stacking || mine(item) => earliest(ends),
+            None => {
+                leave_out(item);
+                continue;
+            }
+        };
+        let end = item.time_ms + item.duration_ms;
+        ends[row] = ends[row].max(end);
+        let y = if top_side {
+            rules.margin + row as f32 * step
+        } else {
+            bottom_line - rules.margin - row_height - row as f32 * step
+        };
+        show(item, y, flags);
+        longest = longest.max(item.duration_ms);
+        fixed.push(Fixed {
+            start: item.time_ms,
+            end,
+            left: (rules.width - item.paint_width) / 2.0,
+            right: (rules.width + item.paint_width) / 2.0,
+            top: y,
+            bottom: y + row_height,
+        });
     }
-    match entry.danmaku_type {
-        DanmakuType::ScrollRL => view_width - elapsed * entry.step_x,
-        DanmakuType::ScrollLR => elapsed * entry.step_x - entry.paint_width,
-        _ => 0.0,
+
+    // Then everything in the order it appears, so that the limit counts all kinds together.
+    let mut tracks: Vec<Vec<Scroll>> = vec![Vec::new(); rows];
+    let mut on_screen: BinaryHeap<Reverse<i64>> = BinaryHeap::new();
+    for &i in &order {
+        let item = &mut items[i];
+        if item.is_filtered {
+            continue;
+        }
+        let now = item.time_ms;
+        let own = mine(item);
+        if let Some(limit) = rules.max_on_screen {
+            while on_screen.peek().is_some_and(|end| end.0 <= now) {
+                on_screen.pop();
+            }
+            if on_screen.len() >= limit as usize && !own {
+                leave_out(item);
+                continue;
+            }
+        }
+        if item.danmaku_type.is_scroll() {
+            let scroll = Scroll::of(item);
+            for track in tracks.iter_mut() {
+                track.retain(|other| other.end > now);
+            }
+            let near = &fixed[fixed.partition_point(|f| f.start < now - longest)..];
+            let clear = |row: usize| {
+                let top = rules.margin + row as f32 * step;
+                rules.allow_stacking
+                    || !near
+                        .iter()
+                        .take_while(|f| f.start < scroll.end)
+                        .any(|f| f.hits(&scroll, top, top + row_height, rules.width))
+            };
+            let free = (0..rows).find(|&row| {
+                !tracks[row]
+                    .iter()
+                    .any(|other| scroll.hits(other, rules.width))
+                    && clear(row)
+            });
+            let row = match free {
+                Some(row) => row,
+                None if rules.allow_stacking || own => least_behind(&tracks, now),
+                None => {
+                    leave_out(item);
+                    continue;
+                }
+            };
+            tracks[row].push(scroll);
+            show(item, rules.margin + row as f32 * step, flags);
+        }
+        on_screen.push(Reverse(now + item.duration_ms));
     }
+}
+
+fn show(item: &mut DanmakuItem, y: f32, flags: &GlobalFlags) {
+    item.y = y;
+    item.is_shown = true;
+    item.flags.visible = flags.visible_flag;
+}
+
+fn leave_out(item: &mut DanmakuItem) {
+    item.is_filtered = true;
+    item.filter_param = NO_ROOM;
+}
+
+fn earliest(ends: &[i64]) -> usize {
+    (0..ends.len()).min_by_key(|&row| ends[row]).unwrap_or(0)
+}
+
+/// The row that has room for another comment first: the one whose last tail is furthest in.
+fn least_behind(tracks: &[Vec<Scroll>], now: i64) -> usize {
+    let behind = |row: usize| {
+        tracks[row]
+            .iter()
+            .map(|other| -other.tail(now) / other.step)
+            .fold(f32::MIN, f32::max)
+    };
+    (0..tracks.len())
+        .min_by(|&a, &b| behind(a).total_cmp(&behind(b)))
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dfm_core::model::DanmakuItem;
 
-    fn calc_step_x(paint_width: f32, duration_ms: i64, view_width: f32) -> f32 {
-        (view_width + paint_width) / duration_ms as f32
+    const W: f32 = 1920.0;
+    const ROW: f32 = 48.0;
+
+    fn rules() -> PlaceRules {
+        PlaceRules {
+            width: W,
+            height: 1080.0,
+            display_area: 0.25,
+            bottom_reserve: 0.15,
+            gap_ratio: 0.15,
+            allow_stacking: false,
+            max_on_screen: None,
+            margin: 2.0,
+        }
     }
 
-    fn make_scroll_item(
-        time_ms: i64,
-        text: &str,
-        paint_width: f32,
-        danmaku_type: DanmakuType,
-        duration_ms: i64,
-        view_width: f32,
-    ) -> DanmakuItem {
-        let mut item = DanmakuItem::new(
-            time_ms,
-            text.into(),
-            0xFFFFFFFF,
-            25.0,
-            danmaku_type,
-            duration_ms,
-        );
-        item.paint_width = paint_width;
-        item.paint_height = 30.0;
-        item.step_x = calc_step_x(paint_width, duration_ms, view_width);
+    fn item(time_ms: i64, width: f32, kind: DanmakuType) -> DanmakuItem {
+        let duration = if kind.is_scroll() { 10_000 } else { 4_000 };
+        let mut item = DanmakuItem::new(time_ms, "x".into(), 0xffff_ffff, 40.0, kind, duration);
+        item.paint_width = width;
+        item.paint_height = ROW;
+        item.step_x = (W + width) / duration as f32;
         item
     }
 
-    fn make_fixed_item(
-        time_ms: i64,
-        text: &str,
-        danmaku_type: DanmakuType,
-        duration_ms: i64,
-    ) -> DanmakuItem {
-        let mut item = DanmakuItem::new(
-            time_ms,
-            text.into(),
-            0xFFFFFFFF,
-            25.0,
-            danmaku_type,
-            duration_ms,
-        );
-        item.paint_width = 100.0;
-        item.paint_height = 30.0;
-        item
+    fn run(mut items: Vec<DanmakuItem>, rules: &PlaceRules) -> Vec<DanmakuItem> {
+        for (i, item) in items.iter_mut().enumerate() {
+            item.index = i as u32;
+        }
+        place(&mut items, &[], &GlobalFlags::default(), rules);
+        items
     }
 
-    #[test]
-    fn test_first_item_placed_at_top() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-        let mut item = make_scroll_item(0, "test", 100.0, DanmakuType::ScrollRL, 5000, 1920.0);
-
-        let (placed, _) = retainer.fix(&mut item, 1920.0, 1080.0, &flags, 1.0, false);
-        assert!(placed);
-        assert!(item.is_shown);
-        assert!(
-            (item.y - 2.0).abs() < 1.0,
-            "first item y={} should be ~2.0",
-            item.y
-        );
+    fn shown(items: &[DanmakuItem]) -> usize {
+        items.iter().filter(|i| !i.is_filtered).count()
     }
 
-    #[test]
-    fn test_same_time_items_different_tracks() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-        let mut items = vec![
-            make_scroll_item(0, "first", 100.0, DanmakuType::ScrollRL, 5000, 1920.0),
-            make_scroll_item(0, "second", 100.0, DanmakuType::ScrollRL, 5000, 1920.0),
-        ];
-
-        let (placed1, _) = retainer.fix(&mut items[0], 1920.0, 1080.0, &flags, 1.0, false);
-        assert!(placed1);
-        let first_y = items[0].y;
-
-        let (placed2, _) = retainer.fix(&mut items[1], 1920.0, 1080.0, &flags, 1.0, false);
-        assert!(placed2);
-        assert!(
-            items[1].y > first_y,
-            "same-time items should be on different tracks: first_y={}, second_y={}",
-            first_y,
-            items[1].y
-        );
-    }
-
-    #[test]
-    fn test_non_overlapping_items_same_track() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-        let mut items = vec![
-            make_scroll_item(0, "early", 100.0, DanmakuType::ScrollRL, 3000, 1920.0),
-            make_scroll_item(10000, "late", 100.0, DanmakuType::ScrollRL, 3000, 1920.0),
-        ];
-
-        retainer.fix(&mut items[0], 1920.0, 1080.0, &flags, 1.0, false);
-        let first_y = items[0].y;
-
-        retainer.fix(&mut items[1], 1920.0, 1080.0, &flags, 1.0, false);
-        assert!(
-            (items[1].y - first_y).abs() < 1.0,
-            "non-overlapping items should share track: first_y={}, second_y={}",
-            first_y,
-            items[1].y
-        );
-    }
-
-    #[test]
-    fn test_fixed_items_separate_tracks() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-        let mut items = vec![
-            make_fixed_item(0, "top1", DanmakuType::FixTop, 3800),
-            make_fixed_item(0, "top2", DanmakuType::FixTop, 3800),
-        ];
-
-        retainer.fix(&mut items[0], 1920.0, 1080.0, &flags, 1.0, false);
-        let first_y = items[0].y;
-
-        retainer.fix(&mut items[1], 1920.0, 1080.0, &flags, 1.0, false);
-        assert!(
-            items[1].y > first_y,
-            "same-time fixed items should be on different tracks"
-        );
-    }
-
-    #[test]
-    fn test_fixed_expired_item_replaced() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-        let mut items = vec![
-            make_fixed_item(0, "first", DanmakuType::FixTop, 3800),
-            make_fixed_item(5000, "second", DanmakuType::FixTop, 3800),
-        ];
-
-        retainer.fix(&mut items[0], 1920.0, 1080.0, &flags, 1.0, false);
-        let first_y = items[0].y;
-
-        retainer.fix(&mut items[1], 1920.0, 1080.0, &flags, 1.0, false);
-        assert!(
-            (items[1].y - first_y).abs() < 1.0,
-            "expired fixed item should be replaced: first_y={}, second_y={}",
-            first_y,
-            items[1].y
-        );
-    }
-
-    #[test]
-    fn test_scroll_collision_same_time() {
-        let d1 = TrackEntry {
-            time_ms: 0,
-            duration_ms: 5000,
-            paint_width: 100.0,
-            step_x: calc_step_x(100.0, 5000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 0,
-        };
-        let d2 = TrackEntry {
-            time_ms: 0,
-            duration_ms: 5000,
-            paint_width: 100.0,
-            step_x: calc_step_x(100.0, 5000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 1,
-        };
-        assert!(scroll_entries_collide(&d1, &d2, 1920.0));
-    }
-
-    #[test]
-    fn test_scroll_no_collision_far_apart() {
-        let d1 = TrackEntry {
-            time_ms: 0,
-            duration_ms: 3000,
-            paint_width: 100.0,
-            step_x: calc_step_x(100.0, 3000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 0,
-        };
-        let d2 = TrackEntry {
-            time_ms: 10000,
-            duration_ms: 3000,
-            paint_width: 100.0,
-            step_x: calc_step_x(100.0, 3000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 1,
-        };
-        assert!(!scroll_entries_collide(&d1, &d2, 1920.0));
-    }
-
-    #[test]
-    fn test_scroll_x_position() {
-        let entry = TrackEntry {
-            time_ms: 0,
-            duration_ms: 5000,
-            paint_width: 100.0,
-            step_x: calc_step_x(100.0, 5000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 0,
-        };
-        let x0 = entry_x_at(&entry, 0, 1920.0);
-        assert!((x0 - 1920.0).abs() < 1.0);
-        let x5 = entry_x_at(&entry, 5000, 1920.0);
-        assert!((x5 - (-100.0)).abs() < 1.0);
-    }
-
-    #[test]
-    fn test_overflow_queues_item() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-        let mut items = vec![
-            make_fixed_item(0, "a", DanmakuType::FixTop, 3800),
-            make_fixed_item(0, "b", DanmakuType::FixTop, 3800),
-        ];
-
-        // Only one track fits (view_height=60, track_height=45, track_count=1).
-        let (placed0, _) = retainer.fix(&mut items[0], 1920.0, 60.0, &flags, 1.0, false);
-        assert!(placed0, "first item should be placed in the only track");
-
-        // Second item: track still occupied → dropped (Next2 behavior).
-        let (placed1, _) = retainer.fix(&mut items[1], 1920.0, 60.0, &flags, 1.0, false);
-        assert!(
-            !placed1,
-            "second item should be dropped when all tracks are full"
-        );
-    }
-
-    #[test]
-    fn test_different_width_same_time_different_tracks() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-        let mut items = vec![
-            make_scroll_item(0, "wide", 500.0, DanmakuType::ScrollRL, 5000, 1920.0),
-            make_scroll_item(0, "narrow", 28.0, DanmakuType::ScrollRL, 5000, 1920.0),
-        ];
-
-        retainer.fix(&mut items[0], 1920.0, 1080.0, &flags, 1.0, false);
-        retainer.fix(&mut items[1], 1920.0, 1080.0, &flags, 1.0, false);
-        assert!(
-            (items[0].y - items[1].y).abs() > 1.0,
-            "different-width same-time items must be on different tracks: wide_y={}, narrow_y={}",
-            items[0].y,
-            items[1].y
-        );
-    }
-
-    #[test]
-    fn test_many_same_time_no_y_overlap() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-
-        let texts: Vec<String> = (0..15).map(|i| format!("弹幕{}", i)).collect();
-        let mut items: Vec<DanmakuItem> = texts
-            .iter()
-            .map(|text| make_scroll_item(1000, text, 150.0, DanmakuType::ScrollRL, 5000, 1920.0))
-            .collect();
-
-        let mut placed_ys = Vec::new();
-        for item in &mut items {
-            let (placed, _) = retainer.fix(item, 1920.0, 1080.0, &flags, 1.0, false);
-            if placed {
-                placed_ys.push(item.y);
+    fn left(item: &DanmakuItem, at: i64) -> f32 {
+        match item.danmaku_type {
+            DanmakuType::ScrollRL => W - (at - item.time_ms) as f32 * item.step_x,
+            DanmakuType::ScrollLR => {
+                (at - item.time_ms) as f32 * item.step_x - item.paint_width
             }
-        }
-
-        for i in 0..placed_ys.len() {
-            for j in (i + 1)..placed_ys.len() {
-                assert!(
-                    (placed_ys[i] - placed_ys[j]).abs() > 1.0,
-                    "items {} and {} share y={}",
-                    i,
-                    j,
-                    placed_ys[i]
-                );
-            }
+            _ => (W - item.paint_width) / 2.0,
         }
     }
 
-    #[test]
-    fn test_chain_queue_fixed_items() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-        let mut items: Vec<DanmakuItem> = (0..4)
-            .map(|i| {
-                let mut item = make_fixed_item(0, &format!("top{}", i), DanmakuType::FixTop, 3800);
-                item.index = i as u32;
-                item
-            })
-            .collect();
-
-        // Only one track fits (view_height=60, track_height=45).
-        // First item gets placed; subsequent items are dropped (Next2 behavior).
-        for i in 0..items.len() {
-            items[i].index = i as u32;
-            let (placed, _) = retainer.fix(&mut items[i], 1920.0, 60.0, &flags, 1.0, false);
-            if i == 0 {
-                assert!(placed, "item 0 should be placed (first on empty track)");
-                assert_eq!(items[0].time_ms, 0);
-            } else {
-                assert!(
-                    !placed,
-                    "item {} should be dropped when all tracks are full",
-                    i
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_staggered_items_tracks() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-
-        let mut items: Vec<DanmakuItem> = (0..10)
-            .map(|i| {
-                make_scroll_item(
-                    i * 100,
-                    &format!("item_{}", i),
-                    150.0,
-                    DanmakuType::ScrollRL,
-                    5000,
-                    1920.0,
-                )
-            })
-            .collect();
-
-        for item in &mut items {
-            retainer.fix(item, 1920.0, 1080.0, &flags, 1.0, false);
-        }
-
-        for i in 0..items.len() {
-            for j in (i + 1)..items.len() {
-                let time_diff = (items[j].time_ms - items[i].time_ms).abs();
-                if time_diff < 5000 {
-                    let y_diff = (items[i].y - items[j].y).abs();
-                    if y_diff < 1.0 && items[i].y >= 0.0 && items[j].y >= 0.0 {
-                        println!(
-                            "Same track: item_{} (t={}) and item_{} (t={}), y={}",
-                            i, items[i].time_ms, j, items[j].time_ms, items[i].y
-                        );
+    /// Pairs drawn over each other at any quarter of a second.
+    fn overlaps(items: &[DanmakuItem]) -> usize {
+        let last = items.iter().map(|i| i.time_ms).max().unwrap_or(0) + 10_000;
+        let mut found = 0;
+        for at in (0..last).step_by(250) {
+            let now: Vec<&DanmakuItem> = items
+                .iter()
+                .filter(|i| !i.is_filtered && i.time_ms <= at && at < i.time_ms + i.duration_ms)
+                .collect();
+            for (n, a) in now.iter().enumerate() {
+                for b in &now[n + 1..] {
+                    let (x, y) = (left(a, at), left(b, at));
+                    let across = x + a.paint_width > y + 1.0 && y + b.paint_width > x + 1.0;
+                    if across && (a.y - b.y).abs() < ROW - 0.5 {
+                        found += 1;
                     }
                 }
             }
         }
+        found
     }
 
-    #[test]
-    fn test_fixed_top_overlap_no_visual_overlap() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-        let mut items: Vec<DanmakuItem> = (0..5)
-            .map(|i| make_fixed_item(0, &format!("top{}", i), DanmakuType::FixTop, 3800))
-            .collect();
-
-        for i in 0..items.len() {
-            let (_, displaced) = retainer.fix(&mut items[i], 1920.0, 1080.0, &flags, 1.0, false);
-            for &d in &displaced {
-                items[d].is_filtered = true;
-                items[d].filter_param = 99;
-            }
-        }
-
-        let mut visible_ys = Vec::new();
-        for item in &items {
-            if item.is_shown && !item.is_filtered {
-                visible_ys.push(item.y);
-            }
-        }
-
-        for i in 0..visible_ys.len() {
-            for j in (i + 1)..visible_ys.len() {
-                assert!(
-                    (visible_ys[i] - visible_ys[j]).abs() > 1.0,
-                    "visible items {} and {} share y={}, causing visual overlap",
-                    i,
-                    j,
-                    visible_ys[i]
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn test_fix_bottom_overflow_queues_correctly() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-        let mut items: Vec<DanmakuItem> = (0..4)
-            .map(|i| {
-                let mut item =
-                    make_fixed_item(0, &format!("bottom{}", i), DanmakuType::FixBottom, 3800);
-                item.index = i as u32;
-                item
+    /// A crowded minute: about twelve a second, some at the top and the bottom.
+    fn crowd() -> Vec<DanmakuItem> {
+        (0..720)
+            .map(|n: i64| {
+                let kind = match n % 15 {
+                    3 | 11 => DanmakuType::FixTop,
+                    7 => DanmakuType::FixBottom,
+                    13 => DanmakuType::ScrollLR,
+                    _ => DanmakuType::ScrollRL,
+                };
+                item(n * 83, 120.0 + ((n * 37) % 11) as f32 * 45.0, kind)
             })
-            .collect();
+            .collect()
+    }
 
-        // Only one track fits (view_height=60, track_height=45).
-        // First item gets placed in the only track; rest are dropped.
-        for i in 0..items.len() {
-            items[i].index = i as u32;
-            let (placed, _) = retainer.fix(&mut items[i], 1920.0, 60.0, &flags, 1.0, false);
-            if i == 0 {
-                assert!(placed, "item 0 should be placed");
-                assert_eq!(items[0].time_ms, 0);
-            } else {
-                assert!(
-                    !placed,
-                    "item {} should be dropped when all tracks are full",
-                    i
-                );
-            }
+    #[test]
+    fn a_crowd_never_overlaps_and_every_row_is_used() {
+        for area in [0.0, 0.125, 0.25, 0.5, 0.75, 1.0] {
+            let rules = PlaceRules {
+                display_area: area,
+                ..rules()
+            };
+            let items = run(crowd(), &rules);
+            assert_eq!(overlaps(&items), 0, "area {area}");
+            assert!(items.iter().all(|i| i.is_filtered || i.y >= 0.0));
         }
-    }
-
-    #[test]
-    fn test_long_danmaku_catches_short() {
-        let short = TrackEntry {
-            time_ms: 0,
-            duration_ms: 8000,
-            paint_width: 50.0,
-            step_x: calc_step_x(50.0, 8000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 0,
-        };
-        let long = TrackEntry {
-            time_ms: 1000,
-            duration_ms: 8000,
-            paint_width: 400.0,
-            step_x: calc_step_x(400.0, 8000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 1,
-        };
-        assert!(
-            scroll_entries_collide(&short, &long, 1920.0),
-            "long danmaku starting later should catch up to short danmaku on same track"
-        );
-    }
-
-    #[test]
-    fn test_no_false_positive_at_start() {
-        let short = TrackEntry {
-            time_ms: 0,
-            duration_ms: 8000,
-            paint_width: 50.0,
-            step_x: calc_step_x(50.0, 8000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 0,
-        };
-        let long = TrackEntry {
-            time_ms: 1000,
-            duration_ms: 8000,
-            paint_width: 400.0,
-            step_x: calc_step_x(400.0, 8000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 1,
-        };
-        let short_left = entry_left_at(&short, 1000, 1920.0);
-        let short_right = short_left + short.paint_width;
-        let long_left = entry_left_at(&long, 1000, 1920.0);
-        assert!(
-            long_left >= short_right,
-            "at d2 start: long.left={} should be >= short.right={} (no overlap yet)",
-            long_left,
-            short_right
-        );
-    }
-
-    #[test]
-    fn test_catch_up_at_end() {
-        let short = TrackEntry {
-            time_ms: 0,
-            duration_ms: 8000,
-            paint_width: 50.0,
-            step_x: calc_step_x(50.0, 8000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 0,
-        };
-        let long = TrackEntry {
-            time_ms: 1000,
-            duration_ms: 8000,
-            paint_width: 400.0,
-            step_x: calc_step_x(400.0, 8000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 1,
-        };
-        let short_left = entry_left_at(&short, 8000, 1920.0);
-        let short_right = short_left + short.paint_width;
-        let long_left = entry_left_at(&long, 8000, 1920.0);
-        assert!(
-            long_left < short_right,
-            "at d1 end: long.left={} should be < short.right={} (catch-up happened)",
-            long_left,
-            short_right
-        );
-    }
-
-    #[test]
-    fn test_no_collision_when_far_apart_in_time() {
-        let short = TrackEntry {
-            time_ms: 0,
-            duration_ms: 8000,
-            paint_width: 50.0,
-            step_x: calc_step_x(50.0, 8000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 0,
-        };
-        let long = TrackEntry {
-            time_ms: 7000,
-            duration_ms: 8000,
-            paint_width: 400.0,
-            step_x: calc_step_x(400.0, 8000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 1,
-        };
-        assert!(!scroll_entries_collide(&short, &long, 1920.0),
-            "long danmaku starting 7s later should not catch short (short ends at 8s, only 1s overlap window not enough)");
-    }
-
-    #[test]
-    fn test_long_short_different_tracks() {
-        let flags = GlobalFlags::default();
-        let mut retainer = DanmakuRetainer::new(2.0, 0.15);
-        let mut short_item = make_scroll_item(0, "短", 50.0, DanmakuType::ScrollRL, 8000, 1920.0);
-        let mut long_item = make_scroll_item(
-            1000,
-            "很长很长的弹幕内容在这里",
-            400.0,
-            DanmakuType::ScrollRL,
-            8000,
-            1920.0,
-        );
-
-        retainer.fix(&mut short_item, 1920.0, 1080.0, &flags, 1.0, false);
-        retainer.fix(&mut long_item, 1920.0, 1080.0, &flags, 1.0, false);
-
-        assert!(
-            (short_item.y - long_item.y).abs() > 1.0,
-            "long danmaku (y={}) should be on different track from short (y={}) to avoid catch-up",
-            long_item.y,
-            short_item.y
-        );
-    }
-
-    #[test]
-    fn test_check_hit_direction_rtl() {
-        let d1 = TrackEntry {
-            time_ms: 0,
-            duration_ms: 5000,
-            paint_width: 100.0,
-            step_x: calc_step_x(100.0, 5000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 0,
-        };
-        let d2 = TrackEntry {
-            time_ms: 500,
-            duration_ms: 5000,
-            paint_width: 100.0,
-            step_x: calc_step_x(100.0, 5000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 1,
-        };
-
-        assert!(
-            !scroll_entries_collide(&d1, &d2, 1920.0),
-            "same-speed danmaku 500ms apart should NOT collide (they maintain distance)"
-        );
-
-        let d1_fast = TrackEntry {
-            time_ms: 0,
-            duration_ms: 8000,
-            paint_width: 50.0,
-            step_x: calc_step_x(50.0, 8000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 0,
-        };
-        let d2_slow = TrackEntry {
-            time_ms: 1000,
-            duration_ms: 8000,
-            paint_width: 400.0,
-            step_x: calc_step_x(400.0, 8000, 1920.0),
-            danmaku_type: DanmakuType::ScrollRL,
-            danmaku_index: 1,
-        };
-
-        let t_start = 1000;
-        let d1_right_at_start = entry_left_at(&d1_fast, t_start, 1920.0) + d1_fast.paint_width;
-        let d2_left_at_start = entry_left_at(&d2_slow, t_start, 1920.0);
-        assert!(
-            d2_left_at_start >= d1_right_at_start,
-            "at d2 start: d2.left={} should be >= d1.right={} (no overlap yet, d2 just entered)",
-            d2_left_at_start,
-            d1_right_at_start
-        );
-
-        let t_end = 8000;
-        let d1_right_at_end = entry_left_at(&d1_fast, t_end, 1920.0) + d1_fast.paint_width;
-        let d2_left_at_end = entry_left_at(&d2_slow, t_end, 1920.0);
-        assert!(
-            d2_left_at_end < d1_right_at_end,
-            "at d1 end: d2.left={} should be < d1.right={} (long danmaku caught up!)",
-            d2_left_at_end,
-            d1_right_at_end
-        );
-
-        assert!(
-            scroll_entries_collide(&d1_fast, &d2_slow, 1920.0),
-            "long fast danmaku should collide with short slow danmaku"
-        );
-    }
-
-    #[test]
-    fn test_overwrite_insert_overflow_to_lower_60_percent() {
-        // Verifies that when the upper 40% of tracks (stable zone) is full,
-        // danmaku overflow into the lower 60% (overflow zone), creating the
-        // expected visual pattern: stable upper region, dynamic lower region.
-        let flags = GlobalFlags::default();
-        // track_height = 30 + 30*0.5 = 45, effective_height = 1080 * 0.75 = 810
-        // track_count = floor(810 / 45) = 18
-        let mut retainer = DanmakuRetainer::new(2.0, 0.5);
-        let view_width = 1920.0f32;
-        let view_height = 1080.0f32;
-        let display_area = 1.0f32;
-
-        // Generate many same-time danmaku to force overflow
-        let mut items: Vec<DanmakuItem> = (0..30)
-            .map(|i| {
-                let mut item = make_scroll_item(
-                    0,
-                    &format!("dm{}", i),
-                    150.0,
-                    DanmakuType::ScrollRL,
-                    5000,
-                    view_width,
-                );
-                item.index = i;
-                item
-            })
-            .collect();
-
-        // Place all items through the retainer, collecting displaced indices
-        // to apply filtering afterwards (avoids borrow conflicts).
-        let mut displaced_all: Vec<usize> = Vec::new();
-        for item in &mut items {
-            let (placed, displaced) = retainer.fix(item, view_width, view_height, &flags, display_area, false);
-            if !placed {
-                item.is_filtered = true;
-                item.filter_param = 99;
-            }
-            displaced_all.extend(displaced.iter().copied());
-        }
-        for &displaced_idx in &displaced_all {
-            if displaced_idx < items.len() {
-                items[displaced_idx].is_filtered = true;
-                items[displaced_idx].filter_param = 99;
-            }
-        }
-
-        // Collect Y positions of non-filtered (visible) items
-        let visible: Vec<(&str, f32)> = items
+        // A quarter of the screen: four rows, all of them busy, scrolling comments get around the top ones.
+        let items = run(crowd(), &rules());
+        let mut rows: Vec<i32> = items
             .iter()
-            .filter(|i| !i.is_filtered)
-            .map(|i| (i.text.as_str(), i.y))
+            .filter(|i| !i.is_filtered && i.danmaku_type == DanmakuType::ScrollRL)
+            .map(|i| i.y as i32)
             .collect();
+        rows.sort_unstable();
+        let first = rows.iter().filter(|&&y| y == 2).count();
+        rows.dedup();
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        // A top comment is there nearly all the time, a few scrolling ones still get past.
+        assert!(first > 0, "{first}");
+    }
 
-        eprintln!("Visible {} items out of {}", visible.len(), items.len());
-        for (text, y) in &visible {
-            eprintln!("  {}: y={}", text, y);
+    #[test]
+    fn a_full_row_keeps_what_it_has_and_the_new_one_is_left_out() {
+        let rules = PlaceRules {
+            display_area: 0.0,
+            ..rules()
+        };
+        let items = run(
+            vec![
+                item(0, 600.0, DanmakuType::ScrollRL),
+                item(200, 300.0, DanmakuType::ScrollRL),
+                item(6000, 300.0, DanmakuType::ScrollRL),
+            ],
+            &rules,
+        );
+        assert!(!items[0].is_filtered);
+        assert!(items[1].is_filtered, "no room yet");
+        assert!(!items[2].is_filtered, "the first one's tail is in by now");
+    }
+
+    #[test]
+    fn a_faster_one_does_not_catch_up() {
+        // The long one is quicker (same time across): entering right behind the tail it would run into it.
+        let rules = PlaceRules {
+            display_area: 0.0,
+            ..rules()
+        };
+        let slow = item(0, 100.0, DanmakuType::ScrollRL);
+        let tail_in = (100.0 / slow.step_x) as i64 + 5;
+        let items = run(vec![slow, item(tail_in, 1500.0, DanmakuType::ScrollRL)], &rules);
+        assert!(items[1].is_filtered);
+    }
+
+    #[test]
+    fn top_and_bottom_take_a_quarter_of_the_rows_and_the_rest_is_left_out() {
+        let many = |kind| (0..6).map(|n| item(n * 100, 400.0, kind)).collect::<Vec<_>>();
+        // Four rows: one each.
+        assert_eq!(shown(&run(many(DanmakuType::FixTop), &rules())), 1);
+        assert_eq!(shown(&run(many(DanmakuType::FixBottom), &rules())), 1);
+        // The whole screen above the subtitles: sixteen rows, four each.
+        let full = PlaceRules {
+            display_area: 1.0,
+            ..rules()
+        };
+        let top = run(many(DanmakuType::FixTop), &full);
+        assert_eq!(shown(&top), 4);
+        assert!(top[..4].windows(2).all(|p| p[1].y > p[0].y));
+    }
+
+    #[test]
+    fn bottom_comments_stack_up_from_the_subtitle_line_or_the_edge() {
+        let two = || {
+            vec![
+                item(0, 400.0, DanmakuType::FixBottom),
+                item(100, 400.0, DanmakuType::FixBottom),
+            ]
+        };
+        let full = PlaceRules {
+            display_area: 1.0,
+            ..rules()
+        };
+        let above = run(two(), &full);
+        assert!(above[0].y + ROW <= 918.0 && above[0].y > 918.0 - 2.0 * ROW, "{}", above[0].y);
+        assert!(above[1].y < above[0].y);
+        // They do not follow the display area.
+        assert_eq!(run(two(), &rules())[0].y, above[0].y);
+        let edge = PlaceRules {
+            bottom_reserve: 0.0,
+            ..rules()
+        };
+        let edge = run(two(), &edge);
+        assert!(edge[0].y + ROW <= 1080.0 && edge[0].y > 1080.0 - 2.0 * ROW, "{}", edge[0].y);
+    }
+
+    #[test]
+    fn scrolling_comments_keep_out_of_the_subtitle_strip_only_when_asked() {
+        let lowest = |reserve| {
+            let rules = PlaceRules {
+                display_area: 1.0,
+                bottom_reserve: reserve,
+                ..rules()
+            };
+            run(crowd(), &rules)
+                .iter()
+                .filter(|i| !i.is_filtered && i.danmaku_type.is_scroll())
+                .map(|i| i.y + ROW)
+                .fold(0.0, f32::max)
+        };
+        assert!(lowest(0.15) <= 918.0);
+        assert!(lowest(0.0) > 960.0 && lowest(0.0) <= 1080.0);
+    }
+
+    #[test]
+    fn a_scrolling_comment_goes_around_a_top_one() {
+        let items = run(
+            vec![
+                item(0, 300.0, DanmakuType::ScrollRL),
+                item(4_000, 500.0, DanmakuType::FixTop),
+                item(9_000, 300.0, DanmakuType::ScrollRL),
+            ],
+            &rules(),
+        );
+        assert_eq!(items[1].y, 2.0);
+        assert!(items[0].y > 2.0, "it would be in the middle at the same time");
+        assert_eq!(items[2].y, 2.0, "gone before this one gets there");
+    }
+
+    #[test]
+    fn with_stacking_nothing_is_left_out() {
+        let rules = PlaceRules {
+            allow_stacking: true,
+            ..rules()
+        };
+        let items = run(crowd(), &rules);
+        assert_eq!(shown(&items), items.len());
+        assert!(items.iter().all(|i| i.y >= 0.0 && i.y < 1080.0));
+        // The spill goes to the row that empties first, not all to one.
+        let count = |y: f32| items.iter().filter(|i| i.danmaku_type.is_scroll() && (i.y - y).abs() < 1.0).count();
+        let step = ROW * 1.15;
+        let rows: Vec<usize> = (0..4).map(|r| count(2.0 + r as f32 * step)).collect();
+        assert!(rows.iter().all(|&n| n > 80), "{rows:?}");
+    }
+
+    #[test]
+    fn the_limit_counts_everything_on_screen() {
+        for limit in [10, 20, 40] {
+            let rules = PlaceRules {
+                display_area: 1.0,
+                max_on_screen: Some(limit),
+                ..rules()
+            };
+            let items = run(crowd(), &rules);
+            let most = (0..70_000)
+                .step_by(100)
+                .map(|at| {
+                    items
+                        .iter()
+                        .filter(|i| !i.is_filtered && i.time_ms <= at && at < i.time_ms + i.duration_ms)
+                        .count()
+                })
+                .max()
+                .unwrap();
+            assert_eq!(most, limit as usize);
         }
-
-        // Compute track properties for assertions
-        let track_height = 30.0 + 30.0 * 0.5; // 45.0
-        let effective_height = view_height * display_area.min(0.75); // 810.0
-        let track_count = (effective_height / track_height).floor() as usize; // 18
-        let overwrite_count = ((track_count as f32 * 0.6).ceil() as usize)
-            .max(1)
-            .min(track_count);
-        let overwrite_start = track_count - overwrite_count;
-        let stable_zone_max_y = 2.0 + (overwrite_start - 1) as f32 * track_height;
-        let overflow_zone_min_y = 2.0 + overwrite_start as f32 * track_height;
-
-        eprintln!(
-            "track_count={}, overwrite_start={}, overwrite_count={}, stable_max_y={:.0}, overflow_min_y={:.0}",
-            track_count, overwrite_start, overwrite_count, stable_zone_max_y, overflow_zone_min_y
+        // An old one that is over makes room.
+        let rules = PlaceRules {
+            max_on_screen: Some(1),
+            ..rules()
+        };
+        let items = run(
+            vec![
+                item(0, 100.0, DanmakuType::ScrollRL),
+                item(5_000, 100.0, DanmakuType::FixTop),
+                item(10_000, 100.0, DanmakuType::ScrollRL),
+            ],
+            &rules,
         );
+        assert_eq!(
+            items.iter().map(|i| i.is_filtered).collect::<Vec<_>>(),
+            [false, true, false]
+        );
+    }
 
-        // Verify overflow: at least one VISIBLE item should be placed in the overflow zone
-        // (y >= overflow_zone_min_y). This is the key behavior the fix enables:
-        // when the stable zone is full, danmaku must appear in the lower 60%.
-        let overflow_visible: Vec<_> = visible
-            .iter()
-            .filter(|(_, y)| *y >= overflow_zone_min_y)
+    #[test]
+    fn the_gap_changes_the_number_of_rows() {
+        let rows = |gap| {
+            let rules = PlaceRules {
+                gap_ratio: gap,
+                ..rules()
+            };
+            let mut ys: Vec<i32> = run(crowd(), &rules)
+                .iter()
+                .filter(|i| !i.is_filtered && i.danmaku_type.is_scroll())
+                .map(|i| i.y as i32)
+                .collect();
+            ys.sort_unstable();
+            ys.dedup();
+            ys.len()
+        };
+        assert_eq!((rows(0.0), rows(0.15), rows(0.5)), (5, 4, 3));
+    }
+
+    #[test]
+    fn the_viewers_own_comment_is_always_shown() {
+        let mut items: Vec<DanmakuItem> = (0..8)
+            .map(|n| item(n * 10, 900.0, DanmakuType::ScrollRL))
             .collect();
+        for (i, item) in items.iter_mut().enumerate() {
+            item.index = i as u32;
+        }
+        let mut is_me = vec![false; 8];
+        is_me[7] = true;
+        place(&mut items, &is_me, &GlobalFlags::default(), &rules());
+        assert!(!items[7].is_filtered);
+        assert!(items[5].is_filtered);
+    }
 
-        assert!(
-            !overflow_visible.is_empty(),
-            "Expected danmaku in overflow zone (y >= {:.0}), but all {} visible items are in stable zone only. \
-             This means the overwriteInsert overflow mechanism is not working correctly.",
-            overflow_zone_min_y,
-            visible.len(),
-        );
-
-        eprintln!(
-            "Overflow zone contains {} visible items (expected > 0)",
-            overflow_visible.len()
-        );
-
-        // Verify the stable zone still has items (protected from overwrite)
-        let stable_visible: Vec<_> = visible
-            .iter()
-            .filter(|(_, y)| *y <= stable_zone_max_y)
-            .collect();
-        eprintln!("Stable zone contains {} visible items", stable_visible.len());
-        assert!(
-            !stable_visible.is_empty(),
-            "Stable zone should also contain items"
-        );
-
-        // Verify no more items than tracks can be simultaneously visible
-        // (each track can host at most one visible item at a time with all-same-time danmaku)
-        assert!(
-            visible.len() <= track_count,
-            "Expected at most {} visible items (one per track), got {}",
-            track_count,
-            visible.len()
-        );
+    #[test]
+    fn already_filtered_ones_take_no_room() {
+        let mut items = vec![
+            item(0, 900.0, DanmakuType::FixTop),
+            item(10, 900.0, DanmakuType::FixTop),
+        ];
+        items[0].is_filtered = true;
+        let items = run(items, &rules());
+        assert!(items[0].is_filtered && !items[1].is_filtered);
     }
 }

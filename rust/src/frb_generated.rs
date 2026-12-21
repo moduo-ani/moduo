@@ -535,6 +535,8 @@ fn wire__crate__api__dfm_plus__dfm_plus_prepare_layout_full_impl(
             let api_outline_width = <f64>::sse_decode(&mut deserializer);
             let api_custom_font_bytes = <Option<Vec<u8>>>::sse_decode(&mut deserializer);
             let api_block_words = <Vec<String>>::sse_decode(&mut deserializer);
+            let api_static_duration_seconds = <f64>::sse_decode(&mut deserializer);
+            let api_bottom_reserve = <f64>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, String>((move || {
@@ -553,6 +555,8 @@ fn wire__crate__api__dfm_plus__dfm_plus_prepare_layout_full_impl(
                         api_outline_width,
                         api_custom_font_bytes,
                         api_block_words,
+                        api_static_duration_seconds,
+                        api_bottom_reserve,
                     )?;
                     Ok(output_ok)
                 })())
@@ -2935,6 +2939,7 @@ impl SseDecode for crate::api::ass_converter::RustAssExportSettings {
         let mut var_outlineStyle = <i32>::sse_decode(deserializer);
         let mut var_outlineWidth = <f64>::sse_decode(deserializer);
         let mut var_shadowStyle = <i32>::sse_decode(deserializer);
+        let mut var_bold = <bool>::sse_decode(deserializer);
         return crate::api::ass_converter::RustAssExportSettings {
             font_size: var_fontSize,
             opacity: var_opacity,
@@ -2946,6 +2951,7 @@ impl SseDecode for crate::api::ass_converter::RustAssExportSettings {
             outline_style: var_outlineStyle,
             outline_width: var_outlineWidth,
             shadow_style: var_shadowStyle,
+            bold: var_bold,
         };
     }
 }
@@ -4025,6 +4031,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::ass_converter::RustAssExportS
             self.outline_style.into_into_dart().into_dart(),
             self.outline_width.into_into_dart().into_dart(),
             self.shadow_style.into_into_dart().into_dart(),
+            self.bold.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5163,6 +5170,7 @@ impl SseEncode for crate::api::ass_converter::RustAssExportSettings {
         <i32>::sse_encode(self.outline_style, serializer);
         <f64>::sse_encode(self.outline_width, serializer);
         <i32>::sse_encode(self.shadow_style, serializer);
+        <bool>::sse_encode(self.bold, serializer);
     }
 }
 

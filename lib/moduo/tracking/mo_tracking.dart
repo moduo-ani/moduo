@@ -12,6 +12,7 @@ import 'package:nipaplay/moduo/library/mo_library_store.dart';
 import 'package:nipaplay/moduo/meta/mo_meta_store.dart';
 import 'package:nipaplay/moduo/subscribe/mo_feed_store.dart';
 import 'package:nipaplay/moduo/tracking/mo_playback_events.dart';
+import 'package:nipaplay/moduo/tracking/mo_played_meter.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -134,7 +135,7 @@ class MoTrackSnapshot {
 class MoTrackChange {
   const MoTrackChange({required this.kind, required this.subjectId, required this.from, required this.to, required this.snapshot, this.title = '', this.ep});
 
-  /// `started`（从想看 / 未标记开始播放 → 在看）、`finished`（看完最后一集 → 看过）、
+  /// `started`（想看 / 未标记的真的看起来了 → 在看）、`finished`（看完最后一集 → 看过）、
   /// `subscribed`（订阅未标记的番 → 想看）、`episode`（看完一集，只标了这一集）。
   final String kind;
   final int subjectId;
@@ -172,7 +173,7 @@ class MoBackfillReport {
 /// - 状态、看到第几集、评分改了立刻存本机，带更新时间和来源；本机改的记成「待推」（发往 Bangumi 和
 ///   摩多账号）；
 /// - 「看到 N」= 前 N 集都看过（加一标下一集、减一把最后那集标回没看、直接输数）；
-/// - 三条自动规则：从想看或未标记开始播放 → 在看；看完最后一集 → 看过；订阅未标记的番 → 想看。都留着
+/// - 三条自动规则：想看或未标记的放满 60 秒、或者放到片尾 → 在看；看完最后一集 → 看过；订阅未标记的番 → 想看。都留着
 ///   改之前的样子，能撤销。只对认出来的文件生效。
 class MoTracking extends ChangeNotifier {
   MoTracking({
@@ -181,11 +182,13 @@ class MoTracking extends ChangeNotifier {
     Future<List<MoBgmEpisode>?> Function(int subjectId)? episodesOf,
     Future<MoBgmSubject?> Function(int subjectId)? subjectOf,
     MoLibraryNames? names,
+    MoPlayedMeter? meter,
   })  : _store = store ?? MoFeedStore.instance,
         _clock = clock ?? DateTime.now,
         _episodesOf = episodesOf,
         _subjectOf = subjectOf,
-        _names = names;
+        _names = names,
+        _meter = meter ?? MoPlayedMeter();
 
   static MoTracking? _instance;
   static MoTracking get instance => _instance ??= MoTracking();
@@ -197,6 +200,7 @@ class MoTracking extends ChangeNotifier {
   final Future<List<MoBgmEpisode>?> Function(int subjectId)? _episodesOf;
   final Future<MoBgmSubject?> Function(int subjectId)? _subjectOf;
   final MoLibraryNames? _names;
+  final MoPlayedMeter _meter;
 
   MoLibraryNames get names => _names ?? MoLibraryNames.instance;
 
@@ -605,7 +609,7 @@ class MoTracking extends ChangeNotifier {
     return c;
   }
 
-  /// 从「想看」或「未标记」开始播放 → 「在看」。
+  /// 「想看」或「未标记」的真的看起来了（见 [MoPlayedMeter]）→ 「在看」。
   Future<MoTrackChange?> onPlaybackStarted(int subjectId, {String? title}) async {
     final r = await record(subjectId);
     if (r.collection != MoCollection.none && r.collection != MoCollection.wish) return null;
@@ -647,12 +651,21 @@ class MoTracking extends ChangeNotifier {
   bool _attached = false;
   final Set<String> _finished = {};
 
-  /// 外框启动时调：装上播放的两个钩子，从观看记录回填一次（做过就跳过）。
+  /// 播放触发的规则一条一条来：短片放到片尾时两条规则几乎同时到，不能让「在看」盖掉「看过」。
+  Future<void> _rules = Future.value();
+  void _runRule(Future<void> Function() rule) {
+    _rules = _rules.then((_) => rule()).catchError((Object e) => debugPrint('[MoTracking] 播放的规则失败：${e.runtimeType}'));
+  }
+
+  /// 外框启动时调：装上播放的几个钩子，从观看记录回填一次（做过就跳过）。
   Future<void> attach() async {
     if (_attached) return;
     _attached = true;
-    MoPlaybackEvents.onStart = (path) => unawaited(_onStart(path));
-    MoPlaybackEvents.onProgress = (path, pos, dur, progress) => unawaited(_onProgress(path, pos, dur, progress));
+    MoPlaybackEvents.onStart = (_) => _meter.open();
+    MoPlaybackEvents.onPlaying = (path, pos, dur) {
+      if (_meter.tick(path, pos, dur)) _runRule(() => _onWatching(path));
+    };
+    MoPlaybackEvents.onProgress = (path, pos, dur, progress) => _runRule(() => _onProgress(path, pos, dur, progress));
     try {
       final r = await backfillFromHistory();
       debugPrint('[MoTracking] $r');
@@ -661,13 +674,14 @@ class MoTracking extends ChangeNotifier {
     }
   }
 
-  Future<void> _onStart(String path) async {
+  /// 这一次真的看起来了。
+  Future<void> _onWatching(String path) async {
     final row = names.of(path);
     if (row == null) return;
     try {
       await onPlaybackStarted(row.subjectId, title: row.seriesTitle);
     } catch (e) {
-      debugPrint('[MoTracking] 开始播放的规则失败：${e.runtimeType}');
+      debugPrint('[MoTracking] 改成在看失败：${e.runtimeType}');
     }
   }
 

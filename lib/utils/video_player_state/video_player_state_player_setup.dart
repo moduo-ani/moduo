@@ -1088,12 +1088,15 @@ extension VideoPlayerStatePlayerSetup on VideoPlayerState {
           _addStatusMessage('已跳过弹幕匹配');
           _applyTimelineDanmakuTrackForCurrentVideo();
           _updateMergedDanmakuList();
+          // 摩多：跳过的是底座的匹配，在线弹幕照自己的开关
+          if (!ModuoServices.onlineDanmakuAllowed) {
+            _moLoadOnlineDanmaku(videoPath, canContinue);
+          }
           return;
         }
 
-        // 摩多：在线弹幕正式版前不做。只找视频旁同名的弹幕文件（本机、WebDAV），
-        // 不走在线识别和取弹幕，也不出「未配置弹幕服务」这类提示；「手动」策略（设置里
-        // 关了「自动加载同名弹幕文件」）什么都不加载。
+        // 摩多：不走底座的在线识别和取弹幕，也不出「未配置弹幕服务」这类提示。先找视频旁同名的弹幕文件（本机、
+        // WebDAV；设置里关了「自动加载同名弹幕文件」就不找），再照摩多自己的在线弹幕开关取这一集的。
         if (!ModuoServices.onlineDanmakuAllowed) {
           _clearDanmakuAutoLoadState();
           if (danmakuAutoLoadSettings.strategy !=
@@ -1103,6 +1106,7 @@ extension VideoPlayerStatePlayerSetup on VideoPlayerState {
           if (!canContinue()) return;
           _applyTimelineDanmakuTrackForCurrentVideo();
           _updateMergedDanmakuList();
+          _moLoadOnlineDanmaku(videoPath, canContinue);
           return;
         }
 

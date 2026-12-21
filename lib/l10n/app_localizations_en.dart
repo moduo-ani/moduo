@@ -2340,6 +2340,73 @@ class AppLocalizationsEn extends AppLocalizations {
   String get moPDanmakuFileEmpty => 'This file has no danmaku';
 
   @override
+  String moPOnlineLoadedOsd(String count) {
+    return '$count comments · 来自弹弹play开放弹幕网络';
+  }
+
+  @override
+  String moPOnlineEpisode(String number) {
+    return 'Episode $number';
+  }
+
+  @override
+  String get moPOnlineLoading => 'Getting comments';
+
+  @override
+  String get moPOnlineNotMatched => '弹弹play does not have this episode';
+
+  @override
+  String get moPOnlineNotRecognized => 'This episode was not recognized';
+
+  @override
+  String get moPOnlineRecognitionOff =>
+      'Online recognition is off, so this episode is unknown';
+
+  @override
+  String get moPOnlineNotConfigured => 'Not set up';
+
+  @override
+  String moPOnlineUnreachable(String host) {
+    return 'Cannot reach $host';
+  }
+
+  @override
+  String get moPOnlineDenied =>
+      '弹弹play refused the request; the key or this computer\'s clock may be wrong';
+
+  @override
+  String get moPOnlineQuota => 'Today\'s online danmaku requests are used up';
+
+  @override
+  String get moPOnlineServer => '弹弹play had an error; try again later';
+
+  @override
+  String get moPOnlineDeniedClock =>
+      '弹弹play refused the request; the computer clock may be wrong';
+
+  @override
+  String get moPOnlineBusy => 'Too many requests; try again later';
+
+  @override
+  String get moPOnlineInternal => 'Could not load danmaku';
+
+  @override
+  String get moPOnlineHidden => 'Danmaku is hidden; it loads when shown';
+
+  @override
+  String get moPOnlineOff => 'Online danmaku is off';
+
+  @override
+  String get moPOnlineOpen => 'Turn on';
+
+  @override
+  String get moPOnlineOpenTip =>
+      'Only the Bangumi subject ID and the 弹弹play episode ID are sent, never file names';
+
+  @override
+  String get moPGoSettings => 'Settings';
+
+  @override
   String get moPDanmakuDisplayGroup => 'Display';
 
   @override
@@ -2361,6 +2428,30 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get moPAreaFull => 'Whole screen';
+
+  @override
+  String get moPAreaHalf => 'Half the screen';
+
+  @override
+  String get moPDanmakuTypes => 'Kinds';
+
+  @override
+  String get moPDanmakuScroll => 'Scrolling';
+
+  @override
+  String get moPDanmakuTop => 'Top';
+
+  @override
+  String get moPDanmakuBottom => 'Bottom';
+
+  @override
+  String get moPDanmakuNoTypes => 'None shown';
+
+  @override
+  String get moPMoreDanmakuSettings => 'More comment settings';
+
+  @override
+  String get moPListSeparator => ', ';
 
   @override
   String get moPResetDefaults => 'Reset to default';
